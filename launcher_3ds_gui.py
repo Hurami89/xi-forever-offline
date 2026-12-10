@@ -29,6 +29,7 @@ WRAP = 1060
 LOG_LINES = 200
 MOST_WORKERS = 32
 HOME_PAGE = "https://github.com/hasanzainul10/xi-on-3dswitch"
+FTPD_PAGE = "https://github.com/mtheall/ftpd/releases/latest"
 # the build's parts (setup_3ds.py's STEPS) in the page's words; a part not listed keeps the tool's own name
 PARTS = {"Finding the game": "Finding your game", "Preparing the game's code": "Reading the game's program",
          "Building the app": "Making the 3DS app", "Converting the game's data": "Converting the game's pictures, "
@@ -57,7 +58,9 @@ STEP4 = ("When this is on, PLAY (and Start the world) makes the world reachable 
          "3DS's own menus: squad, hardcore characters and visits. The launcher lets the 3DS through Windows' "
          "firewall.")
 CODE_HINT = ("On the 3DS, choose Scan QR code and point the camera at it: it fills in this PC's address and signs in "
-             "with your launcher account.")
+             "with the account you choose there. Each account's code makes its own profile on the 3DS.")
+ACCOUNT_HINT = ("The list holds the accounts this launcher keeps a password for: your own, and the dualbox and GM "
+                "ones once they are set up.")
 
 
 class N3dsTab(tk.Frame):
@@ -271,6 +274,10 @@ class N3dsTab(tk.Frame):
                  font=FONT).pack(side="left", ipady=3, padx=(0, 6))
         self.button(row, "Send over Wi-Fi", self.send_ftp)
         self.words(box, FTP_HINT)
+        link = self.words(box, "No ftpd yet? Download ftpd.3dsx and put it in the 3ds folder of the SD card: "
+                          + FTPD_PAGE, fg=ACCENT)
+        link.configure(cursor="hand2")
+        link.bind("<Button-1>", lambda e: self.app.open_url(FTPD_PAGE))
         self.words(box, AFTER_COPY, fg=FG, pady=(4, 8))
 
         box = self.section("4. PLAY")
@@ -514,32 +521,55 @@ class N3dsTab(tk.Frame):
     def show_code(self):
         if self.python is None or not n3ds.installed(self.kit):
             return
+        logins = n3ds.accounts(self.cfg)
+        if not logins:
+            messagebox.showinfo("3DS", "This launcher keeps no game account yet. Set up the game first.", parent=self)
+            return
         if not messagebox.askyesno("3DS", "The code holds your game password. Show it only to your own 3DS, not on "
                                    "a stream or a screenshot. Show it?", parent=self):
             return
-        png = os.path.join(tempfile.gettempdir(), "xiforever-3ds-code.png")
+        self.hide_code()
+        window = self.code_window = tk.Toplevel(self, bg="white")
+        window.title("3DS sign-in code")
+        window.protocol("WM_DELETE_WINDOW", self.hide_code)
+        row = tk.Frame(window, bg="white")
+        row.pack(padx=16, pady=(14, 0))
+        tk.Label(row, text="Account:", bg="white", fg="black", font=FONT).pack(side="left")
+        account = ttk.Combobox(row, state="readonly", width=24, values=logins)
+        chosen = self.cfg.get("3ds_account", "")
+        account.set(next((x for x in logins if x.lower() == chosen.lower()), logins[0]))
+        account.pack(side="left", padx=6)
+        picture = tk.Label(window, bg="white", width=36, height=18)
+        picture.pack(padx=16, pady=(10, 6))
+        tk.Label(window, text=ACCOUNT_HINT, bg="white", fg="black", font=SMALL, wraplength=320,
+                 justify="left").pack(padx=16)
+        tk.Label(window, text="On the 3DS: Scan QR code, then point the camera here.\nClose this window once "
+                 "the 3DS has signed in.", bg="white", fg="black", font=SMALL).pack(padx=16, pady=(6, 12))
         data_set = (self.cfg.get("3ds_built") or {}).get("set", "")
         address = self.cfg.get("3ds_zoneip_set") or None
 
-        def show(line):
-            try:
-                image = tk.PhotoImage(file=png)
-            finally:
+        def make(_event=None):
+            login = account.get()
+            n3ds.save_config(self.kit, self.cfg, "3ds_account", login)
+            png = os.path.join(tempfile.gettempdir(), "xiforever-3ds-code.png")
+
+            def show(_line):
                 try:
-                    os.remove(png)
-                except OSError:
-                    pass
-            self.hide_code()
-            window = self.code_window = tk.Toplevel(self, bg="white")
-            window.title("3DS sign-in code")
-            window.image = image
-            tk.Label(window, image=image, bg="white").pack(padx=16, pady=(16, 6))
-            tk.Label(window, text="On the 3DS: Scan QR code, then point the camera here.\nClose this window once "
-                     "the 3DS has signed in.", bg="white", fg="black", font=SMALL).pack(padx=16, pady=(0, 12))
-            window.protocol("WM_DELETE_WINDOW", self.hide_code)
-            self.status.set("The sign-in code is open in its own window.")
-        self.job("Making the sign-in code...",
-                 lambda on_event: n3ds.sign_in_code(self.kit, self.python, png, address, data_set), show)
+                    image = tk.PhotoImage(file=png)
+                finally:
+                    try:
+                        os.remove(png)
+                    except OSError:
+                        pass
+                if window is self.code_window and window.winfo_exists():
+                    picture.configure(image=image, width=image.width(), height=image.height())
+                    picture.image = image
+                    self.status.set("The sign-in code for " + login + " is open in its own window.")
+            self.job("Making the sign-in code...",
+                     lambda on_event: n3ds.sign_in_code(self.kit, self.python, png, address, data_set, login), show)
+        account.bind("<<ComboboxSelected>>", make)
+        make()
+
 
     def hide_code(self):
         if self.code_window is not None and self.code_window.winfo_exists():

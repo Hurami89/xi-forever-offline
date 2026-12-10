@@ -89,5 +89,12 @@ with tempfile.TemporaryDirectory() as kit:
     with open(os.path.join(kit, "config.json"), encoding="utf-8") as handle:
         check("None removes it", "3ds_service" not in json.load(handle) and "3ds_service" not in live)
 
+# the accounts a sign-in code can hold: those with a password, each login once, the main one first
+cfg = {"game_user": "me", "game_pass": "a", "game_user2": "ME", "game_pass2": "b", "game_user_gm": "gm",
+       "game_pass_gm": "c"}
+check("accounts with a password, no repeats", n3ds.accounts(cfg) == ["me", "gm"])
+check("an account without a password is left out", n3ds.accounts({"game_user": "me", "game_user2": "two",
+                                                                   "game_pass2": "b"}) == ["two"])
+
 print(f"{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

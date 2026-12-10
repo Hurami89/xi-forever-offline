@@ -24,6 +24,9 @@ ITEM = "xi3ds"                                   # thirdparty.json's item
 SOURCE = "xi3ds"                                 # where it unpacks, in the kit
 CARD = "3ds-card"                                # what the 3DS gets, in the kit (hard links into xi3ds\build\3ds)
 SERVICE_PORT = 54290
+# The accounts the launcher keeps a password for (the main one, the dualbox window's, the GM's), as in the tool's
+# xifo_kit.ACCOUNT_KEYS.
+ACCOUNT_KEYS = (("game_user", "game_pass"), ("game_user2", "game_pass2"), ("game_user_gm", "game_pass_gm"))
 SERVICE_RULE = "XI Forever Offline 3DS"
 PYTHON_WINGET = "Python.Python.3.12"
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -185,12 +188,24 @@ def deliver(kit, python, on_event, to=None, ftp=None, procs=None):
     return run_events(cmd, on_event, procs)
 
 
-def sign_in_code(kit, python, out_png, address=None, data_set=""):
-    """The 3DS's sign-in code (address, versions and the launcher's game_user/game_pass) as a picture. Returns the line
-    without its password."""
+def accounts(cfg):
+    """The logins the launcher keeps a password for, the main one first: the ones a sign-in code can hold."""
+    found = []
+    for user_key, pass_key in ACCOUNT_KEYS:
+        login = cfg.get(user_key, "")
+        if login and cfg.get(pass_key) and login.lower() not in (f.lower() for f in found):
+            found.append(login)
+    return found
+
+
+def sign_in_code(kit, python, out_png, address=None, data_set="", account=None):
+    """The 3DS's sign-in code (address, versions, and one of accounts() with its password) as a picture. The tool
+    reads the password from config.json itself. Returns the line without its password."""
     cmd = python + [tool(kit, "xifo_kit.py"), "qr", "--kit", kit, "--out", out_png, "--set", data_set or ""]
     if address:
         cmd += ["--address", address]
+    if account:
+        cmd += ["--account", account]
     out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", creationflags=NO_WINDOW)
     if out.returncode:
         raise N3dsError("No sign-in code: " + (out.stderr or out.stdout).strip()[-300:])
