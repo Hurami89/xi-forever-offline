@@ -234,6 +234,12 @@ with tempfile.TemporaryDirectory() as kit:
         first = handle.read()
     check("Azahar's card and settings are in the kit", os.path.isdir(card) and card.endswith(os.path.join("user", "sdmc"))
           and "check_for_update_on_start=false" in first)
+    dsp = os.path.join(card, "3ds", "dspfirm.cdc")
+    check("the sound firmware's stand-in is on Azahar's card", open(dsp, "rb").read() == n3ds.AZAHAR_DSP)
+    with open(dsp, "wb") as handle:
+        handle.write(b"real")
+    n3ds.azahar_ready(kit)
+    check("a real sound firmware is left alone", open(dsp, "rb").read() == b"real")
     with open(config, "w", encoding="utf-8") as handle:
         handle.write("[Miscellaneous]\nmine=1\n")
     n3ds.azahar_ready(kit)

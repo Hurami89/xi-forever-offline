@@ -35,6 +35,10 @@ AZAHAR_CONFIG = """[Miscellaneous]
 check_for_update_on_start\\default=false
 check_for_update_on_start=false
 """
+# The 3DS app's sound needs sdmc:/3ds/dspfirm.cdc, the 3DS's sound firmware, which only a real 3DS can dump. Azahar's
+# usual sound emulation (HLE) never runs it, only logs its hash, so any file does there. With Azahar set to LLE sound,
+# the real file is needed after all.
+AZAHAR_DSP = b"XI on Anything: a stand-in for Azahar, whose HLE sound needs no DSP firmware.\n"
 PYTHON_WINGET = "Python.Python.3.12"
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
@@ -207,9 +211,15 @@ def azahar_card(kit):
 
 
 def azahar_ready(kit):
-    """Azahar's portable folders, and its first settings when it has none. Returns its card folder."""
+    """Azahar's portable folders, its first settings and the sound firmware's stand-in when it has none. Returns its
+    card folder."""
     card = azahar_card(kit)
     os.makedirs(card, exist_ok=True)
+    dsp = os.path.join(card, "3ds", "dspfirm.cdc")
+    if not os.path.exists(dsp):
+        os.makedirs(os.path.dirname(dsp), exist_ok=True)
+        with open(dsp, "wb") as handle:
+            handle.write(AZAHAR_DSP)
     config = os.path.join(kit, AZAHAR, "user", "config", "qt-config.ini")
     if not os.path.exists(config):
         os.makedirs(os.path.dirname(config), exist_ok=True)
