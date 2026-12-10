@@ -59,8 +59,9 @@ AZAHAR_HINT = ("No 3DS? Azahar is a free 3DS emulator that plays the 3DS app on 
 AFTER_COPY = ("Then on the 3DS: open the Homebrew Launcher and start XI on Anything. To have it on the HOME Menu, "
               "install cias\\xizone.cia from the SD card with FBI.")
 STEP4 = ("When this is on, starting the world makes it reachable from your home network, and starts the 3DS's own "
-         "menus: squad, hardcore characters and visits. The launcher lets the 3DS through Windows' firewall. Start the "
-         "world for the 3DS starts it without the game on this PC (STOP closes it); PLAY starts both.")
+         "menus: squad, hardcore characters and visits. The launcher lets the 3DS through Windows' firewall.")
+WORLD_ONLY_HINT = ("Start world only starts the world and skips launching the game on this PC: the 3DS plays, and the "
+                   "PC stays free. STOP closes the world. PLAY starts the world and the game on this PC.")
 COOP_LAN = "Co-op is hosting on your home network: your friends and the 3DS can both play."
 COOP_AWAY = ("Co-op is hosting over the internet, which the 3DS cannot reach: it cannot join while you host this way. "
              "To play from both, choose Same network on the CO-OP page.")
@@ -301,8 +302,9 @@ class N3dsTab(tk.Frame):
         self.coop_note.pack_forget()
         self.bind("<Map>", lambda e: self.show_coop() if e.widget is self else None)
         row = self.row(box)
-        self.button(row, "Start the world for the 3DS", self.start_world, main=True)
+        self.button(row, "Start world only", self.start_world, main=True)
         self.button(row, "Show the sign-in code", self.show_code)
+        self.words(box, WORLD_ONLY_HINT)
         self.words(box, CODE_HINT, pady=(0, 8))
         self.set_buttons()
 
@@ -366,8 +368,8 @@ class N3dsTab(tk.Frame):
         if (self.cfg.get("3ds_sent") or 0) < built.get("at", 0):
             return "Next: copy it to the 3DS (3)."
         if not self.cfg.get("3ds_service"):
-            return "Next: tick Let the 3DS play on this world (4), then press Start the world for the 3DS."
-        return ("Ready. Press Start the world for the 3DS (4), then start XI on Anything on the 3DS and sign in: Show "
+            return "Next: tick Let the 3DS play on this world (4), then press Start world only (4)."
+        return ("Ready. Press Start world only (4), then start XI on Anything on the 3DS and sign in: Show "
                 "the sign-in code (4) does it for you.")
 
     def show_state(self):
@@ -551,7 +553,7 @@ class N3dsTab(tk.Frame):
             self.status.set("Azahar is starting. Sign in there with your launcher account: its profile is ready."
                             + ("" if self.cfg.get("3ds_service") else
                                " For the Forever Offline menus, tick Let the 3DS play on this world (4).")
-                            + " If the world is not running yet, press Start the world for the 3DS (4).")
+                            + " If the world is not running yet, press Start world only (4).")
         self.job("Getting Azahar ready...", work, done)
 
     def show_coop(self):

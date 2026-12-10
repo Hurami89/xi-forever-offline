@@ -257,7 +257,7 @@ with tempfile.TemporaryDirectory() as kit:
     except n3ds.N3dsError as e:
         check("no app on Azahar's card: a plain message", "press Play in Azahar" in str(e))
 
-# Start the world for the 3DS: the launcher's own world-only start, with the 3DS switched on first
+# Start world only: the launcher's own world-only start, with the 3DS switched on first
 import tkinter as tk
 from tkinter import messagebox
 import launcher_3ds_gui as gui
@@ -282,7 +282,7 @@ with tempfile.TemporaryDirectory() as kit:
     messagebox.askyesno = lambda *a, **k: asked.append(1) or True
     page.job = lambda *a, **k: None          # (the firewall step)
     page.start_world()
-    check("Start the world: the 3DS is switched on, then the world-only start", asked and started == [1]
+    check("Start world only: the 3DS is switched on, then the world-only start", asked and started == [1]
           and FakeApp.cfg.get("3ds_service") is True)
     FakeApp.running = True
     told = []
