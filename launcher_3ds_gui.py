@@ -53,7 +53,8 @@ STEP3 = ("The first copy is about 20 GB: put the SD card in this PC for that, it
 FTP_HINT = ("On the 3DS: open the Homebrew Launcher and start ftpd. It shows an address such as 192.168.1.30:5000. "
             "Type that here.")
 AZAHAR_HINT = ("No 3DS? Azahar is a free 3DS emulator that plays the 3DS app on this PC. The first press downloads it "
-               "(about 55 MB) and puts the 3DS app on its card, which takes no extra room on this PC. Keys: A, S, Z "
+               "(about 55 MB) and puts the 3DS app on its own SD card, a folder in this launcher's folder "
+               "(azahar\\user\\sdmc), not a real SD card. That takes no extra room on this PC. Keys: A, S, Z "
                "and X are the 3DS's A, B, X and Y, the arrow keys walk, M is START. A gamepad: Azahar's Emulation "
                "menu, Configure, Controls.")
 AFTER_COPY = ("Then on the 3DS: open the Homebrew Launcher and start XI on Anything. To have it on the HOME Menu, "
