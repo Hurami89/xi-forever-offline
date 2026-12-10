@@ -96,5 +96,40 @@ check("accounts with a password, no repeats", n3ds.accounts(cfg) == ["me", "gm"]
 check("an account without a password is left out", n3ds.accounts({"game_user": "me", "game_user2": "two",
                                                                    "game_pass2": "b"}) == ["two"])
 
+# PLAY with co-op: the 3DS shares a home-network address, sits out an internet one, and sets its own otherwise
+import launcher_coop as co
+world = {"zoneip": "127.0.0.1"}
+co.zone_address = lambda cfg, connect=None: world["zoneip"]
+co.set_zone_address = lambda cfg, address, connect=None: world.update(zoneip=address)
+co.suggest_address = lambda mode, addresses=None: "192.168.1.20" if mode == "lan" else ""
+with tempfile.TemporaryDirectory() as kit:
+    with open(os.path.join(kit, "config.json"), "w", encoding="utf-8") as handle:
+        json.dump({}, handle)
+    said = []
+    cfg = {"3ds_service": True}
+    got = n3ds.before_servers(kit, cfg, False, said.append)
+    check("3DS alone: the world answers on the home network", got == "192.168.1.20" and world["zoneip"] == got
+          and cfg.get("3ds_zoneip_set") == got)
+    world["zoneip"] = "192.168.1.20"
+    check("co-op on the home network: shared", n3ds.before_servers(kit, cfg, True, said.append) == "192.168.1.20")
+    world["zoneip"] = "100.101.1.2"
+    said.clear()
+    got = n3ds.before_servers(kit, cfg, True, said.append)
+    check("co-op over Tailscale: no 3DS this time, and it says so", got is None and world["zoneip"] == "100.101.1.2"
+          and said and "cannot join" in said[0])
+    cfg["3ds_service"] = None
+    world["zoneip"] = "192.168.1.20"
+    n3ds.before_servers(kit, cfg, False, said.append)
+    check("switched off: private again", world["zoneip"] == "127.0.0.1" and not cfg.get("3ds_zoneip_set"))
+    co.load_settings = lambda k: {"enabled": True, "hosting": True, "address": "100.101.1.2"}
+    check("co-op's kind of address", n3ds.coop_hosting(kit) == "tailscale")
+    co.load_settings = lambda k: {"enabled": True, "hosting": False, "address": "192.168.1.20"}
+    check("not hosting", n3ds.coop_hosting(kit) == "")
+
+script = n3ds.firewall_script(r"D:\XI\server")
+check("the firewall rule has its own name and covers the servers and the service",
+      "XI Forever Offline 3DS" in script and "xi_map.exe" in script and "54290" in script and "LocalSubnet" in script
+      and co.FIREWALL_RULE not in script)
+
 print(f"{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

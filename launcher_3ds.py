@@ -233,19 +233,38 @@ def service_cmd(kit, address="0.0.0.0"):
                        "--port", str(SERVICE_PORT), unbuffered=True)
 
 
-def service_firewall_open(run=subprocess.run):
-    """Lets the 3DS reach the service from this network (the launcher runs as administrator). Returns (ok, text)."""
+def firewall_script(server_dir):
+    """PowerShell that lets the home network reach the game servers and the 3DS service, and removes the block rules
+    Windows makes when its prompt is cancelled, as co-op's does. The rule has its own name, so co-op closing its door
+    when hosting stops leaves the 3DS's open."""
+    import launcher_coop as co
+    programs = ", ".join("'" + os.path.normpath(os.path.join(server_dir, name + ".exe")).replace("'", "''") + "'"
+                         for name in co.SERVER_PROGRAMS)
+    return (f"$n = '{SERVICE_RULE}'; Get-NetFirewallRule -DisplayName $n -ErrorAction SilentlyContinue | Remove-NetFirewallRule; "
+            f"foreach ($p in @({programs})) {{ "
+            "Get-NetFirewallApplicationFilter -Program $p -ErrorAction SilentlyContinue | Get-NetFirewallRule | "
+            "Where-Object { $_.Action -eq 'Block' -and $_.Direction -eq 'Inbound' } | Remove-NetFirewallRule; "
+            "New-NetFirewallRule -DisplayName $n -Direction Inbound -Action Allow -Program $p -RemoteAddress LocalSubnet "
+            "-Profile Any | Out-Null }; "
+            f"New-NetFirewallRule -DisplayName $n -Direction Inbound -Action Allow -Protocol TCP -LocalPort {SERVICE_PORT} "
+            "-RemoteAddress LocalSubnet -Profile Any | Out-Null; (Get-NetFirewallRule -DisplayName $n | Measure-Object).Count")
+
+
+def service_firewall_open(server_dir, run=subprocess.run):
+    """Lets the 3DS reach the world and the service from this network (the launcher runs as administrator). Returns
+    (ok, text)."""
+    import launcher_coop as co
     if os.name != "nt":
-        return True, f"If this PC has a firewall switched on, let in TCP port {SERVICE_PORT} from your network."
-    script = (f"$n = '{SERVICE_RULE}'; Get-NetFirewallRule -DisplayName $n -ErrorAction SilentlyContinue | Remove-NetFirewallRule; "
-              f"New-NetFirewallRule -DisplayName $n -Direction Inbound -Action Allow -Protocol TCP -LocalPort {SERVICE_PORT} "
-              "-RemoteAddress LocalSubnet -Profile Any | Out-Null; (Get-NetFirewallRule -DisplayName $n | Measure-Object).Count")
+        return True, (f"If this PC has a firewall switched on, let in TCP port {SERVICE_PORT} and the game servers from "
+                      "your network.")
+    expected = len(co.SERVER_PROGRAMS) + 1
+    script = firewall_script(server_dir)
     try:
         out = run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], capture_output=True,
                   text=True, errors="replace", creationflags=NO_WINDOW, timeout=60)
     except Exception as e:
         return False, f"Could not change the Windows firewall ({type(e).__name__})."
-    if out.returncode == 0 and (out.stdout or "").strip().endswith("1"):
+    if out.returncode == 0 and (out.stdout or "").strip().splitlines()[-1:] == [str(expected)]:
         return True, "Windows firewall: the 3DS can reach this PC."
     return False, "Could not change the Windows firewall: " + ((out.stderr or out.stdout or "").strip()[-300:] or "no answer")
 
@@ -264,11 +283,22 @@ def save_config(kit, cfg, key, value):
         json.dump(stored, handle, indent=2)
 
 
+def coop_hosting(kit):
+    """How co-op hosts, for the 3DS: '' when it does not, 'lan' on the home network (the 3DS plays too), else the kind
+    of address ('tailscale', 'direct'), which the 3DS cannot reach."""
+    import launcher_coop as co
+    settings = co.load_settings(kit)
+    if not (settings.get("enabled") and settings.get("hosting") and settings.get("address")):
+        return ""
+    return co.address_kind(settings["address"])
+
+
 def before_servers(kit, cfg, hosting, log):
     """Called by PLAY before the servers start, after co-op's own setup. With the 3DS switched on, the world answers on
     this PC's LAN address (the 3DS cannot reach 127.0.0.1; the game on this PC can reach either). Co-op hosting keeps
-    its own address. Switched off, an address this page set goes back to 127.0.0.1. Returns the address the service
-    answers on, or None for no service."""
+    its own address: on the home network the 3DS shares it, on any other the 3DS sits this one out. Switched off, an
+    address this page set goes back to 127.0.0.1. Returns the address the service answers on, or None for no
+    service."""
     import launcher_coop as co
     current = co.zone_address(cfg)
     set_by_us = cfg.get("3ds_zoneip_set") or ""
@@ -280,7 +310,11 @@ def before_servers(kit, cfg, hosting, log):
             save_config(kit, cfg, "3ds_zoneip_set", None)
         return None
     if hosting:
-        return current
+        if co.address_kind(current or "") == "lan":
+            return current
+        log("3DS: co-op hosts this world over the internet, which the 3DS cannot reach, so it cannot join this time. "
+            "Host on your home network (CO-OP page) to play from both.")
+        return None
     lan = co.suggest_address("lan")
     if not lan:
         log("3DS: this PC is on no local network, so the 3DS cannot reach the world this time.")

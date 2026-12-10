@@ -57,6 +57,9 @@ AFTER_COPY = ("Then on the 3DS: open the Homebrew Launcher and start XI on Anyth
 STEP4 = ("When this is on, PLAY (and Start the world) makes the world reachable from your home network, and starts the "
          "3DS's own menus: squad, hardcore characters and visits. The launcher lets the 3DS through Windows' "
          "firewall.")
+COOP_LAN = "Co-op is hosting on your home network: your friends and the 3DS can both play."
+COOP_AWAY = ("Co-op is hosting over the internet, which the 3DS cannot reach: it cannot join while you host this way. "
+             "To play from both, choose Same network on the CO-OP page.")
 CODE_HINT = ("On the 3DS, choose Scan QR code and point the camera at it: it fills in this PC's address and signs in "
              "with the account you choose there. Each account's code makes its own profile on the 3DS.")
 ACCOUNT_HINT = ("The list holds the accounts this launcher keeps a password for: your own, and the dualbox and GM "
@@ -285,7 +288,10 @@ class N3dsTab(tk.Frame):
         tk.Checkbutton(box, text="Let the 3DS play on this world", variable=self.service, command=self.toggle_service,
                        bg=PANEL, fg=FG, selectcolor=PANEL2, activebackground=PANEL, activeforeground=FG,
                        font=BOLD).pack(anchor="w", padx=6, pady=(6, 0))
-        self.words(box, STEP4)
+        self.step4 = self.words(box, STEP4)
+        self.coop_note = self.words(box, "", fg=GOLD)
+        self.coop_note.pack_forget()
+        self.bind("<Map>", lambda e: self.show_coop() if e.widget is self else None)
         row = self.row(box)
         self.button(row, "Show the sign-in code", self.show_code)
         self.words(box, CODE_HINT, pady=(0, 8))
@@ -508,13 +514,24 @@ class N3dsTab(tk.Frame):
                  lambda on_event: n3ds.deliver(self.kit, self.python, on_event, ftp=where, procs=self.procs),
                  self.sent("over Wi-Fi. Close ftpd on the 3DS"))
 
+    def show_coop(self):
+        """What co-op hosting means for the 3DS, while the 3DS is switched on. Co-op can change while this page is
+        hidden, so it is looked at each time the page shows."""
+        kind = n3ds.coop_hosting(self.kit) if self.service.get() else ""
+        if kind:
+            self.coop_note.configure(text=COOP_LAN if kind == "lan" else COOP_AWAY)
+            self.coop_note.pack(anchor="w", padx=10, after=self.step4)
+        else:
+            self.coop_note.pack_forget()
+
     def toggle_service(self):
         on = bool(self.service.get())
         n3ds.save_config(self.kit, self.cfg, "3ds_service", on or None)
+        self.show_coop()
         self.next_text.set(self.next_step())
         if on:
             self.job("Letting the 3DS through Windows' firewall...",
-                     lambda on_event: n3ds.service_firewall_open(), lambda r: self.status.set(r[1]))
+                     lambda on_event: n3ds.service_firewall_open(self.cfg.get("server_dir", "")), lambda r: self.status.set(r[1]))
         else:
             self.status.set("The 3DS can no longer join from the next PLAY.")
 
