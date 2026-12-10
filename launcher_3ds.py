@@ -314,7 +314,8 @@ def service_firewall_open(server_dir, run=subprocess.run):
         return False, f"Could not change the Windows firewall ({type(e).__name__})."
     if out.returncode == 0 and (out.stdout or "").strip().splitlines()[-1:] == [str(expected)]:
         return True, "Windows firewall: the 3DS can reach this PC."
-    return False, "Could not change the Windows firewall: " + ((out.stderr or out.stdout or "").strip()[-300:] or "no answer")
+    return False, ("Could not let the 3DS through Windows' firewall, so it may not reach this PC. The launcher needs to "
+                   "run as administrator for it.")
 
 
 def save_config(kit, cfg, key, value):
