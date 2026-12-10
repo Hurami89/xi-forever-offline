@@ -172,6 +172,7 @@ class N3dsTab(tk.Frame):
         b = tk.Button(parent, text=text, command=command, bg=ACCENT if main else PANEL2, fg=BG if main else FG,
                       relief="flat", padx=12, activebackground=BORDER, activeforeground=FG)
         b.pack(side="left", padx=(0, 6), pady=6)
+        b.main = main
         self.buttons.append(b)
         return b
 
@@ -217,7 +218,7 @@ class N3dsTab(tk.Frame):
         tk.Label(box, textvariable=self.state, bg=PANEL, fg=FG, font=FONT, justify="left", wraplength=WRAP).pack(
             anchor="w", padx=10, pady=(6, 0))
         row = self.row(box)
-        self.install_button = self.button(row, "Download the 3DS app", self.install_source)
+        self.install_button = self.button(row, "Download the 3DS app", self.install_source, main=True)
         self.tools_button = self.button(row, "Install the helpers", self.install_tools)
 
         box = self.section("2. MAKE THE 3DS APP")
@@ -300,6 +301,10 @@ class N3dsTab(tk.Frame):
             for b in (self.build_button, self.rebuild_button, self.tools_button):
                 b.configure(state="normal" if ready else "disabled")
         self.stop_button.configure(state="normal" if self.busy and self.procs else "disabled")
+        for b in self.buttons:          # a greyed main button loses its colour too, so it does not look pressable
+            if b.main:
+                on = str(b.cget("state")) == "normal"
+                b.configure(bg=ACCENT if on else PANEL2, fg=BG if on else DIM)
         self.install_button.configure(text="Update the 3DS app" if n3ds.installed(self.kit) else "Download the 3DS app")
 
     # ----- what it says -----
