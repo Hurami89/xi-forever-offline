@@ -226,5 +226,30 @@ with tempfile.TemporaryDirectory() as kit, tempfile.TemporaryDirectory() as fold
     service.carry_home(fake, 1)
     check("folder sync off: nothing written", not os.path.exists(path))
 
+# Azahar: portable in the kit, its update question answered once, the app sent as links
+with tempfile.TemporaryDirectory() as kit:
+    card = n3ds.azahar_ready(kit)
+    config = os.path.join(kit, "azahar", "user", "config", "qt-config.ini")
+    with open(config, encoding="utf-8") as handle:
+        first = handle.read()
+    check("Azahar's card and settings are in the kit", os.path.isdir(card) and card.endswith(os.path.join("user", "sdmc"))
+          and "check_for_update_on_start=false" in first)
+    with open(config, "w", encoding="utf-8") as handle:
+        handle.write("[Miscellaneous]\nmine=1\n")
+    n3ds.azahar_ready(kit)
+    with open(config, encoding="utf-8") as handle:
+        check("Azahar's own settings are left alone", handle.read() == "[Miscellaneous]\nmine=1\n")
+    seen = {}
+    real = n3ds.run_events
+    n3ds.run_events = lambda cmd, on_event, procs=None: seen.setdefault("cmd", cmd)
+    n3ds.deliver(kit, ["py"], None, to=card, link=True)
+    n3ds.run_events = real
+    check("the app goes to Azahar's card as links", seen["cmd"][-3:] == ["--to", card, "--link"])
+    try:
+        n3ds.start_azahar(kit)
+        check("no app on Azahar's card: a plain message", False)
+    except n3ds.N3dsError as e:
+        check("no app on Azahar's card: a plain message", "press Play in Azahar" in str(e))
+
 print(f"{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

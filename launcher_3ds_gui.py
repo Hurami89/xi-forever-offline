@@ -52,6 +52,10 @@ STEP3 = ("The first copy is about 20 GB: put the SD card in this PC for that, it
          "small updates later.")
 FTP_HINT = ("On the 3DS: open the Homebrew Launcher and start ftpd. It shows an address such as 192.168.1.30:5000. "
             "Type that here.")
+AZAHAR_HINT = ("No 3DS? Azahar is a free 3DS emulator that plays the 3DS app on this PC. The first press downloads it "
+               "(about 55 MB) and puts the 3DS app on its card, which takes no extra room on this PC. Keys: A, S, Z "
+               "and X are the 3DS's A, B, X and Y, the arrow keys walk, M is START. A gamepad: Azahar's Emulation "
+               "menu, Configure, Controls.")
 AFTER_COPY = ("Then on the 3DS: open the Homebrew Launcher and start XI on Anything. To have it on the HOME Menu, "
               "install cias\\xizone.cia from the SD card with FBI.")
 STEP4 = ("When this is on, PLAY (and Start the world) makes the world reachable from your home network, and starts the "
@@ -282,6 +286,10 @@ class N3dsTab(tk.Frame):
         link.configure(cursor="hand2")
         link.bind("<Button-1>", lambda e: self.app.open_url(FTPD_PAGE))
         self.words(box, AFTER_COPY, fg=FG, pady=(4, 8))
+        row = self.row(box)
+        tk.Label(row, text="Or in Azahar:", bg=PANEL, fg=FG, font=FONT, width=18, anchor="w").pack(side="left")
+        self.button(row, "Play in Azahar", self.play_azahar)
+        self.words(box, AZAHAR_HINT, pady=(0, 8))
 
         box = self.section("4. PLAY")
         self.service = tk.BooleanVar(value=bool(self.cfg.get("3ds_service")))
@@ -513,6 +521,37 @@ class N3dsTab(tk.Frame):
         self.job(f"Sending to the 3DS at {where}...",
                  lambda on_event: n3ds.deliver(self.kit, self.python, on_event, ftp=where, procs=self.procs),
                  self.sent("over Wi-Fi. Close ftpd on the 3DS"))
+
+    def play_azahar(self):
+        """Azahar, downloaded the first time, with the 3DS app on its card (hard links), then started."""
+        if not self.ready_to_send():
+            return
+        import launcher_thirdparty as tp
+        have = os.path.exists(n3ds.azahar_exe(self.kit))
+        if not have and not messagebox.askyesno(
+                "3DS", "Download Azahar, the free 3DS emulator (about 55 MB, from its own GitHub page), and play the "
+                "3DS app in it on this PC?", parent=self):
+            return
+
+        def work(on_event):
+            if not os.path.exists(n3ds.azahar_exe(self.kit)):
+                item = next((i for i in tp.load_manifest(self.kit) if i["id"] == n3ds.AZAHAR), None)
+                if item is None:
+                    raise n3ds.N3dsError("thirdparty.json has no Azahar item.")
+                tp.install(item, self.kit, self.app.ashita, log=lambda text: on_event({"t": "note", "text": text}),
+                           server=self.cfg.get("server_dir"))
+            card = n3ds.azahar_ready(self.kit)
+            n3ds.deliver(self.kit, self.python, on_event, to=card, procs=self.procs, link=True)
+            n3ds.start_azahar(self.kit)
+
+        def done(_result):
+            n3ds.save_config(self.kit, self.cfg, "3ds_sent", int(time.time()))
+            self.next_text.set(self.next_step())
+            self.status.set("Azahar is starting. Sign in there with your launcher account: its profile is ready."
+                            + ("" if self.cfg.get("3ds_service") else
+                               " For the Forever Offline menus, tick Let the 3DS play on this world (4) and press "
+                               "PLAY."))
+        self.job("Getting Azahar ready...", work, done)
 
     def show_coop(self):
         """What co-op hosting means for the 3DS while it is switched on, and the characters another PC has on a trip.

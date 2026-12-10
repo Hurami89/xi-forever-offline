@@ -633,6 +633,34 @@
       "check": "xi3ds/tools/setup_3ds.py"
     },
     {
+      "id": "azahar",
+      "name": "Azahar (3DS emulator)",
+      "author": "the Azahar project (based on Citra)",
+      "license": "GPL-3.0",
+      "homepage": "https://azahar-emu.org",
+      "platforms": [
+        "windows"
+      ],
+      "into": "kit",
+      "note": "For players with no 3DS: the 3DS page's Play in Azahar plays the 3DS app on this PC. Azahar runs portable from the azahar folder (its settings and its SD card in azahar\\user); the 3DS app is put on that card as links, so it takes no extra room. Installs to the azahar folder.",
+      "source": {
+        "type": "github_release",
+        "repo": "azahar-emu/azahar",
+        "tag": "2127.1",
+        "asset": "^azahar-windows-msvc-2127\\.1\\.zip$"
+      },
+      "files": [
+        [
+          "*/",
+          "azahar/"
+        ]
+      ],
+      "keep": [
+        "azahar/user/"
+      ],
+      "check": "azahar/azahar.exe"
+    },
+    {
       "id": "xiloader",
       "name": "xiloader (Phoenix)",
       "author": "Phoenix / LandSandBoat",

@@ -28,6 +28,13 @@ SERVICE_PORT = 54290
 # xifo_kit.ACCOUNT_KEYS.
 ACCOUNT_KEYS = (("game_user", "game_pass"), ("game_user2", "game_pass2"), ("game_user_gm", "game_pass_gm"))
 SERVICE_RULE = "XI Forever Offline 3DS"
+AZAHAR = "azahar"                                # thirdparty.json's item, and where it unpacks in the kit
+# Azahar runs portable when a "user" folder is beside it: its settings and its SD card (user\sdmc) stay in the kit.
+# Its first start would ask about updates over the game, so a new config says no.
+AZAHAR_CONFIG = """[Miscellaneous]
+check_for_update_on_start\\default=false
+check_for_update_on_start=false
+"""
 PYTHON_WINGET = "Python.Python.3.12"
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
@@ -181,11 +188,42 @@ def drives(kit, python):
     return found
 
 
-def deliver(kit, python, on_event, to=None, ftp=None, procs=None):
-    """3ds-card\\ to the card at to (E:\\) or to the 3DS's FTP server at ftp (address[:port])."""
+def deliver(kit, python, on_event, to=None, ftp=None, procs=None, link=False):
+    """3ds-card\\ to the card at to (E:\\) or to the 3DS's FTP server at ftp (address[:port]). link: hard links,
+    for Azahar's card on the kit's own drive."""
     cmd = python + [tool(kit, "card3ds.py"), "send", card_dir(kit), "--json"]
     cmd += ["--to", to] if to else ["--ftp", ftp]
+    if link:
+        cmd.append("--link")
     return run_events(cmd, on_event, procs)
+
+
+def azahar_exe(kit):
+    return os.path.join(kit, AZAHAR, "azahar.exe")
+
+
+def azahar_card(kit):
+    return os.path.join(kit, AZAHAR, "user", "sdmc")
+
+
+def azahar_ready(kit):
+    """Azahar's portable folders, and its first settings when it has none. Returns its card folder."""
+    card = azahar_card(kit)
+    os.makedirs(card, exist_ok=True)
+    config = os.path.join(kit, AZAHAR, "user", "config", "qt-config.ini")
+    if not os.path.exists(config):
+        os.makedirs(os.path.dirname(config), exist_ok=True)
+        with open(config, "w", encoding="utf-8") as handle:
+            handle.write(AZAHAR_CONFIG)
+    return card
+
+
+def start_azahar(kit):
+    """Azahar, running the 3DS app from its card."""
+    app = os.path.join(azahar_card(kit), "3ds", "xizone.3dsx")
+    if not os.path.exists(app):
+        raise N3dsError("Azahar has no 3DS app yet: press Play in Azahar again.")
+    return subprocess.Popen([azahar_exe(kit), app], cwd=os.path.dirname(azahar_exe(kit)))
 
 
 def accounts(cfg):
