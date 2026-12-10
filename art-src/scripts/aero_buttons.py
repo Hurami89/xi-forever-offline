@@ -44,6 +44,7 @@ BUTTONS = {
     'options':  ('OPTIONS',  ['ferena'], 'sky'),
     'system':   ('SYSTEM',   ['apu-blue'], 'sky'),
     'coop':          ('CO-OP',           ['mini-mithra'], 'leaf'),
+    'n3ds':          ('3DS',             ['apu-red'], 'sky'),
     'coop_on':       ('TURN CO-OP ON',   ['mini-mithra'], 'leaf'),
     'coop_host':     ('START HOSTING',   ['hume-pres'], 'leaf'),
     'coop_stop':     ('STOP HOSTING',    ['behemoth'], 'aqua'),

@@ -39,7 +39,7 @@ FIG = {
     'coop': ['taru', 'mithra-girl'], 'coop_on': ['bust-f3'], 'coop_host': ['shantotto'], 'coop_stop': ['yagudo'],
     'coop_cancel': ['yagudo'], 'coop_kick': ['black-mage'], 'coop_ban': ['yagudo'], 'coop_unban': ['white-mage'],
     'coop_visit': ['mithra'], 'coop_again': ['mithra'], 'coop_play': ['shantotto'], 'coop_home': ['bust-m4'],
-    'coop_sendhome': ['ajido'], 'coop_test': ['cardian'], 'coop_forget': ['mandragora'],
+    'coop_sendhome': ['ajido'], 'coop_test': ['cardian'], 'coop_forget': ['mandragora'], 'n3ds': ['summoner'],
 }
 POOL = ['bust-m1', 'bust-f3', 'bust-m4', 'bust-f5', 'bust-m8', 'mithra-head', 'bust-m0', 'bust-f0', 'cardian', 'mandragora']
 CARDS = {'iron': 'taru-mage', 'steel': 'mithra', 'silver': 'yagudo', 'random': 'cardian'}   # the HARDCORE menu cards

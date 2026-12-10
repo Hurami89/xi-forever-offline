@@ -46,6 +46,7 @@ BUTTONS = {
     'options':  ('OPTIONS',  [('beastmaster', (0.0, 0.0, 0.8, 0.55))], 'sunset'),
     'system':   ('SYSTEM',   [('black-mage', (0.15, 0.0, 0.9, 0.62))], 'sunset'),
     'coop':          ('CO-OP',           [('character-races', (0.0, 0.02, 1.0, 0.42))], 'sunset'),
+    'n3ds':          ('3DS',             [('red-mage', (0.12, 0.0, 0.62, 0.42))], 'sunset'),
     'coop_on':       ('TURN CO-OP ON',   [('character-races', (0.0, 0.02, 1.0, 0.42))], 'sunset'),
     'coop_host':     ('START HOSTING',   [('paladin', (0.25, 0.0, 1.0, 0.42))], 'sunset'),
     'coop_stop':     ('STOP HOSTING',    [('dark-knight', (0.42, 0.0, 1.0, 0.62))], 'night'),
@@ -68,7 +69,7 @@ BUTTONS = {
     'coop_carry_folder': ('FOLDER...',          [('ca-children', (0.5, 0.0, 1.0, 0.75))], 'night'),
 }
 ANCHOR = {'play': 0.62, 'stop': 0.7, 'squad': 0.5, 'update': 0.3, 'tools': 0.35, 'addons': 0.35, 'options': 0.35,
-          'coop': 0.5, 'coop_on': 0.5, 'coop_play': 0.55, 'coop_stop': 0.6}
+          'coop': 0.5, 'n3ds': 0.4, 'coop_on': 0.5, 'coop_play': 0.55, 'coop_stop': 0.6}
 HEADERS = {'coop_head_host': 'HOST MY WORLD', 'coop_head_visit': 'VISIT A FRIEND'}
 BADGES = {                                           # name: (label, colour of the tube)
     'home':        ('HOME',          (70, 240, 180)),

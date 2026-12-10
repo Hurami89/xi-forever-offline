@@ -42,6 +42,7 @@ BUTTONS = {
     'options':  ('OPTIONS',  [('thief', 'Default_00')], 'blue'),
     'system':   ('SYSTEM',   [('black', 'Default_00')], 'blue'),
     'coop':          ('CO-OP',           [('white', 'Default_00')], 'blue'),
+    'n3ds':          ('3DS',             [('black', 'Ready_00')], 'blue'),
     'coop_on':       ('TURN CO-OP ON',   [('white', 'Ready_00')], 'blue'),
     'coop_host':     ('START HOSTING',   [('knight', 'Ready_00')], 'blue'),
     'coop_stop':     ('STOP HOSTING',    [('knight', 'Dying_00')], 'red'),

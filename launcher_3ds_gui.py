@@ -1,4 +1,4 @@
-"""The launcher's 3DS page (under CO-OP): get the 3DS app's source, make the app from this PC's game, copy it to the
+"""The launcher's 3DS page (its own button on the bottom bar): get the 3DS app's source, make the app from this PC's game, copy it to the
 3DS, and let the 3DS play on this world.
 
 All the work is in launcher_3ds.py; this file is only the page. Every step runs in a background thread and talks to the
@@ -25,7 +25,7 @@ except Exception:
     pass
 _UI_FONT = core.ui_fonts()[0]
 FONT, SMALL, BOLD = (_UI_FONT, 10), (_UI_FONT, 9), (_UI_FONT, 10, "bold")
-WRAP = 940
+WRAP = 1060
 LOG_LINES = 200
 MOST_WORKERS = 32
 HOME_PAGE = "https://github.com/hasanzainul10/xi-on-3dswitch"
