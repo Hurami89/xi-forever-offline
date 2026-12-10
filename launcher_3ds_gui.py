@@ -35,9 +35,10 @@ PARTS = {"Finding the game": "Finding your game", "Preparing the game's code": "
          "Building the app": "Making the 3DS app", "Converting the game's data": "Converting the game's pictures, "
          "sounds and text", "Zone packs": "Making the 3D areas", "Putting it on the SD card": "Getting it ready to copy"}
 
-INTRO = "Play this world on a Nintendo 3DS or 2DS, over your home Wi-Fi."
-NEEDS = ("You need: a 3DS or 2DS that runs homebrew (custom firmware such as Luma3DS, with the Homebrew Launcher), an "
-         "SD card with about 20 GB free, and about 25 GB free on this PC.")
+INTRO = "Play this world on a New Nintendo 3DS or New 2DS XL, over your home Wi-Fi."
+NEEDS = ("You need: a New 3DS, New 3DS XL or New 2DS XL (the older 3DS and 2DS can't run it) that runs homebrew "
+         "(custom firmware such as Luma3DS, with the Homebrew Launcher), an SD card with about 20 GB free, and about "
+         "25 GB free on this PC.")
 PRIVATE = ("The 3DS app is made on this PC from your own copy of the game. Nothing of the game is downloaded, and what "
            "is made must not be shared: keep it on your own PC and 3DS.")
 STEP1 = ("Downloads the 3DS app's source (a few MB, from XI on Anything's 3DS port) and the free helpers that turn it "
