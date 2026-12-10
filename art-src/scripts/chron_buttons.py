@@ -44,6 +44,7 @@ BUTTONS = {
     'rules':    ('RULES',    ['samurai'], 0.42),
     'options':  ('OPTIONS',  ['blue-mage'], 0.5),
     'system':   ('SYSTEM',   ['corsair'], 0.55),
+    'n3ds':     ('3DS',      ['red-mage'], 0.55),        # the 3DS page's own bar button
     'coop':          ('CO-OP',           ['thief', 'bard'], 0.55),
     'coop_on':       ('TURN CO-OP ON',   ['bard'], 0.5),
     'coop_host':     ('START HOSTING',   ['kam-lanaut'], 0.42),

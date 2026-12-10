@@ -30,7 +30,7 @@ MOUNT = {
     'hardcore': 'bomb', 'squad': 'raptor', 'world': 'crawler', 'rules': 'wivre', 'options': 'chocobo',
     'system': 'wivre', 'exit': 'chocobo', 'stop': 'raptor', 'addons': 'bomb', 'settings': 'wivre', 'tools': 'raptor',
     'config': 'crawler', 'update': 'chocobo', 'logs': 'raptor', 'coop': 'crawler', 'coop_visit': 'crawler',
-    'coop_host': 'chocobo',
+    'coop_host': 'chocobo', 'n3ds': 'chocobo',
 }
 POOL = ['chocobo', 'raptor', 'wivre', 'bomb', 'crawler', 'chocobo_art']
 CARDS = {'iron': 'wivre', 'steel': 'raptor', 'silver': 'crawler', 'random': 'bomb'}   # the HARDCORE menu cards

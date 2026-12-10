@@ -22,8 +22,8 @@ from launcher_widgets import LINE as LINE_COLOUR
 NAV_BUTTONS = (("home", "HOME", ("Play",)), ("world", "WORLD", ("World",)), ("rules", "RULES", ("Rules",)),
                ("squad", "SQUADS", ("Squad",)),
                ("options", "OPTIONS", ("Graphics", "Shaders", "Controller", "Addons", "Plugins", "Other", "Theme")),
-               ("coop", "CO-OP", ("Co-op",)), ("system", "SYSTEM", ("Settings", "Patch notes", "Characters", "Era", "Logs", "About")))
-WINDOW = (1100, 810)            # one size for every page
+               ("coop", "CO-OP", ("Co-op",)), ("n3ds", "3DS", ("3DS",)), ("system", "SYSTEM", ("Settings", "Patch notes", "Characters", "Era", "Logs", "About")))
+WINDOW = (1220, 810)            # one size for every page (1220: room for the 3DS button on the bar; the Steam Deck is 1280)
 COOP_WINDOW = (1240, 900)       # ...but the CO-OP page
 BANNER = (800, 320)             # the Play page's picture (the classic page: 920 x 368)
 # (2026-12-04) the status lines of a sleeping world: with one of these there is nothing to say beside PLAY (PlayPage.tick)

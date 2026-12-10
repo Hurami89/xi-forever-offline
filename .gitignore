@@ -45,6 +45,9 @@
 !/launcher_hood.py
 !/launcher_hd.py
 !/launcher_hd_gui.py
+!/launcher_3ds.py
+!/launcher_3ds_gui.py
+!/launcher_3ds_service.py
 # Stinkshell, the online chat room (off by default; its relay is dev/stinkshell/stinkshell_relay.py)
 !/launcher_stinkshell.py
 # Hardcore modes (Iron / Steel / Silver): the menu, and the three rate profiles (hardcore.json / hardcore_state.json stay yours)

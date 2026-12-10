@@ -58,12 +58,13 @@ if newer:
             raise AssertionError(what)
     ok(app.new_ui is True, "the newer look is on")
     titles = [g["title"] for g in app.nav_groups]
-    ok(titles == ["HOME", "WORLD", "RULES", "SQUADS", "OPTIONS", "CO-OP", "SYSTEM"], f"bar buttons: {titles}")
+    ok(titles == ["HOME", "WORLD", "RULES", "SQUADS", "OPTIONS", "CO-OP", "3DS", "SYSTEM"], f"bar buttons: {titles}")
     for group in app.nav_groups:
         app.select_tab(group["members"][0][1]); settle(0.15)
         lit = [g["title"] for g in app.nav_groups if g["button"].line.cget("bg") == P.GOLD]
         ok(lit == [group["title"]], f"gold line under {group['title']} only: {lit}")
-        ok(app.winfo_width() == 1100 and app.winfo_height() == 810, f"one window size ({app.winfo_width()}x{app.winfo_height()})")
+        size = pages_mod.COOP_WINDOW if group["title"] == "CO-OP" else pages_mod.WINDOW      # CO-OP is roomier on purpose
+        ok((app.winfo_width(), app.winfo_height()) == size, f"{group['title']}: window {app.winfo_width()}x{app.winfo_height()}, not {size}")
     # the classic list shows the same settings as the new pages
     before = app.rates_tab.collect()
     app.rules_page.controls["map.EXP_RATE"].nudge(1); settle(0.1)

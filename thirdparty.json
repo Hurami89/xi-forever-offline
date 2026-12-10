@@ -607,6 +607,32 @@
       "check": "XIForeverCharEditor/XIForeverCharEditor.exe"
     },
     {
+      "id": "xi3ds",
+      "name": "3DS client (XI on Anything)",
+      "author": "the XI on Anything 3DS port's authors",
+      "license": "MIT",
+      "homepage": "https://github.com/hasanzainul10/xi-on-3dswitch",
+      "into": "kit",
+      "platforms": [
+        "windows"
+      ],
+      "note": "Play this world on a Nintendo 3DS over your home Wi-Fi. This is only the source: the 3DS page (its button on the bottom bar) builds the 3DS app and its data from your own game (about an hour the first time; it needs Python 3.12 and devkitPro's free 3DS compiler, which that page installs) and puts them on the SD card or sends them over Wi-Fi. Installs to the xi3ds folder.",
+      "source": {
+        "type": "github_release",
+        "repo": "hasanzainul10/xi-on-3dswitch",
+        "tag": "3ds-v0.4",
+        "asset": "^xi-3ds-src-3ds-v[0-9.]+\\.zip$",
+        "sha256sums": "SHA256SUMS.txt"
+      },
+      "files": [
+        [
+          "xi3ds/",
+          "xi3ds/"
+        ]
+      ],
+      "check": "xi3ds/tools/setup_3ds.py"
+    },
+    {
       "id": "xiloader",
       "name": "xiloader (Phoenix)",
       "author": "Phoenix / LandSandBoat",
