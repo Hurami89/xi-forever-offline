@@ -58,9 +58,9 @@ AZAHAR_HINT = ("No 3DS? Azahar is a free 3DS emulator that plays the 3DS app on 
                "menu, Configure, Controls.")
 AFTER_COPY = ("Then on the 3DS: open the Homebrew Launcher and start XI on Anything. To have it on the HOME Menu, "
               "install cias\\xizone.cia from the SD card with FBI.")
-STEP4 = ("When this is on, PLAY (and Start the world) makes the world reachable from your home network, and starts the "
-         "3DS's own menus: squad, hardcore characters and visits. The launcher lets the 3DS through Windows' "
-         "firewall.")
+STEP4 = ("When this is on, starting the world makes it reachable from your home network, and starts the 3DS's own "
+         "menus: squad, hardcore characters and visits. The launcher lets the 3DS through Windows' firewall. Start the "
+         "world for the 3DS starts it without the game on this PC (STOP closes it); PLAY starts both.")
 COOP_LAN = "Co-op is hosting on your home network: your friends and the 3DS can both play."
 COOP_AWAY = ("Co-op is hosting over the internet, which the 3DS cannot reach: it cannot join while you host this way. "
              "To play from both, choose Same network on the CO-OP page.")
@@ -301,6 +301,7 @@ class N3dsTab(tk.Frame):
         self.coop_note.pack_forget()
         self.bind("<Map>", lambda e: self.show_coop() if e.widget is self else None)
         row = self.row(box)
+        self.button(row, "Start the world for the 3DS", self.start_world, main=True)
         self.button(row, "Show the sign-in code", self.show_code)
         self.words(box, CODE_HINT, pady=(0, 8))
         self.set_buttons()
@@ -365,9 +366,9 @@ class N3dsTab(tk.Frame):
         if (self.cfg.get("3ds_sent") or 0) < built.get("at", 0):
             return "Next: copy it to the 3DS (3)."
         if not self.cfg.get("3ds_service"):
-            return "Next: tick Let the 3DS play on this world (4), then press PLAY."
-        return ("Ready. Press PLAY here, then start XI on Anything on the 3DS and sign in: Show the sign-in code (4) "
-                "does it for you.")
+            return "Next: tick Let the 3DS play on this world (4), then press Start the world for the 3DS."
+        return ("Ready. Press Start the world for the 3DS (4), then start XI on Anything on the 3DS and sign in: Show "
+                "the sign-in code (4) does it for you.")
 
     def show_state(self):
         self.status.set("")
@@ -549,8 +550,8 @@ class N3dsTab(tk.Frame):
             self.next_text.set(self.next_step())
             self.status.set("Azahar is starting. Sign in there with your launcher account: its profile is ready."
                             + ("" if self.cfg.get("3ds_service") else
-                               " For the Forever Offline menus, tick Let the 3DS play on this world (4) and press "
-                               "PLAY."))
+                               " For the Forever Offline menus, tick Let the 3DS play on this world (4).")
+                            + " If the world is not running yet, press Start the world for the 3DS (4).")
         self.job("Getting Azahar ready...", work, done)
 
     def show_coop(self):
@@ -578,6 +579,20 @@ class N3dsTab(tk.Frame):
                      lambda on_event: n3ds.service_firewall_open(self.cfg.get("server_dir", "")), lambda r: self.status.set(r[1]))
         else:
             self.status.set("The 3DS can no longer join from the next PLAY.")
+
+    def start_world(self):
+        """The launcher's own Start the world only: the database and the servers as PLAY starts them, the 3DS's
+        service with them when it is switched on, and not the game on this PC."""
+        if getattr(self.app, "running", False):
+            messagebox.showinfo("3DS", "The world is running already. STOP closes it.", parent=self)
+            return
+        if not self.service.get():
+            if not messagebox.askyesno("3DS", "Let the 3DS play on this world too? Without it the 3DS cannot reach "
+                                       "the world.", parent=self):
+                return
+            self.service.set(True)
+            self.toggle_service()
+        self.app.start_world_only()
 
     def show_code(self):
         if self.python is None or not n3ds.installed(self.kit):

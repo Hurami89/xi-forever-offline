@@ -257,5 +257,40 @@ with tempfile.TemporaryDirectory() as kit:
     except n3ds.N3dsError as e:
         check("no app on Azahar's card: a plain message", "press Play in Azahar" in str(e))
 
+# Start the world for the 3DS: the launcher's own world-only start, with the 3DS switched on first
+import tkinter as tk
+from tkinter import messagebox
+import launcher_3ds_gui as gui
+with tempfile.TemporaryDirectory() as kit:
+    with open(os.path.join(kit, "config.json"), "w", encoding="utf-8") as handle:
+        json.dump({}, handle)
+    import launcher_core as core
+    old_kit, core.KIT_DIR = core.KIT_DIR, kit
+    started = []
+
+    class FakeApp:
+        running = False
+        ashita = None
+        cfg = {}
+        open_url = say = staticmethod(lambda *a: None)
+        start_world_only = staticmethod(lambda: started.append(1))
+    root = tk.Tk()
+    root.withdraw()
+    page = gui.N3dsTab(root, FakeApp())
+    page.refresh = lambda: None
+    asked = []
+    messagebox.askyesno = lambda *a, **k: asked.append(1) or True
+    page.job = lambda *a, **k: None          # (the firewall step)
+    page.start_world()
+    check("Start the world: the 3DS is switched on, then the world-only start", asked and started == [1]
+          and FakeApp.cfg.get("3ds_service") is True)
+    FakeApp.running = True
+    told = []
+    messagebox.showinfo = lambda *a, **k: told.append(a[1])
+    page.start_world()
+    check("a running world is not started again", started == [1] and told and "running already" in told[0])
+    root.destroy()
+    core.KIT_DIR = old_kit
+
 print(f"{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
