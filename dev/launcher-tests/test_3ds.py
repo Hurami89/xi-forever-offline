@@ -284,6 +284,13 @@ with tempfile.TemporaryDirectory() as kit:
     page.start_world()
     check("Start world only: the 3DS is switched on, then the world-only start", asked and started == [1]
           and FakeApp.cfg.get("3ds_service") is True)
+    told = []
+    messagebox.showinfo = lambda *a, **k: told.append(a[1])
+    co.away = lambda cfg, connect=None: [{"name": "Inaha", "host": {"world": {"name": "The Hub"}}}]
+    page.start_world()
+    check("a character on a trip: no start, and it says why", started == [1] and told
+          and "Inaha is on a trip to The Hub" in told[0])
+    co.away = lambda cfg, connect=None: []
     FakeApp.running = True
     told = []
     messagebox.showinfo = lambda *a, **k: told.append(a[1])

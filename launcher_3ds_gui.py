@@ -589,6 +589,19 @@ class N3dsTab(tk.Frame):
         if getattr(self.app, "running", False):
             messagebox.showinfo("3DS", "The world is running already. STOP closes it.", parent=self)
             return
+        try:
+            import launcher_coop as co
+            away = co.away(self.cfg)
+        except Exception:
+            away = []
+        if away:
+            # the launcher's start plays a trip when a character is on one, and opens the game on this PC for it
+            trip = away[0]
+            world = str(((trip.get("host") or {}).get("world") or {}).get("name", "")) or "another world"
+            messagebox.showinfo("3DS", f"{trip['name']} is on a trip to {world}: Start world only would play that trip "
+                                "on this PC. Come home first (on the 3DS: Come home, or the CO-OP page here).",
+                                parent=self)
+            return
         if not self.service.get():
             if not messagebox.askyesno("3DS", "Let the 3DS play on this world too? Without it the 3DS cannot reach "
                                        "the world.", parent=self):
