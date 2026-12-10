@@ -293,22 +293,39 @@ def coop_hosting(kit):
     return co.address_kind(settings["address"])
 
 
+def trip_lines(cfg, kit):
+    """What other PCs' trip markers in the character folder mean here, as lines for the log and the 3DS page."""
+    import launcher_3ds_service as service
+    return [f"{name} is on a trip to {world} from another PC: play it there, or wait until it comes home."
+            for name, world in service.trips_elsewhere(cfg, kit)]
+
+
 def before_servers(kit, cfg, hosting, log):
     """Called by PLAY before the servers start, after co-op's own setup. With the 3DS switched on, the world answers on
     this PC's LAN address (the 3DS cannot reach 127.0.0.1; the game on this PC can reach either). Co-op hosting keeps
     its own address: on the home network the 3DS shares it, on any other the 3DS sits this one out. Switched off, an
-    address this page set goes back to 127.0.0.1. Returns the address the service answers on, or None for no
-    service."""
+    address this page set goes back to 127.0.0.1, and nothing else is touched. Returns the address the service answers
+    on, or None for no service."""
     import launcher_coop as co
-    current = co.zone_address(cfg)
+    import launcher_3ds_service as service
+    try:
+        for line in trip_lines(cfg, kit):
+            log(line)
+    except OSError:
+        pass
     set_by_us = cfg.get("3ds_zoneip_set") or ""
     if not cfg.get("3ds_service"):
         if set_by_us:
-            if current == set_by_us and not hosting:
+            if co.zone_address(cfg) == set_by_us and not hosting:
                 co.set_zone_address(cfg, "127.0.0.1")
                 log("3DS: switched off, the world is private to this PC again.")
             save_config(kit, cfg, "3ds_zoneip_set", None)
         return None
+    try:
+        service.mark_trips(cfg, kit, co.away(cfg))
+    except Exception as e:
+        log(f"3DS: the character folder's trip notes were not updated ({e}).")
+    current = co.zone_address(cfg)
     if hosting:
         if co.address_kind(current or "") == "lan":
             return current

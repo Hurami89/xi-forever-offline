@@ -102,6 +102,7 @@ world = {"zoneip": "127.0.0.1"}
 co.zone_address = lambda cfg, connect=None: world["zoneip"]
 co.set_zone_address = lambda cfg, address, connect=None: world.update(zoneip=address)
 co.suggest_address = lambda mode, addresses=None: "192.168.1.20" if mode == "lan" else ""
+co.away = lambda cfg, connect=None: []
 with tempfile.TemporaryDirectory() as kit:
     with open(os.path.join(kit, "config.json"), "w", encoding="utf-8") as handle:
         json.dump({}, handle)
@@ -130,6 +131,100 @@ script = n3ds.firewall_script(r"D:\XI\server")
 check("the firewall rule has its own name and covers the servers and the service",
       "XI Forever Offline 3DS" in script and "xi_map.exe" in script and "54290" in script and "LocalSubnet" in script
       and co.FIREWALL_RULE not in script)
+
+# switched off, PLAY touches neither the database nor the folder
+def refuse(*a, **k):
+    raise AssertionError("called with the 3DS switched off")
+
+
+saved = {name: getattr(co, name) for name in ("zone_address", "set_zone_address", "away")}
+for name in saved:
+    setattr(co, name, refuse)
+with tempfile.TemporaryDirectory() as kit:
+    try:
+        quiet = n3ds.before_servers(kit, {}, False, lambda line: None) is None
+    except AssertionError:
+        quiet = False
+    check("3DS switched off: PLAY leaves co-op and the database alone", quiet and os.listdir(kit) == [])
+for name, value in saved.items():
+    setattr(co, name, value)
+
+# trip markers in the character folder: this PC's come and go, another PC's are read
+import launcher_3ds_service as service
+with tempfile.TemporaryDirectory() as kit, tempfile.TemporaryDirectory() as other, \
+        tempfile.TemporaryDirectory() as folder:
+    cfg = {"char_sync": True, "char_sync_dir": folder}
+    trip = [{"name": "Ayame", "since": "2026-12-10 10:00:00", "host": {"world": {"name": "The Hub"}}}]
+    service.mark_trips(cfg, kit, trip)
+    check("a trip leaves a marker", os.listdir(folder) == ["Ayame.away.json"])
+    check("this PC's own marker is not a trip elsewhere", service.trips_elsewhere(cfg, kit) == [])
+    check("another PC reads it", n3ds.trip_lines(cfg, other) == [
+        "Ayame is on a trip to The Hub from another PC: play it there, or wait until it comes home."])
+    service.mark_trips(cfg, other, [])
+    check("another PC never removes it", os.listdir(folder) == ["Ayame.away.json"])
+    service.mark_trips(cfg, kit, [])
+    check("home again: the marker goes", os.listdir(folder) == [])
+    service.mark_trips({"char_sync_dir": folder}, kit, trip)
+    check("folder sync off: no marker", os.listdir(folder) == [])
+
+# a character back from a trip goes to the folder at once, in the kit's own bookkeeping
+class FakeCursor:
+    def execute(self, query, params=()):
+        self.found = [("Ayame",)]
+
+    def fetchall(self):
+        return self.found
+
+    def close(self):
+        pass
+
+
+class FakeConn:
+    def cursor(self):
+        return FakeCursor()
+
+    def close(self):
+        pass
+
+
+class FakePassport:
+    CARRY_EXT = ".xichar"
+
+    def __init__(self, kit_dir):
+        self.state = {}
+
+    connect = staticmethod(lambda cfg: FakeConn())
+    save_carry = staticmethod(lambda conn, charid: b"carry-bytes")
+    unpack = staticmethod(lambda data: {"tables": {}, "squad": None, "made": 7})
+    _fingerprint = staticmethod(lambda data: "fp-" + str(len(data)))
+
+    def _sync_state(self, kit_dir):
+        return dict(self.state)
+
+    def _write_sync_state(self, kit_dir, state):
+        self.state = state
+
+
+class FakeKit:
+    pass
+
+
+with tempfile.TemporaryDirectory() as kit, tempfile.TemporaryDirectory() as folder:
+    fake = FakeKit()
+    fake.dir, fake.pp = kit, FakePassport(kit)
+    fake.cfg = {"char_sync": True, "char_sync_dir": folder}
+    service.carry_home(fake, 1)
+    path = os.path.join(folder, "Ayame.xichar")
+    check("back home: saved to the folder at once", os.path.exists(path)
+          and fake.pp.state["Ayame"]["mark"] == "fp-11" and fake.pp.state["Ayame"]["made"] == 7)
+    os.remove(path)
+    fake.pp.state = {"Ayame": {"refused": True}}
+    service.carry_home(fake, 1)
+    check("a refused file waits for the launcher's own sync", not os.path.exists(path))
+    fake.cfg = {"char_sync": False, "char_sync_dir": folder}
+    fake.pp.state = {}
+    service.carry_home(fake, 1)
+    check("folder sync off: nothing written", not os.path.exists(path))
 
 print(f"{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -515,11 +515,16 @@ class N3dsTab(tk.Frame):
                  self.sent("over Wi-Fi. Close ftpd on the 3DS"))
 
     def show_coop(self):
-        """What co-op hosting means for the 3DS, while the 3DS is switched on. Co-op can change while this page is
-        hidden, so it is looked at each time the page shows."""
+        """What co-op hosting means for the 3DS while it is switched on, and the characters another PC has on a trip.
+        Both can change while this page is hidden, so they are looked at each time it shows."""
         kind = n3ds.coop_hosting(self.kit) if self.service.get() else ""
-        if kind:
-            self.coop_note.configure(text=COOP_LAN if kind == "lan" else COOP_AWAY)
+        lines = [COOP_LAN if kind == "lan" else COOP_AWAY] if kind else []
+        try:
+            lines += n3ds.trip_lines(self.cfg, self.kit)
+        except OSError:
+            pass
+        if lines:
+            self.coop_note.configure(text="\n".join(lines))
             self.coop_note.pack(anchor="w", padx=10, after=self.step4)
         else:
             self.coop_note.pack_forget()
