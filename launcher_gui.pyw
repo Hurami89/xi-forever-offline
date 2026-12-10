@@ -3982,6 +3982,15 @@ class App(tk.Tk):
                 self.coop_tab = None
                 print(f"The Co-op page could not be made: {e}")
 
+        # 3DS tab: build XI on Anything's 3DS client from this PC's game and play this world on a 3DS (launcher_3ds_gui.py)
+        self.n3ds_tab = None
+        try:
+            import launcher_3ds_gui
+            self.n3ds_tab = launcher_3ds_gui.N3dsTab(tabs, self)
+            tabs.add(self.n3ds_tab, text="  3DS  ")
+        except Exception as e:
+            print(f"The 3DS page could not be made: {e}")
+
         # Addons / Plugins tabs
         self.lists = []
         if self.ashita and os.path.isdir(self.ashita):
@@ -5283,6 +5292,12 @@ class App(tk.Tk):
                 hosting = self.coop_tab.before_servers(self.say)
             except Exception as e:
                 self.say(f"Co-op: could not set up hosting ({e}) - starting as a private world.")
+        self.n3ds_address = None
+        try:                                  # the 3DS client (launcher_3ds.py): the world on the LAN address, for the 3DS
+            import launcher_3ds
+            self.n3ds_address = launcher_3ds.before_servers(HERE, self.cfg, hosting, self.say)
+        except Exception as e:
+            self.say(f"3DS: {e}")
 
         try:                               # (2026-11-30, Billy, Kroked) files an older server version left behind
             import launcher_update
@@ -5371,6 +5386,9 @@ class App(tk.Tk):
                 self.say(f"Co-op: {e}")
 
         self.start_ah_sim()
+        if self.n3ds_address:
+            import launcher_3ds
+            self.n3ds_proc = launcher_3ds.start_service(HERE, self.n3ds_address, LOGS, self.say)
         if core.needs_ai(self.rates):        # Quiet world / Living world: nothing talks through the AI, so leave Ollama alone
             self.start_ollama()
         else:
@@ -6121,6 +6139,10 @@ class App(tk.Tk):
         if ah is not None:
             core.kill_tree(ah)   # (the packaged exe: the starter and the real helper both)
             self.ah_proc = None
+        n3ds = getattr(self, "n3ds_proc", None)
+        if n3ds is not None:
+            core.kill_tree(n3ds)
+            self.n3ds_proc = None
         try:                     # (2026-12-04) the World monitor closes with the world
             import launcher_world_monitor as wmon
             wmon.stop(self.__dict__.setdefault("world_monitor_state", {}))

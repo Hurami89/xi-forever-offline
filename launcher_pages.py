@@ -22,7 +22,7 @@ from launcher_widgets import LINE as LINE_COLOUR
 NAV_BUTTONS = (("home", "HOME", ("Play",)), ("world", "WORLD", ("World",)), ("rules", "RULES", ("Rules",)),
                ("squad", "SQUADS", ("Squad",)),
                ("options", "OPTIONS", ("Graphics", "Shaders", "Controller", "Addons", "Plugins", "Other", "Theme")),
-               ("coop", "CO-OP", ("Co-op",)), ("system", "SYSTEM", ("Settings", "Patch notes", "Characters", "Era", "Logs", "About")))
+               ("coop", "CO-OP", ("Co-op", "3DS")), ("system", "SYSTEM", ("Settings", "Patch notes", "Characters", "Era", "Logs", "About")))
 WINDOW = (1100, 810)            # one size for every page
 COOP_WINDOW = (1240, 900)       # ...but the CO-OP page
 BANNER = (800, 320)             # the Play page's picture (the classic page: 920 x 368)
