@@ -131,19 +131,21 @@ def setup_cmd(kit, python, *args):
 
 
 def check(kit, python, on_event):
-    """What this PC lacks for the build: a list of lines (empty = ready)."""
-    missing = []
+    """What this PC lacks for the build, and what it can run at once: {"missing": [lines; empty = ready], "cores",
+    "ram_gb", "jobs" (the workers Auto uses), "dump_windows"}."""
+    found = {}
 
     def keep(event):
         if event["t"] == "check":
-            missing.extend(event.get("missing") or [])
+            found.update(event)
         on_event(event)
     try:
         run_events(python + [tool(kit, "setup_3ds.py"), "--check", "--json"], keep)
     except N3dsError:
-        if not missing:
+        if not found:
             raise
-    return missing
+    found.setdefault("missing", [])
+    return found
 
 
 def install_tools(kit, python, on_event, procs=None):
@@ -152,14 +154,19 @@ def install_tools(kit, python, on_event, procs=None):
     return run_events(python + [tool(kit, "setup_3ds.py"), "--install", "--check", "--json"], on_event, procs)
 
 
-def build(kit, python, on_event, procs=None, zones=None, redo=False):
-    """The app and the data, into 3ds-card\\. Returns the "done" event (card, server, version, loader, set, game)."""
+def build(kit, python, on_event, procs=None, zones=None, redo=False, jobs=0, hidden=False):
+    """The app and the data, into 3ds-card\\. jobs: workers at once (0 = what this PC suits); hidden: the game copies
+    that make the 3D areas open no window. Returns the "done" event (card, server, version, loader, set, game)."""
     os.makedirs(card_dir(kit), exist_ok=True)
     args = []
     if zones:
         args += ["--zones", zones]
     if redo:
         args.append("--redo-data")
+    if jobs:
+        args += ["--jobs", str(int(jobs))]
+    if hidden:
+        args.append("--dump-hidden")
     return run_events(setup_cmd(kit, python, *args), on_event, procs)
 
 
