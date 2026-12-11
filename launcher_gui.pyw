@@ -2712,14 +2712,14 @@ class UpdatesTab(tk.Frame):
     def build_revamped(self):
         box = tk.Frame(self, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
         box.pack(fill="x", padx=14, pady=(0, 6))
-        tk.Label(box, text="Revamped Squads and Gambits", bg=PANEL, fg=FG, font=(UI_FONT, 12, "bold")).pack(anchor="w", padx=12, pady=(10, 2))
+        tk.Label(box, text="Gambits and Squads: Revamped or original", bg=PANEL, fg=FG, font=(UI_FONT, 12, "bold")).pack(anchor="w", padx=12, pady=(10, 2))
         self.revamped_text = tk.StringVar()
         tk.Label(box, textvariable=self.revamped_text, bg=PANEL, fg=DIM, wraplength=880, justify="left",
                  font=(UI_FONT, 9)).pack(anchor="w", padx=12, pady=(2, 4))
         bar = tk.Frame(box, bg=PANEL)
         bar.pack(anchor="w", padx=12, pady=(0, 12))
         self.revamped_buttons = []
-        for text, value in (("Use the Revamped versions", "revamped"), ("Use the old versions", "stock")):
+        for text, value in (("Use Revamped", "revamped"), ("Use original", "stock")):
             button = tk.Button(bar, text=text, command=lambda v=value: self.revamped_switch(v), bg=PANEL2, fg=FG, relief="flat",
                                padx=12, pady=5, activebackground=BORDER, activeforeground=FG, disabledforeground=DIM)
             button.pack(side="left", padx=(0, 8))
@@ -2732,13 +2732,13 @@ class UpdatesTab(tk.Frame):
         kit, ashita = HERE, self.app.ashita
         found = rv.detected(ashita)
         if not found:
-            self.revamped_text.set("No Revamped Squads or Gambits package is installed, so nothing to switch. The old ones stay as they are.")
+            self.revamped_text.set("Install Gambits Revamped or Squads Revamped to choose here. Until then you play with the original versions.")
             for button in self.revamped_buttons:
                 button.configure(state="disabled")
             return
-        names = ", ".join("%s: %s" % (rv.TABLE[c]["label"], {"revamped": "Revamped", "stock": "old"}.get(rv.choice(kit, c), "not chosen")) for c in found)
-        self.revamped_text.set("Revamped is installed. Now: " + names + ". The old add-ons stay installed with their settings; "
-                               "only their lines in the start script are switched, and the change applies at the next launch.")
+        names = ", ".join("%s: %s" % (rv.TABLE[c]["label"], {"revamped": "Revamped", "stock": "original"}.get(rv.choice(kit, c), "not chosen")) for c in found)
+        self.revamped_text.set("Choose which version you play with. Now: " + names + ". Your original add-ons and their settings are kept, "
+                               "so you can switch back at any time. The change takes effect the next time you launch.")
         for button in self.revamped_buttons:
             button.configure(state="normal")
 

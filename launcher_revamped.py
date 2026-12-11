@@ -45,7 +45,7 @@ CHOICE_TXT = ("config", "addons", "revamped", "choice.txt")
 IGNORE = ("*.before-*", "*.bak")
 TAG = "launcher Revamped switch"
 SCRIPTS = ("xiforever.txt", "phoenixsolo.txt", "dualbox.txt")
-QUESTION = "Turn off the old Squads / old Gambits and use the Revamped versions?"
+QUESTION = "Switch to the Revamped versions of Gambits and Squads? You can switch back at any time."
 
 _LOAD = r"/addon\s+load\s+%s"
 
@@ -201,7 +201,7 @@ def to_ask(kit, ashita_dir):
 
 def question(components):
     if len(components) == 1:
-        return QUESTION.replace("old Squads / old Gambits", "old " + TABLE[components[0]]["label"]).replace("versions", "version")
+        return "Switch to the Revamped version of %s? You can switch back at any time." % TABLE[components[0]]["label"]
     return QUESTION
 
 

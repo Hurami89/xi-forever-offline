@@ -71,7 +71,7 @@ ok(rv.apply(kit3, ash3) == [] and rv.load(kit3) == {}, "no choice, nothing writt
 # ask once
 kit, ash = world(gambits="package", squads="package")
 ok(rv.to_ask(kit, ash) == ["gambits", "squads"], "both packages are asked about")
-ok(rv.question(["gambits", "squads"]) == "Turn off the old Squads / old Gambits and use the Revamped versions?", "question text")
+ok(rv.question(["gambits", "squads"]) == "Switch to the Revamped versions of Gambits and Squads? You can switch back at any time.", "question text")
 rv.declined(kit)
 ok(rv.to_ask(kit, ash) == [], "No is not asked again")
 ok("gambits" not in rv.load(kit) and text(ash) == SCRIPT, "No changes nothing")
@@ -198,7 +198,7 @@ with open(os.path.join(KIT, "launcher_gui.pyw"), encoding="utf-8") as f:
     gui = f.read()
 ok("self.after(1800, self.revamped_prompt)" in gui, "the question is asked at launcher start")
 ok(gui.count("self.apply_revamped()") == 2, "the scripts follow the choice before each game start")
-ok("self.build_revamped()" in gui and "Use the Revamped versions" in gui and "Use the old versions" in gui, "System has the switch buttons")
+ok("self.build_revamped()" in gui and "Use Revamped" in gui and "Use original" in gui, "System has the switch buttons")
 ok("rv.to_ask(HERE, self.ashita)" in gui and "rv.declined(HERE, self.ashita)" in gui, "Yes saves, No is remembered")
 # (v0.3.3a) without a package the buttons are greyed out and say where the switch comes from
 ok('REVAMPED_GREY_TIP = "Comes with Gambits Revamped / Squads Revamped"' in gui, "the grey-out tip text")
