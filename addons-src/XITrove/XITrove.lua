@@ -20,7 +20,7 @@ still being checked). The theme a character picked is shared with the other XI: 
 
 addon.name    = 'XITrove'
 addon.author  = 'XI: Forever Offline'
-addon.version = '0.5.4'
+addon.version = '0.5.5'
 addon.desc    = 'XITrove: account-wide item storage.'
 addon.link    = ''
 
@@ -499,6 +499,11 @@ local function start()
         item_flags = function(id)
             local res = item_resource(id)
             return res and tonumber(res.Flags) or nil
+        end,
+        -- is it a weapon (item type 4)? The game is shown a weapon's weapon skill points as zero (client.lua, same_details)
+        is_weapon = function(id)
+            local res = item_resource(id)
+            return res ~= nil and tonumber(res.Type) == 4
         end,
     })
     X.client.set_catalog(true) -- (1.1) the window lists, searches and sorts the WHOLE trove

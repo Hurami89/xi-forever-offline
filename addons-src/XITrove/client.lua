@@ -32,8 +32,8 @@ Rules this file keeps (the server stays the authority for everything else):
   * Cancelling is done by the server ("void"): it writes the request id down and refuses it from then on, so a line
     that arrives late cannot carry the transfer out after all.
   * A deposit is sent only for the stack the player selected: what the game client shows in that slot must still be
-    what was selected, and must equal what the server sees there. The server's fingerprint of that view goes with the
-    request, and the server checks it again.
+    what was selected, and must equal what the server sees there (same_details). The server's fingerprint of that
+    view goes with the request, and the server checks it again.
 ]]
 
 local C = {}
@@ -1282,6 +1282,34 @@ function C.new(deps)
         return sel.err == nil and direct_put(sel) and (sel.count or 1) > 1
     end
 
+    -- (0.5.5, Dugahst's Echad Ring) Does the game client show the data the server holds? shown / held: 24 bytes as hex.
+    -- All of it must be equal, except the bytes the server itself rewrites on the way to the game (the item packet,
+    -- src/map/packets/s2c/0x020_item_attr.cpp):
+    --   * an item with charges: byte 0 (always 01), byte 3 (flags, always 80 or more) and bytes 4-11 (the times of the
+    --     next use instead of the last one). The charges left (byte 1), byte 2 and the signature still count.
+    --   * a weapon that unlocks a weapon skill: bytes 0-1, its points, are shown as zero.
+    -- The deposit carries the server's fingerprint of all 24 bytes either way, and the server checks it again.
+    local function same_details(id, shown, held)
+        if shown == held then
+            return true
+        end
+
+        if #shown ~= 48 or #held ~= 48 then
+            return false
+        end
+
+        if string.sub(shown, 1, 2) == '01' and (tonumber(string.sub(shown, 7, 8), 16) or 0) >= 0x80 then
+            return string.sub(shown, 3, 6) == string.sub(held, 3, 6) and string.sub(shown, 25) == string.sub(held, 25)
+        end
+
+        if string.sub(shown, 1, 4) == '0000' and type(deps.is_weapon) == 'function' then
+            local ok, weapon = pcall(deps.is_weapon, id)
+            return ok and weapon == true and string.sub(shown, 5) == string.sub(held, 5)
+        end
+
+        return false
+    end
+
     -- Is the selected inventory stack still the one the player chose, and does the server see the same stack?
     -- -> 'ok' | 'confirm' (the game client cannot show the instance data: the player must confirm the server's view) |
     --    'ahead' (the server has not described the stack yet: a press is remembered and carried out when it has) |
@@ -1325,7 +1353,7 @@ function C.new(deps)
         end
 
         if sel.extra ~= nil and v.extra ~= nil then
-            if sel.extra ~= v.extra then
+            if not same_details(sel.id, sel.extra, v.extra) then
                 return 'mismatch', 'The game and the server show different details for this item. Select it again in a moment.'
             end
 
