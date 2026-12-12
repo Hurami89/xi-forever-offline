@@ -4449,10 +4449,11 @@ M.KIND_HELP     = {
         .. '(Refresh). Target Self, e.g. "Self: Silence -> Use item Echo Drops" or "Self: HP < 50% -> Use item Hi-Potion". '
         .. 'The item comes out of what the mate carries (what you gave it); nothing is free. A medicine is only used while '
         .. 'the mate has a status it removes, a Potion only while it misses HP, an Ether only while it misses MP, a juice '
-        .. 'only without Refresh. (Squadmates V2) A squad mate\'s body can also use any item unlocked for your squad: trade '
-        .. 'one of it to a squad mate (it is used up, and the item is unlocked for the whole squad). Then it is in this list, '
-        .. 'with the targets the item allows (an Anima: target Enemy). With the Supplies perk it is free (a Rare one: one per '
-        .. 'fight, filled up out of combat). Gear, spell scrolls, food and warp / teleport items cannot be unlocked.',
+        .. 'only without Refresh. (Squadmates V2) A squad mate\'s body can also use any usable item, with the targets the item '
+        .. 'allows (an Anima: target Enemy). World levels 1-2: unlock it for your squad (trade one to a squad mate, or '
+        .. '!squad unlock <item>; it is used up); with the Supplies perk the body gets one free when the rule fires (a Rare '
+        .. 'one: once, then again after a town). World level 3: nothing is unlocked; the body uses what its own bag holds '
+        .. '(trade it, or move it with the Bag window or Trove). Gear, spell scrolls, food and warp / teleport items do not count.',
     gaweak = 'The strongest -ga nuke (Firaga, Blizzaga ...) of the element the enemy is weakest to; if the mate has no -ga of '
         .. 'that element, its strongest -ga of any element. Nothing when it knows no -ga, so a single nuke rule below can act. '
         .. 'Hits every monster near the target: pair it with "Enemies: count".',
@@ -7505,7 +7506,7 @@ local function name_picker(r, cat, labelW)
             for _, e in ipairs(S.items and S.items.list or {}) do
                 if labels[e.name] == nil then
                     names[#names + 1] = e.name
-                    labels[e.name] = e.label .. ' (unlocked' .. (e.enemy and ', on an enemy' or e.party and not e.self and ', on a party member' or '') .. ')'
+                    labels[e.name] = e.label .. ' (squad item' .. (e.enemy and ', on an enemy' or e.party and not e.self and ', on a party member' or '') .. ')'
                 end
             end
         end
@@ -7519,7 +7520,7 @@ local function name_picker(r, cat, labelW)
             r.target = (e and not e.self and e.enemy) and 'TARGET' or 'SELF'
         end
 
-        tooltip(M.cap('items2') and 'The medicines and juices, and every item unlocked for your squad (trade one to a squad mate). With the Supplies perk a squad mate\'s body gets them free; otherwise out of what it carries.'
+        tooltip(M.cap('items2') and 'The medicines and juices, and the items for your squad: those unlocked (world levels 1-2; with the Supplies perk a squad mate\'s body gets one free when needed), or at world level 3 those you and your squad mates carry (it uses what its own bag holds).'
             or 'Out of what the mate carries (what you gave it); nothing is free.')
         return
     end
