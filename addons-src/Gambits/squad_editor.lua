@@ -100,10 +100,11 @@ M.say = say
 -- (0.4.28, 2026-12-09, server cap smart1) h = curefit: "Cure to fit", no name; a = cleanse: "Remove ailment", the name =
 -- the ticked ailments as a number (M.AILMENTS: the sum of their bits, 1-511)
 local KIND_CODE = { family = 'f', ja = 'j', spell = 's', ranged = 'r', nuke = 'n', burst = 'b', burstcap = 'c', gaweak = 'g', pact = 'p', enweak = 'e', item = 'i',
-                    pet = 't', ws = 'w', curefit = 'h', cleanse = 'a', erase = 'z' } -- (0.4.29, server cap smart2) z = erase: the name = the ticked erasable effects (M.ERASABLES, 1-32767)
+                    pet = 't', ws = 'w', curefit = 'h', cleanse = 'a', erase = 'z', shot = 'x' } -- (0.4.29, server cap smart2) z = erase: the name = the ticked erasable effects (M.ERASABLES, 1-32767)
 local CODE_KIND = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke', b = 'burst', c = 'burstcap', g = 'gaweak', p = 'pact', e = 'enweak', i = 'item',
-                    t = 'pet', w = 'ws', h = 'curefit', a = 'cleanse', z = 'erase' }
-M.NAMED_KINDS   = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true, cleanse = true, erase = true }
+                    t = 'pet', w = 'ws', h = 'curefit', a = 'cleanse', z = 'erase',
+                    x = 'shot' } -- (0.4.35, server cap shot1) a ranged attack with the ammunition NAME
+M.NAMED_KINDS   = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true, cleanse = true, erase = true, shot = true }
 -- (0.4.28) "Remove ailment": the ailments in the order the server tries them (squad_smart.lua S.AILMENTS), with their bit
 M.AILMENTS = { { 1, 'Petrification', 'Stona' }, { 2, 'Sleep', 'Cure' }, { 4, 'Silence', 'Silena' }, { 8, 'Paralysis', 'Paralyna' },
                { 16, 'Doom / Curse', 'Cursna' }, { 32, 'Blindness', 'Blindna' }, { 64, 'Poison', 'Poisona' },
@@ -982,7 +983,12 @@ function M.check_draft(d, cat)
         if M.NAMED_KINDS[r.kind] and (r.name == nil or r.name == '') then
             return 'rule ' .. i .. ': choose the ' .. (r.kind == 'spell' and 'spell' or r.kind == 'ja' and 'job ability'
                 or r.kind == 'pact' and 'Blood Pact' or r.kind == 'item' and 'item' or r.kind == 'pet' and 'pet command'
-                or r.kind == 'ws' and 'weapon skill' or 'spell family')
+                or r.kind == 'ws' and 'weapon skill' or r.kind == 'shot' and 'ammunition' or 'spell family')
+        end
+
+        -- (0.4.35) a ranged attack goes on an enemy (the server refuses any other target)
+        if r.kind == 'shot' and not M.ENEMY_TARGETS[r.target] then
+            return 'rule ' .. i .. ': a ranged attack goes on an enemy: choose the target Enemy'
         end
 
         -- (0.4.21) a pet command is the mate's own; a weapon skill goes on its enemy (the server refuses any other target)
@@ -1462,6 +1468,7 @@ function M.read_mates(on_mates, on_fail)
     return read_request(M.cap('members1') and { 'mates', 'm1' } or { 'mates' }, function(items)
         S.mates = parse_mates(items)
         S.liveUnsure, S.liveFailed, S.liveAt = nil, nil, now() -- (what each mate runs is the server's word of this moment)
+        S.ammo = nil -- (0.4.35) so is the ammunition list
         S.items = nil -- (0.4.34) the unlocked items are asked for again (one may have been unlocked meanwhile)
         for _, m in ipairs(S.mates) do
             if not m.out then
@@ -4080,6 +4087,55 @@ function M.items_load()
     end)
 end
 
+-- (0.4.35, Squadmates V2, server cap shot1) aml lines "id:NAME,..." -> { { id, name, label } }, or nil + why
+function M.parse_aml(items)
+    local list, seen = {}, {}
+    for _, f in ipairs(items) do
+        if f[3] ~= 'aml' then
+            return nil, 'a line of the ammunition list was not readable'
+        end
+
+        for _, entry in ipairs(split(f[4] or '', ',')) do
+            local id, name = string.match(entry, '^(%d+):([%w_]+)$')
+            if id == nil or seen[id] then
+                return nil, 'the ammunition list was cut or changed (' .. entry .. ')'
+            end
+
+            seen[id] = true
+            list[#list + 1] = { id = tonumber(id), name = name, label = M.pretty(name) }
+        end
+    end
+
+    table.sort(list, function(a, b) return a.label < b.label end)
+    return list
+end
+
+-- (0.4.35) the ammunition this mate can be told to shoot with: S.ammo = { slot, list } (asked for once per mate shown)
+function M.ammo_load()
+    local slot = S.mateSlot
+    if not M.cap('shot1') or slot == nil or (S.ammo and S.ammo.slot == slot) then
+        return
+    end
+
+    S.ammo = { slot = slot, loading = true }
+    read_request({ 'aml', tostring(slot) }, function(items)
+        local list, why = M.parse_aml(items)
+        if list == nil then
+            return false, why
+        end
+
+        if S.ammo and S.ammo.slot == slot then
+            S.ammo = { slot = slot, list = list }
+        end
+
+        return true
+    end, function(why)
+        if S.ammo and S.ammo.slot == slot then
+            S.ammo = { slot = slot, error = why }
+        end
+    end)
+end
+
 -- (0.4.34) the targets an item allows: the Classic list = itself only; an unlocked one = what the server said
 M.ENEMY_TARGETS = { TARGET = true, TRIGGER_SELF_ACTION_TARGET = true, ENEMY_ADD = true }
 function M.item_target_ok(name, target)
@@ -4375,6 +4431,7 @@ M.KIND_LABELS   = { family = 'Best spell of a family', spell = 'Specific spell',
                     gaweak = 'Best -ga nuke for its weakness', pact = 'Blood Pact', enweak = 'Best Enspell for its weakness',
                     item = 'Use item', pet = 'Pet command', ws = 'Weapon skill',
                     curefit = 'Cure to fit', cleanse = 'Remove ailment', -- (0.4.28, server cap smart1)
+                    shot = 'Ranged attack with ...', -- (0.4.35, server cap shot1)
                     erase = 'Erase (chosen effects)' } -- (0.4.29, server cap smart2)
 -- (job expansion) offered for new rules: ranged (RNG/COR), nuke (the best nuke for the enemy's weakness) and burst (the
 -- best spell for the open magic burst window) too. (F10) burstcap only with the server update (M.f22_ready).
@@ -4384,10 +4441,10 @@ M.KIND_LABELS   = { family = 'Best spell of a family', spell = 'Specific spell',
 -- (0.4.14, 2026-12-03) item only when the server says "item1"
 -- (0.4.21, Gambits-only plan) ws only when the server says "ws1"; pet only when it says "pet1", for a Beastmaster,
 -- Dragoon or Puppetmaster mate
-M.NEW_KINDS     = { 'family', 'spell', 'curefit', 'cleanse', 'erase', 'ja', 'ws', 'ranged', 'nuke', 'gaweak', 'enweak', 'burst', 'burstcap', 'pact', 'pet', 'item' }
+M.NEW_KINDS     = { 'family', 'spell', 'curefit', 'cleanse', 'erase', 'ja', 'ws', 'ranged', 'shot', 'nuke', 'gaweak', 'enweak', 'burst', 'burstcap', 'pact', 'pet', 'item' }
 M.LATE_KINDS    = { burstcap = true } -- offered only when M.f22_ready()
 M.CAP_KINDS     = { gaweak = 'gaweak', pact = 'pact1', enweak = 'healer1', item = 'item1', pet = 'pet1', ws = 'ws1',
-                    curefit = 'smart1', cleanse = 'smart1', erase = 'smart2' } -- offered only when the server has this capability word
+                    curefit = 'smart1', cleanse = 'smart1', erase = 'smart2', shot = 'shot1' } -- offered only when the server has this capability word
 M.JOB_KINDS     = { pact = 'SMN', pet = { BST = true, DRG = true, PUP = true, SMN = true } } -- offered only for a mate of this main job (one, or a set)
 function M.kind_job_ok(kind, job)
     local want = M.JOB_KINDS[kind]
@@ -4435,6 +4492,11 @@ M.KIND_HELP     = {
     spell  = 'One exact spell.',
     ja     = 'One job ability.',
     ranged = 'A ranged attack (needs a ranged weapon and ammunition).',
+    shot   = 'A ranged attack with the ammunition you choose (Sleep Bolt, Acid Bolt ...): it is put on, the mate shoots, and its '
+        .. 'usual ammunition goes back on a few seconds later, or at once for a plain ranged attack or a weapon skill. World '
+        .. 'levels 1-2 with the Supplies perk: any your squad has, nothing is used up. World level 3: what its own bag holds. It must fit '
+        .. 'the ranged weapon the mate wears, or the rule does not act. For a squad mate on the new system and for bots; '
+        .. 'a Classic squad mate shoots as with a plain "Ranged attack".',
     nuke   = 'The strongest elemental nuke of the element the enemy is weakest to.',
     pact = 'A Blood Pact of the Summoner\'s avatar (Claw, Hastega, Earthen Ward ...). The mate summons or switches to the avatar '
         .. 'the pact needs (paid with MP), waits for the Blood Pact timer and has the avatar use it, while the mate itself keeps '
@@ -4894,6 +4956,10 @@ function M.action_text(r)
 
     if r.kind == 'item' then
         return 'Use ' .. M.pretty(r.name) -- (0.4.14) "Use Echo Drops"
+    end
+
+    if r.kind == 'shot' then
+        return 'Shoot ' .. M.pretty(r.name) -- (0.4.35) "Shoot Sleep Bolt"
     end
 
     if r.kind == 'pet' then
@@ -5767,6 +5833,11 @@ function M.set_action(r, kind, name)
         -- (0.4.14) "Use item" only works on the mate itself
         if kind == 'item' or kind == 'pet' then
             r.target = 'SELF'
+        end
+
+        -- (0.4.35) a ranged attack goes on an enemy
+        if kind == 'shot' and not M.ENEMY_TARGETS[r.target] then
+            r.target = 'TARGET'
         end
 
         -- (0.4.21) a weapon skill goes on the mate's enemy: target Self or Enemy
@@ -7522,6 +7593,23 @@ local function name_picker(r, cat, labelW)
 
         tooltip(M.cap('items2') and 'The medicines and juices, and the items for your squad: those unlocked (world levels 1-2; with the Supplies perk a squad mate\'s body gets one free when needed), or at world level 3 those you and your squad mates carry (it uses what its own bag holds).'
             or 'Out of what the mate carries (what you gave it); nothing is free.')
+        return
+    end
+
+    if r.kind == 'shot' then
+        -- (0.4.35, server cap shot1) the ammunition the server lists for this mate; a saved one not in the list stays selected
+        M.ammo_load()
+        local names, labels = {}, {}
+        for _, e in ipairs(S.ammo and S.ammo.list or {}) do
+            names[#names + 1], labels[e.name] = e.name, e.label
+        end
+
+        same_if_fits(s(260), s(100))
+        width(fill_w(s(260), s(110)))
+        r.name = combo('##gsq-ammo', r.name, names, function(v) return labels[v or ''] or (v and M.pretty(v) or '(choose)') end)
+        tooltip((S.ammo and S.ammo.error) and ('The list could not be read: ' .. S.ammo.error)
+            or (S.ammo and S.ammo.list and #names == 0) and 'Nothing to choose: your squad has no ammunition that fits this mate\'s ranged weapon (give it one: !squad give).'
+            or 'For a mate that is out: what fits the ranged weapon it wears. Else everything your squad has.')
         return
     end
 
