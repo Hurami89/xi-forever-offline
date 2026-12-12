@@ -995,7 +995,13 @@ function M.check_draft(d, cat)
         end
 
         -- (0.4.14) "Use item" works on the mate itself only (the server refuses any other target)
-        if r.kind == 'item' and r.target ~= 'SELF' then
+        -- (0.4.34, cap items2) an item unlocked for the squad: the targets the item itself allows (an Anima: the enemy)
+        if r.kind == 'item' and not M.item_target_ok(r.name, r.target) then
+            local e = S.items and S.items.by and S.items.by[r.name or ''] or nil
+            if e and not e.self then
+                return 'rule ' .. i .. ': ' .. e.label .. ' is used on ' .. (e.enemy and 'an enemy: choose the target Enemy' or 'a party member: choose a party target')
+            end
+
             return 'rule ' .. i .. ': Use item works on the mate itself: choose the target Self'
         end
 
@@ -1456,6 +1462,7 @@ function M.read_mates(on_mates, on_fail)
     return read_request(M.cap('members1') and { 'mates', 'm1' } or { 'mates' }, function(items)
         S.mates = parse_mates(items)
         S.liveUnsure, S.liveFailed, S.liveAt = nil, nil, now() -- (what each mate runs is the server's word of this moment)
+        S.items = nil -- (0.4.34) the unlocked items are asked for again (one may have been unlocked meanwhile)
         for _, m in ipairs(S.mates) do
             if not m.out then
                 S.needApply[m.slot] = nil -- (0.3.4: away: its next call applies whatever was saved)
@@ -4024,6 +4031,70 @@ function M.parse_wsl(items)
     return list
 end
 
+-- (0.4.34, Squadmates V2, server cap items2) itl lines "id:NAME:targets,..." -> { { id, name, label, self, enemy, party } }
+-- (targets: s = itself, e = an enemy, p = a party member), or nil + why
+function M.parse_itl(items)
+    local list, seen = {}, {}
+    for _, f in ipairs(items) do
+        if f[3] ~= 'itl' then
+            return nil, 'a line of the item list was not readable'
+        end
+
+        for _, entry in ipairs(split(f[4] or '', ',')) do
+            local id, name, tg = string.match(entry, '^(%d+):([%w_]+):([sep]*)$')
+            if id == nil or seen[id] then
+                return nil, 'the item list was cut or changed (' .. entry .. ')'
+            end
+
+            seen[id] = true
+            list[#list + 1] = { id = tonumber(id), name = name, label = M.pretty(name),
+                self = tg:find('s', 1, true) ~= nil, enemy = tg:find('e', 1, true) ~= nil, party = tg:find('p', 1, true) ~= nil }
+        end
+    end
+
+    return list
+end
+
+-- (0.4.34, cap items2) the items unlocked for your squad (trade one to a squad mate): S.items = { list, by = { NAME = e } }
+function M.items_load()
+    if not M.cap('items2') or (S.items and S.items.loading) then
+        return
+    end
+
+    S.items = { loading = true }
+    read_request({ 'itl' }, function(items)
+        local list, why = M.parse_itl(items)
+        if list == nil then
+            return false, why
+        end
+
+        local by = {}
+        for _, e in ipairs(list) do
+            by[e.name] = e
+        end
+
+        S.items = { list = list, by = by, at = now() }
+        return true
+    end, function(why)
+        S.items = { error = why }
+    end)
+end
+
+-- (0.4.34) the targets an item allows: the Classic list = itself only; an unlocked one = what the server said
+M.ENEMY_TARGETS = { TARGET = true, TRIGGER_SELF_ACTION_TARGET = true, ENEMY_ADD = true }
+function M.item_target_ok(name, target)
+    local e = S.items and S.items.by and S.items.by[name or ''] or nil
+    if e == nil then
+        return target == 'SELF'
+    end
+
+    if target == 'SELF' then
+        return e.self
+    end
+
+    return M.ENEMY_TARGETS[target] and e.enemy or (not M.ENEMY_TARGETS[target] and e.party)
+end
+
 -- the editable copy of a stored setting (Custom only when the server says Custom is in use)
 local function ws_edit_from(d)
     return { control = d.source == 'c' and 1 or 0, mode = d.mode, tp = d.tp, ws = d.ws }
@@ -4378,7 +4449,10 @@ M.KIND_HELP     = {
         .. '(Refresh). Target Self, e.g. "Self: Silence -> Use item Echo Drops" or "Self: HP < 50% -> Use item Hi-Potion". '
         .. 'The item comes out of what the mate carries (what you gave it); nothing is free. A medicine is only used while '
         .. 'the mate has a status it removes, a Potion only while it misses HP, an Ether only while it misses MP, a juice '
-        .. 'only without Refresh.',
+        .. 'only without Refresh. (Squadmates V2) A squad mate\'s body can also use any item unlocked for your squad: trade '
+        .. 'one of it to a squad mate (it is used up, and the item is unlocked for the whole squad). Then it is in this list, '
+        .. 'with the targets the item allows (an Anima: target Enemy). With the Supplies perk it is free (a Rare one: one per '
+        .. 'fight, filled up out of combat). Gear, spell scrolls, food and warp / teleport items cannot be unlocked.',
     gaweak = 'The strongest -ga nuke (Firaga, Blizzaga ...) of the element the enemy is weakest to; if the mate has no -ga of '
         .. 'that element, its strongest -ga of any element. Nothing when it knows no -ga, so a single nuke rule below can act. '
         .. 'Hits every monster near the target: pair it with "Enemies: count".',
@@ -7422,10 +7496,31 @@ local function name_picker(r, cat, labelW)
             names[#names + 1], labels[c[1]] = c[1], c[2]
         end
 
+        -- (0.4.34, cap items2) and the items unlocked for your squad (a squad mate's body uses them; loaded once per open)
+        if M.cap('items2') then
+            if S.items == nil then
+                M.items_load()
+            end
+
+            for _, e in ipairs(S.items and S.items.list or {}) do
+                if labels[e.name] == nil then
+                    names[#names + 1] = e.name
+                    labels[e.name] = e.label .. ' (unlocked' .. (e.enemy and ', on an enemy' or e.party and not e.self and ', on a party member' or '') .. ')'
+                end
+            end
+        end
+
         same_if_fits(s(260), s(100))
         width(fill_w(s(260), s(110)))
+        local before = r.name
         r.name = combo('##gsq-item', r.name, names, function(v) return labels[v or ''] or (v and M.pretty(v) or '(choose)') end)
-        tooltip('Out of what the mate carries (what you gave it); nothing is free.')
+        if r.name ~= before and not M.item_target_ok(r.name, r.target) then
+            local e = S.items and S.items.by and S.items.by[r.name or ''] or nil
+            r.target = (e and not e.self and e.enemy) and 'TARGET' or 'SELF'
+        end
+
+        tooltip(M.cap('items2') and 'The medicines and juices, and every item unlocked for your squad (trade one to a squad mate). With the Supplies perk a squad mate\'s body gets them free; otherwise out of what it carries.'
+            or 'Out of what the mate carries (what you gave it); nothing is free.')
         return
     end
 
