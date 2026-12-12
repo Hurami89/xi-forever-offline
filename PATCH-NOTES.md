@@ -2,6 +2,11 @@
 
 Newest first. The launcher shows this file on SYSTEM > Patch notes; the same notes go to #patch-notes on Discord.
 
+## v0.4.24 (next)
+
+### Fixes
+• XITrove 0.5.5 by wildcabbagepatch: items with charges (Echad Ring, Empress Band and so on) can be stored in the trove and in squad bags. The window took the game's own view of them for a mismatch. Thanks Dugahst.
+
 ## v0.4.23 · 11 December 2026
 
 ### New
