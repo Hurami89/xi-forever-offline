@@ -361,6 +361,9 @@ S("dyna_currency_ah", "rules", "Comforts", SWITCH, "Dynamis currency on the auct
   tip="Bronzepieces, Whiteshells, Byne Bills and the 100 and 10,000 pieces can be put up on the auction house, "
       "and bought there, as on HorizonXI. The launcher changes one mark in the game's item file when you press PLAY "
       "(switching it off puts the mark back). Off = the era: the game will not let you sell them there. (Torvo)")
+S("mazurka_retail", "rules", "Comforts", SWITCH, "Mazurka wherever retail allows it",
+  tip="On (the default) = Raptor and Chocobo Mazurka work in every zone where the base data allows them, including dungeons "
+      "and towers. Off = the module's own zone list. Takes effect the next time you press PLAY.")
 S("main.AF_UPGRADE_MIDNIGHT", "rules", "Comforts", FLAG, "Shorter AF and relic armor +1 wait",
   tip="Sagheera in Port Jeuno has your upgraded Artifact or relic armor +1 ready at the next Vana'diel midnight (about "
       "an hour). Off = the era, as on Phoenix (the default): ready after the next weekly conquest tally. (Phenomffxi)")

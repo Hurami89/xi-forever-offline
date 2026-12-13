@@ -1096,6 +1096,7 @@ RATE_DEFAULTS.update({"spell_scrolls": False})  # squad mates need scrolls for s
 RATE_DEFAULTS.update({"weddings": True})   # (2026-11-27) the 2009 wedding service (modules/wedding, from KiplingFFXI); dev-only switch on the Era page
 RATE_DEFAULTS.update({"pankration": True})   # (2026-12-12) Pankration (modules/pankration, Sept 2007, in era); Rules > Expansions
 RATE_DEFAULTS.update({"short_quest_waits": True})   # Chocobo's Wounds 1 minute, Forge Your Destiny 1 hour (late/quest_waits.lua)
+RATE_DEFAULTS.update({"mazurka_retail": True})
 RATE_DEFAULTS.update({"dyna_currency_ah": False})   # (2026-12-08, Torvo) on = Dynamis currency can go on the auction house (dyna_ah.py clears NoAuction in the game's item file)
 RATE_DEFAULTS.update({"gear_scaling_sync": False})   # (2026-12-07, UnNamedKiller) on = gear above your synced level stays on, its stats scaled down (map.DISABLE_GEAR_SCALING false)
 RATE_DEFAULTS.update({"event_harvest": True, "event_starlight": True, "event_egg_hunt": True, "event_horro": True, "event_doll": True})   # one switch per seasonal event (events_mode.lua)
@@ -1467,6 +1468,8 @@ def load_rates(here):
             rates["short_quest_waits"] = bool(saved["short_quest_waits"])
         if "dyna_currency_ah" in saved:
             rates["dyna_currency_ah"] = bool(saved["dyna_currency_ah"])
+        if "mazurka_retail" in saved:
+            rates["mazurka_retail"] = bool(saved["mazurka_retail"])
         if "gear_scaling_sync" in saved:
             rates["gear_scaling_sync"] = bool(saved["gear_scaling_sync"])
         if "weddings" in saved:
@@ -1586,7 +1589,7 @@ def apply_preset(rates, name):
                          ("squad_call_cooldown", 5), ("full_bags", True), ("modern_stacks", True), ("spell_scrolls", False), ("squad_keep_gear", False), ("training_dummies", False), ("training_dummies_explicit", False), ("bots_pass_loot", True), ("squad_all_gear", False),
                          ("xitrove", False),      # (a preset never switches XITrove on or off: it keeps what this PC has)
                          ("xitrove_squad_bags", False),
-                         ("short_quest_waits", True), ("gear_scaling_sync", False), ("dyna_currency_ah", False), ("weddings", True), ("pankration", True), ("events", "date"), ("event_harvest", True), ("event_starlight", True), ("event_egg_hunt", True), ("event_horro", True), ("event_doll", True)):
+                         ("short_quest_waits", True), ("gear_scaling_sync", False), ("dyna_currency_ah", False), ("mazurka_retail", True), ("weddings", True), ("pankration", True), ("events", "date"), ("event_harvest", True), ("event_starlight", True), ("event_egg_hunt", True), ("event_horro", True), ("event_doll", True)):
         out[key] = rates.get(key, default)
     out["crowds_per_zone"] = rates.get("crowds_per_zone", 15)
     if out["buff_range"] not in BUFF_RANGES:

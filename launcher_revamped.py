@@ -1,4 +1,4 @@
-"""The Revamped switch: turn the old Squads / old Gambits off and the Revamped versions on, from one saved choice.
+"""The Gambits mode switch: use Gambits Revamped or restore stock Gambits.
 
 No Tk in here (the launcher's pages and dev\\launcher-tests\\test_revamped.py both use it).
 
@@ -6,7 +6,7 @@ THE FILES. The game side (addons-src\\*Revamped\\rv_switch.lua) reads and writes
     <Ashita>\\config\\addons\\revamped\\choice.txt        asked=1 / use_revamped=1 or 0
   The launcher imports that file at every start and rewrites it whenever it saves a choice (sync_in / sync_out), so the
   in-game question and the launcher question are one answer. The launcher detail file is:
-    <kit>\\config\\revamped.json        {"squads": "revamped" | "stock", "gambits": "revamped" | "stock", "asked": true}
+    <kit>\\config\\revamped.json        {"gambits": "revamped" | "stock", "asked": true}
   - a key that is missing means "no choice yet" (nothing is switched);
   - "asked" is set by the launcher's own question, so No is not asked again at every start;
   - the launcher also keeps "off": the autoload lines IT switched off, so "stock" puts back exactly those.
@@ -32,20 +32,19 @@ import re
 import shutil
 import time
 
-COMPONENTS = ("gambits", "squads")
-# component -> the Revamped add-on, and the old add-ons whose autoload line is turned off for it. servermenu is NOT in the
-# squads list on purpose: it also holds the server menu, and SquadsRevamped hides its Squads button by itself.
+# Only Gambits is controlled here.  Squads remain stock and are never changed by this launcher switch.
+COMPONENTS = ("gambits",)
+# component -> the Revamped add-on, and the old add-ons whose autoload lines are turned off for it.
 TABLE = {
     "gambits": {"addon": "GambitsRevamped", "old": ("Gambits", "autobox"), "label": "Gambits"},
-    "squads": {"addon": "SquadsRevamped", "old": ("squadpanel",), "label": "Squads"},
 }
 SHELL_MARK = "shell.json"
-MARKERS = {"gambits": "gr_editor.lua", "squads": "sr_window.lua"}   # a file only the full package has (same as rv_switch.lua)
+MARKERS = {"gambits": "gr_editor.lua"}   # a file only the full package has (same as rv_switch.lua)
 CHOICE_TXT = ("config", "addons", "revamped", "choice.txt")
 IGNORE = ("*.before-*", "*.bak")
 TAG = "launcher Revamped switch"
 SCRIPTS = ("xiforever.txt", "phoenixsolo.txt", "dualbox.txt")
-QUESTION = "Turn off the old Squads / old Gambits and use the Revamped versions?"
+QUESTION = "Use Gambits Revamped? You can restore stock Gambits at any time."
 
 _LOAD = r"/addon\s+load\s+%s"
 
@@ -131,7 +130,7 @@ def sync_in(kit, ashita_dir):
 
 
 def sync_out(kit, ashita_dir):
-    """Writes the shared switch the game reads: asked=1, use_revamped=1 when any component is Revamped."""
+    """Writes the shared switch the game reads: asked=1, use_revamped=1 when Gambits is Revamped."""
     if not ashita_dir or not os.path.isdir(ashita_dir):
         return
     data = load(kit)
@@ -145,7 +144,7 @@ def sync_out(kit, ashita_dir):
 
 
 def install_shells(kit, ashita_dir):
-    """Copies addons-src\\GambitsRevamped and SquadsRevamped into Ashita, never over a package. Returns the names copied."""
+    """Copies the Gambits Revamped shell into Ashita, never over a package. Returns the names copied."""
     copied = []
     if not os.path.isdir(os.path.join(ashita_dir, "addons")):
         return copied
@@ -200,8 +199,8 @@ def to_ask(kit, ashita_dir):
 
 
 def question(components):
-    if len(components) == 1:
-        return QUESTION.replace("old Squads / old Gambits", "old " + TABLE[components[0]]["label"]).replace("versions", "version")
+    if len(components) == 1 and components[0] == "gambits":
+        return QUESTION
     return QUESTION
 
 
@@ -344,8 +343,7 @@ def declined(kit, ashita_dir=None):
 # SHELL drew nothing and only showed up as an empty entry in the Addons list. It is no longer shipped (addons-src), and an
 # install that still has it loses it once: its "/addon load" lines leave the start scripts and the folder is moved to
 # <kit>\backups\removed-addons. A real Gambits Revamped PACKAGE (its marker file is there) is never touched.
-# (2026-11-30, the user, about SquadsRevamped: "make sure to remove this") the same for the Squads shell.
-REMOVED_SHELLS = ("gambits", "squads")
+REMOVED_SHELLS = ("gambits",)
 
 
 def remove_shells(kit, ashita_dir, components=REMOVED_SHELLS):

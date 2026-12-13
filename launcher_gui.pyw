@@ -1937,6 +1937,7 @@ class RatesTab(tk.Frame):
                        variable=self.training_dummies, bg=BG, fg=FG, selectcolor=PANEL, activebackground=BG, activeforeground=FG,
                        wraplength=520, justify="left").grid(row=R[27], column=0, columnspan=2, sticky="w", padx=6, pady=2)
         self.short_quest_waits = tk.BooleanVar(value=rates.get("short_quest_waits", True))
+        self.mazurka_retail = tk.BooleanVar(value=rates.get("mazurka_retail", True))
         self.dyna_currency_ah = tk.BooleanVar(value=rates.get("dyna_currency_ah", False))   # (2026-12-08, Torvo) RULES > Comforts (launcher_pages shows it)
         self.pankration = tk.BooleanVar(value=bool(rates.get("pankration", True)))   # (2026-12-12) RULES > Expansions (launcher_pages shows it); it was missing, so the newer pages fell back to the classic ones
         self.gear_scaling_sync = tk.BooleanVar(value=rates.get("gear_scaling_sync", False))   # (2026-12-07, UnNamedKiller) RULES > Comforts (launcher_pages shows it)
@@ -2061,7 +2062,7 @@ class RatesTab(tk.Frame):
         return next((k for k, v in self.EVENTS_LABELS.items() if v == label), "date")
 
     BOOL_KEYS = ("all_crafts", "ah_sim", "era_exp", "conquest_sim", "crowds", "crowds_chat", "crowds_chat_ai", "crowds_field",
-                 "bots", "squad_chat", "full_bags", "modern_stacks", "spell_scrolls", "squad_keep_gear", "training_dummies", "bots_pass_loot", "squad_all_gear", "short_quest_waits", "gear_scaling_sync", "dyna_currency_ah", "weddings",
+                 "bots", "squad_chat", "full_bags", "modern_stacks", "spell_scrolls", "squad_keep_gear", "training_dummies", "bots_pass_loot", "squad_all_gear", "short_quest_waits", "gear_scaling_sync", "dyna_currency_ah", "mazurka_retail", "weddings",
                  "event_harvest", "event_starlight", "event_egg_hunt", "event_horro", "event_doll") + tuple(core.EXTRAS_KEYS)
     TEXT_KEYS = (("crowds_per_zone", "crowds_size"), ("crowds_chat_amount", "crowds_chat_amount"),
                  ("crowds_field_parties", "crowds_field_parties"), ("bots_roster", "bots_roster"), ("bots_online", "bots_online"),
@@ -2193,6 +2194,7 @@ class RatesTab(tk.Frame):
         rates["squad_all_gear"] = bool(self.squad_all_gear.get())
         rates["short_quest_waits"] = bool(self.short_quest_waits.get())
         rates["gear_scaling_sync"] = bool(self.gear_scaling_sync.get())
+        rates["mazurka_retail"] = bool(self.mazurka_retail.get())
         rates["dyna_currency_ah"] = bool(self.dyna_currency_ah.get())
         rates["weddings"] = bool(self.weddings.get())
         rates["pankration"] = bool(self.pankration.get())   # (2026-12-12) set on the Rules page
@@ -2731,18 +2733,18 @@ class UpdatesTab(tk.Frame):
         tk.Button(box, text="Run setup again...", command=self.setup_again, bg=PANEL2, fg=FG, relief="flat", padx=12, pady=5,
                   activebackground=BORDER, activeforeground=FG).pack(anchor="w", padx=12, pady=(0, 12))
 
-    # (2026-11-23) the Revamped switch: old Squads / old Gambits off, the Revamped versions on (launcher_revamped.py)
+    # Gambits mode: a reversible Gambits Revamped choice.  Squads are deliberately left stock.
     def build_revamped(self):
         box = tk.Frame(self, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
         box.pack(fill="x", padx=14, pady=(0, 6))
-        tk.Label(box, text="Revamped Squads and Gambits", bg=PANEL, fg=FG, font=(UI_FONT, 12, "bold")).pack(anchor="w", padx=12, pady=(10, 2))
+        tk.Label(box, text="Gambits mode", bg=PANEL, fg=FG, font=(UI_FONT, 12, "bold")).pack(anchor="w", padx=12, pady=(10, 2))
         self.revamped_text = tk.StringVar()
         tk.Label(box, textvariable=self.revamped_text, bg=PANEL, fg=DIM, wraplength=880, justify="left",
                  font=(UI_FONT, 9)).pack(anchor="w", padx=12, pady=(2, 4))
         bar = tk.Frame(box, bg=PANEL)
         bar.pack(anchor="w", padx=12, pady=(0, 12))
         self.revamped_buttons = []
-        for text, value in (("Use the Revamped versions", "revamped"), ("Use the old versions", "stock")):
+        for text, value in (("Use Gambits Revamped", "revamped"), ("Restore stock Gambits", "stock")):
             button = tk.Button(bar, text=text, command=lambda v=value: self.revamped_switch(v), bg=PANEL2, fg=FG, relief="flat",
                                padx=12, pady=5, activebackground=BORDER, activeforeground=FG, disabledforeground=DIM)
             button.pack(side="left", padx=(0, 8))
@@ -2755,13 +2757,12 @@ class UpdatesTab(tk.Frame):
         kit, ashita = HERE, self.app.ashita
         found = rv.detected(ashita)
         if not found:
-            self.revamped_text.set("No Revamped Squads or Gambits package is installed, so nothing to switch. The old ones stay as they are.")
+            self.revamped_text.set("No Gambits Revamped package is installed, so nothing changes. Your current Gambits setup stays as it is.")
             for button in self.revamped_buttons:
                 button.configure(state="disabled")
             return
-        names = ", ".join("%s: %s" % (rv.TABLE[c]["label"], {"revamped": "Revamped", "stock": "old"}.get(rv.choice(kit, c), "not chosen")) for c in found)
-        self.revamped_text.set("Revamped is installed. Now: " + names + ". The old add-ons stay installed with their settings; "
-                               "only their lines in the start script are switched, and the change applies at the next launch.")
+        names = ", ".join("%s: %s" % (rv.TABLE[c]["label"], {"revamped": "Gambits Revamped", "stock": "stock Gambits"}.get(rv.choice(kit, c), "not chosen")) for c in found)
+        self.revamped_text.set("Now: " + names + ". Squads are not changed here. The choice applies at the next launch.")
         for button in self.revamped_buttons:
             button.configure(state="normal")
 
@@ -2772,10 +2773,10 @@ class UpdatesTab(tk.Frame):
         try:
             done = rv.choose(HERE, self.app.ashita, found, value)
         except Exception as e:
-            messagebox.showerror("Revamped", "Could not change the start script: %s" % e)
+            messagebox.showerror("Gambits mode", "Could not change the start script: %s" % e)
             return
         self.revamped_refresh()
-        messagebox.showinfo("Revamped", ("Done. " if done else "Already set. ") + "Takes effect the next time the game starts.")
+        messagebox.showinfo("Gambits mode", ("Done. " if done else "Already set. ") + "Takes effect the next time the game starts.")
 
     def build_clear_ah(self):
         """(delukard, 2026-11-22) An empty auction house for a world that plays without one: switching the simulator

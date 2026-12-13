@@ -61,6 +61,19 @@ def apply(cfg, conn=None):
                 changed.append("Dynamis currency: " + ("can go on" if on else "kept off") + " the auction house")
         except ImportError:
             pass
+        try:                # RULES > Travel "Mazurka wherever retail allows it" (mazurka_rule.py): zone files, no database
+            import launcher_core
+            import mazurka_rule
+            result = mazurka_rule.apply(HERE, cfg.get("server_dir", ""),
+                                        bool(launcher_core.load_rates(HERE).get("mazurka_retail", True)))
+            if result["changed"]:
+                changed.append("Mazurka: %s in %d zone files" % ("allowed" if result["on"] else "restored", len(result["changed"])))
+            if result["conflicts"]:
+                changed.append("Mazurka: left %d changed zone file(s) alone (their saved receipt no longer matches)" % len(result["conflicts"]))
+            if result["state_problem"]:
+                changed.append("Mazurka: ignored an unreadable saved receipt; no zone file was rolled back from it")
+        except ImportError:
+            pass
         cur = conn.cursor()
         cur.close()
     finally:
