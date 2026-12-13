@@ -25,12 +25,12 @@ SCRIPT = ("# Managed by the XI: Forever Offline launcher (Addons tab).\r\n/load 
           "/addon load Gambits\r\n/addon load servermenu\r\n# /addon load squadpanel\r\n/addon load autobox\r\n/addon load followme\r\n")
 
 
-def world(gambits=None, squads=None, script=SCRIPT, dual=None):
-    """A fake kit + Ashita. gambits / squads: None, 'package' or 'shell'."""
+def world(gambits=None, script=SCRIPT, dual=None):
+    """A fake kit + Ashita. gambits: None, 'package' or 'shell'."""
     kit = tempfile.mkdtemp(prefix="revamped-")
     ash = os.path.join(kit, "Ashita")
     os.makedirs(os.path.join(ash, "scripts"))
-    for comp, kind in (("gambits", gambits), ("squads", squads)):
+    for comp, kind in (("gambits", gambits),):
         if kind:
             name = rv.TABLE[comp]["addon"]
             folder = os.path.join(ash, "addons", name)
@@ -58,36 +58,36 @@ def active(ash, name="xiforever.txt"):
 
 
 # detection
-kit, ash = world(gambits="package", squads="shell")
-ok(rv.detected(ash) == ["gambits"], "a shell is not a package")
-ok(rv.state(ash, "squads") == "shell", "shell recognised")
-ok(rv.to_ask(kit, ash) == ["gambits"], "asks about the package only")
-kit2, ash2 = world(squads="shell")
+kit, ash = world(gambits="shell")
+ok(rv.detected(ash) == [], "a shell is not a package")
+ok(rv.state(ash, "gambits") == "shell", "shell recognised")
+ok(rv.to_ask(kit, ash) == [], "a shell alone is not asked about")
+kit2, ash2 = world(gambits="shell")
 ok(rv.to_ask(kit2, ash2) == [], "silent when only shells are installed")
 kit3, ash3 = world()
 ok(rv.to_ask(kit3, ash3) == [] and rv.detected(ash3) == [], "silent with nothing installed")
 ok(rv.apply(kit3, ash3) == [] and rv.load(kit3) == {}, "no choice, nothing written")
 
 # ask once
-kit, ash = world(gambits="package", squads="package")
-ok(rv.to_ask(kit, ash) == ["gambits", "squads"], "both packages are asked about")
-ok(rv.question(["gambits", "squads"]) == "Turn off the old Squads / old Gambits and use the Revamped versions?", "question text")
+kit, ash = world(gambits="package")
+ok(rv.to_ask(kit, ash) == ["gambits"], "the package is asked about")
+ok(rv.question(["gambits"]) == rv.QUESTION, "question text")
 rv.declined(kit)
 ok(rv.to_ask(kit, ash) == [], "No is not asked again")
 ok("gambits" not in rv.load(kit) and text(ash) == SCRIPT, "No changes nothing")
 shutil.rmtree(kit)
 
 # Yes
-kit, ash = world(gambits="package", squads="package")
+kit, ash = world(gambits="package")
 before = text(ash)
 messages = rv.choose(kit, ash, rv.detected(ash), "revamped", date="2026-11-23")
 now = active(ash)
-ok("/addon load GambitsRevamped" in now and "/addon load SquadsRevamped" in now, f"Revamped lines on: {now}")
+ok("/addon load GambitsRevamped" in now and "/addon load SquadsRevamped" not in now, f"Revamped lines on: {now}")
 ok("/addon load Gambits" not in now and "/addon load autobox" not in now, f"old Gambits lines off: {now}")
 ok("/addon load servermenu" in now and "/addon load followme" in now, "servermenu and followme untouched")
 ok("# (off 2026-11-23, launcher Revamped switch) /addon load Gambits" in text(ash), "the old line is commented in place")
 ok("\r\n" in text(ash) and "\n" not in text(ash).replace("\r\n", ""), "CRLF kept")
-ok(rv.load(kit)["gambits"] == "revamped" and rv.load(kit)["squads"] == "revamped" and rv.load(kit)["asked"], "file saved")
+ok(rv.load(kit)["gambits"] == "revamped" and "squads" not in rv.load(kit) and rv.load(kit)["asked"], "file saved")
 ok(messages, "messages say what changed")
 ok(rv.apply(kit, ash, date="2026-11-24") == [] and text(ash).count("(off") == 2 + 0, "second run changes nothing")
 # an old line comes back (Addons tab toggle): the next launch takes it off again
@@ -95,19 +95,19 @@ with open(os.path.join(ash, "scripts", "xiforever.txt"), "a", newline="") as f:
     f.write("/addon load Gambits\r\n")
 ok(rv.apply(kit, ash, date="2026-11-24") != [] and "/addon load Gambits" not in active(ash), "a returned old line is turned off again")
 # stock: back to how it was
-rv.choose(kit, ash, ["gambits", "squads"], "stock", date="2026-11-25")
+rv.choose(kit, ash, ["gambits"], "stock", date="2026-11-25")
 now = active(ash)
 ok("/addon load Gambits" in now and "/addon load autobox" in now, f"old Gambits back on: {now}")
-ok("/addon load GambitsRevamped" not in now and "/addon load SquadsRevamped" not in now, "Revamped lines off")
+ok("/addon load GambitsRevamped" not in now, "Revamped lines off")
 ok("squadpanel" not in "".join(now), "squadpanel was off before and stays off")
 ok(rv.load(kit)["off"] == [], "the record of switched-off lines is empty again")
 shutil.rmtree(kit)
 
 # a Revamped package that is not installed: the old ones stay
 kit, ash = world(gambits="package")
-rv.choose(kit, ash, ["gambits", "squads"], "revamped", date="2026-11-23")
+rv.choose(kit, ash, ["gambits"], "revamped", date="2026-11-23")
 now = active(ash)
-ok("/addon load SquadsRevamped" not in now, "a missing Squads package is not switched on")
+ok("/addon load SquadsRevamped" not in now, "Squads is never switched")
 ok("/addon load servermenu" in now, "the old Squads side is untouched")
 shutil.rmtree(kit)
 kit, ash = world(gambits="package")
@@ -144,28 +144,28 @@ os.makedirs(os.path.join(kit, "config"))
 open(rv.config_path(kit), "w").write("{not json")
 ok(rv.load(kit) == {} and rv.to_ask(kit, ash) == ["gambits"], "a damaged file is no choice")
 open(rv.config_path(kit), "w").write(json.dumps({"shell_seen": 3, "gambits": "stock"}))
-rv.choose(kit, ash, ["squads"], "revamped")
+rv.choose(kit, ash, [], "revamped")
 ok(rv.load(kit)["shell_seen"] == 3 and rv.load(kit)["gambits"] == "stock", "keys of the shell lane are kept")
 ok(rv.choice(kit, "gambits") == "stock" and rv.to_ask(kit, ash) == [], "a saved choice is not asked again")
 shutil.rmtree(kit)
 
 # ---- v033: the shared switch file choice.txt (the game side, rv_switch.lua) and the shell add-ons ----
-kit, ash = world(gambits="package", squads="package")
+kit, ash = world(gambits="package")
 txt = rv.choice_txt_path(ash)
 ok(rv.read_choice_txt(ash) == {"asked": False, "use": None}, "no choice.txt: never asked")
 os.makedirs(os.path.dirname(txt))
 open(txt, "w").write("asked=1\nuse_revamped=1\n")
 ok(rv.to_ask(kit, ash) == [], "an in-game answer is not asked again in the launcher")
-ok(rv.choice(kit, "gambits") == "revamped" and rv.choice(kit, "squads") == "revamped", "an in-game Yes is a Revamped choice")
+ok(rv.choice(kit, "gambits") == "revamped", "an in-game Yes is a Revamped choice")
 rv.apply(kit, ash, "2026-11-23")
 ok("/addon load GambitsRevamped" in active(ash) and "/addon load Gambits" not in active(ash), "an in-game Yes switches the start script")
-rv.choose(kit, ash, ["gambits", "squads"], "stock")
+rv.choose(kit, ash, ["gambits"], "stock")
 ok(rv.read_choice_txt(ash) == {"asked": True, "use": False}, "the launcher writes use_revamped=0 for stock")
 rv.choose(kit, ash, ["gambits"], "revamped")
 ok(rv.read_choice_txt(ash) == {"asked": True, "use": True}, "the launcher writes use_revamped=1 for Revamped")
 shutil.rmtree(kit)
 
-kit, ash = world(gambits="package", squads="package")
+kit, ash = world(gambits="package")
 rv.declined(kit, ash)
 ok(rv.read_choice_txt(ash) == {"asked": True, "use": False} and rv.to_ask(kit, ash) == [], "No is written for the game too")
 ok(active(ash) == ["/addon load distance", "/addon load Gambits", "/addon load servermenu", "/addon load autobox", "/addon load followme"],
@@ -174,15 +174,15 @@ shutil.rmtree(kit)
 
 # a shell without its marker file is a shell; a package keeps its own file; shells are copied in once and loaded once
 kit, ash = world()
-for name in ("GambitsRevamped", "SquadsRevamped"):
+for name in ("GambitsRevamped",):
     os.makedirs(os.path.join(kit, "addons-src", name))
     open(os.path.join(kit, "addons-src", name, name + ".lua"), "w").write("-- shell")
 os.makedirs(os.path.join(ash, "addons"), exist_ok=True)
 rv.apply(kit, ash)
 # (2026-11-30) both shells are removed (REMOVED_SHELLS): an updated kit's leftover addons-src copy never comes back in
-ok(not os.path.isdir(os.path.join(ash, "addons", "GambitsRevamped")) and not os.path.isdir(os.path.join(ash, "addons", "SquadsRevamped")),
+ok(not os.path.isdir(os.path.join(ash, "addons", "GambitsRevamped")),
    "removed shells are never copied in again")
-ok("/addon load GambitsRevamped" not in active(ash) and "/addon load SquadsRevamped" not in active(ash), "nor loaded at start")
+ok("/addon load GambitsRevamped" not in active(ash), "nor loaded at start")
 ok(rv.detected(ash) == [] and rv.to_ask(kit, ash) == [], "nothing to ask without a package")
 os.makedirs(os.path.join(ash, "addons", "GambitsRevamped"))
 open(os.path.join(ash, "addons", "GambitsRevamped", "gr_editor.lua"), "w").write("-- package")
@@ -198,7 +198,7 @@ with open(os.path.join(KIT, "launcher_gui.pyw"), encoding="utf-8") as f:
     gui = f.read()
 ok("self.after(1800, self.revamped_prompt)" in gui, "the question is asked at launcher start")
 ok(gui.count("self.apply_revamped()") == 2, "the scripts follow the choice before each game start")
-ok("self.build_revamped()" in gui and "Use the Revamped versions" in gui and "Use the old versions" in gui, "System has the switch buttons")
+ok("self.build_revamped()" in gui and "Use Gambits Revamped" in gui and "Restore stock Gambits" in gui, "System has the switch buttons")
 ok("rv.to_ask(HERE, self.ashita)" in gui and "rv.declined(HERE, self.ashita)" in gui, "Yes saves, No is remembered")
 # (v0.3.3a) without a package the buttons are greyed out and say where the switch comes from
 ok('REVAMPED_GREY_TIP = "Comes with Gambits Revamped / Squads Revamped"' in gui, "the grey-out tip text")
