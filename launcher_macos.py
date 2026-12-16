@@ -16,6 +16,35 @@ SERVER = KIT.replace("offline-v", "offline-server-v")
 SUFFIX = "-macos-arm64.tar.gz"
 
 
+_registered_fonts = set()
+
+
+def register_font(path):
+    """Register a bundled font for this launcher process only, including live theme switches."""
+    import ctypes as c
+    filename = os.fsencode(os.path.abspath(path))
+    if filename in _registered_fonts:
+        return True
+    cf = c.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    ct = c.CDLL("/System/Library/Frameworks/CoreText.framework/CoreText")
+    cf.CFURLCreateFromFileSystemRepresentation.argtypes = [c.c_void_p, c.c_char_p, c.c_long, c.c_bool]
+    cf.CFURLCreateFromFileSystemRepresentation.restype = c.c_void_p
+    cf.CFRelease.argtypes = [c.c_void_p]
+    cf.CFRelease.restype = None
+    ct.CTFontManagerRegisterFontsForURL.argtypes = [c.c_void_p, c.c_uint32, c.c_void_p]
+    ct.CTFontManagerRegisterFontsForURL.restype = c.c_bool
+    url = cf.CFURLCreateFromFileSystemRepresentation(None, filename, len(filename), False)
+    if not url:
+        return False
+    try:
+        if ct.CTFontManagerRegisterFontsForURL(url, 1, None):  # kCTFontManagerScopeProcess
+            _registered_fonts.add(filename)
+            return True
+        return False
+    finally:
+        cf.CFRelease(url)
+
+
 def names(tag):
     if not isinstance(tag, str) or not re.fullmatch(r"v[0-9][A-Za-z0-9.+_-]*", tag):
         raise ValueError("Invalid Mac release tag.")

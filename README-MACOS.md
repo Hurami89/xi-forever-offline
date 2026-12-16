@@ -1,6 +1,6 @@
 # XI Forever Offline on Apple devices
 
-**Developer preview.** The Mac launcher, server and iPhone adapter still need Apple builds and gameplay testing. Keep a separate test world. Never use a live character for the first sign-in.
+**Experimental Mac preview.** [Download the player build and see the test plan](https://xiforever.com/#mac). The launcher wizard and the offline server passed startup tests on Apple silicon. We need help testing gameplay, themes, add-ons and Hub travel. Use a separate test world and a disposable character.
 
 | Target | What the preview does | What still needs proof |
 |---|---|---|
@@ -14,8 +14,8 @@ An account paired with the companion app cannot sign into the game. A phone runn
 
 Use an Apple silicon Mac running macOS 15 or newer. Leave existing worlds alone. The preview uses Homebrew libraries and a separate, already updated copy of the player's SquareEnix folder with PlayOnlineViewer and FINAL FANTASY XI. The Mac launcher does not supply the game or Wine.
 
-1. In the kit repository, push a test branch named `codex/apple-preview-v0.4.28` for server tag `v0.4.28`. Substitute the matching server version for a different test. After the workflow is on the default branch, **Actions → Apple preview** also accepts a selected branch and server tag. These tests only produce downloadable artifacts. A release tag automatically selects the identical server tag.
-2. On a successful run, download **XI-Forever-Offline-Mac-Test-<version>**. In its extracted folder run the following commands. Verify the preview before extracting it. Use the dependency versions recorded in `macos-build.txt` if a Homebrew library has changed.
+1. On the [Mac download page](https://xiforever.com/#mac), save the Mac preview archive and its SHA-256 checksum in the same folder. GitHub provides the download without signing in.
+2. In Terminal, open that folder and run the first command below. Check for `OK` before continuing with the Homebrew command.
 
 ~~~sh
 shasum -a 256 -c SHA256SUMS-preview.txt
@@ -90,7 +90,7 @@ The harness starts a fresh client process for each add-on, with temporary data, 
 
 The separate Apple workflow follows the existing v* tags. Mac jobs build the launcher and five server programs, check the Ashita inventory, run a fresh database and map startup test, and assemble the single test download. The iPhone job checks the patch against the reviewed upstream revision and rebuilds the add-on test package. Neither Windows nor Linux waits for Apple. Macs can finish even when iPhone work is pending. A tag starts builds together. Completion times can differ.
 
-Mac publishing stays off until a maintainer sets the repository variable `XIFO_MAC_RELEASES=true` after testing. On a subsequent tag push, the Mac checks must pass and the kit release must be published. The workflow then attaches both Mac tarballs to that kit release followed by one SHA256SUMS-macos.txt. It never replaces existing assets. Review partial uploads before retrying. The updater selects a complete pair from one tag, respects the test-build choice and checks the downloaded files. First setup requests the server matching its kit. Test updates with a backup and confirm that the database, player settings, add-on settings and user files survive.
+Use **System → Updates** to check for a newer build. Each version tag starts the Mac jobs alongside Windows and Linux. Once the Mac checks pass and the kit release is published, the workflow attaches the matching launcher and server, the combined preview and checksums. The updater offers a complete pair from one tag and verifies downloaded files. Turn on **Get test builds** to include prereleases. Back up your test world and confirm that the database, player settings, add-on settings and user files survive. See [RELEASING.md](RELEASING.md) for publishing and recovery.
 
 iOS receives an updated developer kit for the tag. Updating the installed client or its add-ons remains a separate device step. No automatic app distribution, live account changes or remote signing are part of this workflow.
 

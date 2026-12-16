@@ -189,6 +189,9 @@ def publish(kit, server, version, notes, prerelease, log=print, run=subprocess.r
     if "release" in steps:
         prune_dist(kit, version, log)
     log(f"Done: {version} is published. Players' launchers will offer it" + (" to testers (test build)." if prerelease else "."))
+    if "tag" in steps:
+        log("Linux and experimental Mac builds run separately on GitHub Actions. "
+            "The Mac launcher waits for both checked downloads before offering the update.")
 
 
 def prune_dist(kit, version, log=print, keep=2):

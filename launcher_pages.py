@@ -29,6 +29,7 @@ BANNER = (800, 320)             # the Play page's picture (the classic page: 920
 # (2026-12-04) the status lines of a sleeping world: with one of these there is nothing to say beside PLAY (PlayPage.tick)
 RESTING = ("Ready when you are.", "Servers stopped.")
 DISCORD = "https://discord.gg/2bh3QYPptz"       # the invite in README.md
+MAC_PREVIEW = "https://xiforever.com/#mac"
 
 WORLD_CARDS = {     # shorter words than core.WORLDS, which the first-run setup shows in full
     # (2026-12-03) wording from TheGreatCacnea's World page rewrite
@@ -69,6 +70,9 @@ def prepare(app, names):
     if tall:
         width = 1056 if names.get("coopgui") is not None else 936      # (launcher_gui.fit_window: 1100 / 980 wide)
         BANNER = (width, round(width / 2.5))
+    elif sys.platform == "darwin":
+        # Leave room for the notes and update prompt even on a short Mac display.
+        BANNER = (660, 264) if app.winfo_screenheight() < 800 else (800, 320)
     if names.get("launcher_theme") and names["launcher_theme"].worn() == "playoffline":
         BANNER = (660, 264)
     G.GALLERY_W, G.GALLERY_H = BANNER      # the press and loading pictures are cut to this when they are loaded
@@ -829,6 +833,15 @@ class PlayPage:
         text.tag_configure("item", lmargin1=0, lmargin2=13)
         text.tag_configure("dot", foreground=GOLD)
         text.tag_configure("dim", foreground=DIM)
+        # Keep the invitation visible when a new version replaces the patch notes.
+        text.tag_configure("mac", foreground=GOLD_LIT, font=(UI_FONT, 9, "bold"), underline=True, spacing3=4)
+        text.tag_bind("mac", "<Button-1>", lambda e: self.app.open_url(MAC_PREVIEW))
+        text.tag_bind("mac", "<Enter>", lambda e: text.configure(cursor="hand2"))
+        text.tag_bind("mac", "<Leave>", lambda e: text.configure(cursor="arrow"))
+        invitation = ("Testing on Mac? Share your results" if sys.platform == "darwin"
+                      else "Mac testers wanted · Try the experimental Apple silicon build")
+        text.insert("end", invitation + "  ›", "mac")
+        text.insert("end", "\n")
         if lines:
             first = True
             for kind, words in lines:
@@ -1325,6 +1338,7 @@ class PatchNotesPage(w.ScrollPage):
         w.button(bar, "All releases on GitHub", lambda: app.open_url(f"https://github.com/{G.KIT_REPO_NAME}/releases"),
                  small=True).pack(side="left")
         w.button(bar, "Discord", lambda: app.open_url(DISCORD), small=True).pack(side="left", padx=8)
+        w.button(bar, "Mac preview", lambda: app.open_url(MAC_PREVIEW), small=True).pack(side="left")
         if not text.strip():
             tk.Label(self.body, text="No patch notes in this install yet.", bg=BG, fg=DIM, font=(UI_FONT, 10)).pack(anchor="w", pady=14)
             return
@@ -1647,7 +1661,36 @@ def build_nav(app):
         group["button"] = place(image, title, lambda g=group: app.select_tab(g["last"]))
         app.nav_groups.append(group)
     app.exit_btn = place("exit", "EXIT", app.on_close).button
+    if sys.platform == "darwin":
+        _fit_mac_nav(app)
     app.select_tab(0)
+
+
+def _fit_mac_nav(app):
+    """Scale the themed artwork together so EXIT is visible on a small screen."""
+    buttons = [group["button"].button for group in app.nav_groups] + [app.exit_btn]
+    available = min(WINDOW[0], app.winfo_screenwidth()) - 4 * len(buttons)
+    natural = sum(int(button.cget("width")) for button in buttons)
+    if natural <= available or available <= 0:
+        return
+    import io
+    from PIL import Image, ImageTk
+    scale = available / natural
+    for button in buttons:
+        width = max(1, int(int(button.cget("width")) * scale))
+        height = max(1, int(int(button.cget("height")) * scale))
+        if button.imgs.get("normal"):
+            states = {}
+            for key, photo in button.imgs.items():
+                if photo:
+                    data = photo.tk.call(str(photo), "data", "-format", "png")
+                    with Image.open(io.BytesIO(data)) as image:
+                        states[key] = ImageTk.PhotoImage(image.resize((width, height), Image.LANCZOS), master=button)
+            button.imgs = states
+            button._show()
+        else:
+            button.coords(button.item, width // 2, height // 2)
+        button.configure(width=width, height=height)
 
 
 def show_subnav(app, group, index):

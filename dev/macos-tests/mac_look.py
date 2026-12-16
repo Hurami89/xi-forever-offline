@@ -94,21 +94,25 @@ def main():
     app = ui["App"]()
     try:
         assert app.new_ui and theme.worn() == "starlight"
+        bits = next(t for t in theme.themes() if t["key"] == "8bit")
+        assert theme.load_font(bits) == "Galmuri11" and theme.load_font(bits) == "Galmuri11"
+        print("Loaded 8-Bit font with Core Text and reused it.")
         result = {"theme": theme.worn(), "theme_date": theme.today(),
                   "choices": [x["name"] for x in theme.themes()], "pages": {}}
         for page in ("Play", "Theme"):
             app.go(page)
             app.lift()
-            end = time.monotonic() + 1.2
-            while time.monotonic() < end:
-                app.update()
-                time.sleep(0.02)
+            app.after(1500, app.quit)
+            app.mainloop()
             active = app.tabs.select()
             tab = app.tabs.tab(active, "text").strip()
             target = app.nametowidget(active)
             assert target.winfo_children() and target.winfo_width() > 400 and target.winfo_height() > 200
             if page == "Play":
                 assert tab == "Play" and app.heroes
+                assert app.exit_btn.winfo_width() == app.exit_btn.winfo_reqwidth()
+                assert app.exit_btn.winfo_rootx() + app.exit_btn.winfo_width() <= app.winfo_rootx()+app.winfo_width()
+                print("All buttons fully visible on Play")
                 result["banners"] = len(app.heroes)
             elif tab == "Options":
                 opts = app.options_page

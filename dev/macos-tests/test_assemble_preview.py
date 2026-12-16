@@ -1,6 +1,8 @@
 """Synthetic Mac preview packages. No real game, settings, database or downloads."""
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import io
+import json
 from pathlib import Path
 import tarfile
 import tempfile
@@ -10,6 +12,7 @@ from unittest.mock import patch
 import assemble_preview as preview
 import launcher_setup as setup
 import launcher_update as update
+import package_kit as pack
 
 TAG = "v0.4.28"
 KIT, SERVER = preview.mac.names(TAG)
@@ -45,6 +48,76 @@ class PreviewTests(unittest.TestCase):
 
     def build(self, extras=None):
         return preview.assemble(TAG, self.dist, self.out, extras)
+
+    def reports(self):
+        folder = self.dist / "reports"
+        folder.mkdir()
+        (folder / "Apple-Addons.json").write_bytes(b'{"inventory":1}')
+        (folder / "Apple-Addons.md").write_bytes(b"reference")
+        (folder / "mac-manifest.json").write_bytes(b'{"files":{}}')
+        plan = dict(inventory_sha256=preview.sha256(folder / "Apple-Addons.json"),
+                    manifest_sha256=preview.sha256(folder / "mac-manifest.json"),
+                    log_checked=False, plugins={"addons": {"present": None}}, addons={"example": {"files": "unchecked"}})
+        (folder / "mac-plan.json").write_text(json.dumps(plan))
+        (folder / "Results-private.json").write_bytes(b"private")
+        (folder / "XI-Apple-Tests.zip").write_bytes(b"legacy")
+        return folder
+
+    def test_new_kit_refreshes_only_reference_files_and_preview_keeps_one_copy(self):
+        reports = self.reports()
+        (self.dist / pack.LINUX_EXE).write_bytes(b"launcher")
+        with patch.object(pack, "HERE", str(self.dist)), patch.object(pack, "tracked", return_value=[]), \
+             patch.object(pack.subprocess, "run") as run, redirect_stdout(io.StringIO()):
+            run.return_value.stdout = ""
+            pack.main([TAG, "--platform", "macos", "--out", str(self.dist), "--mac-reports", str(reports)])
+        with (self.dist / preview.mac.SUMS).open("a") as handle:
+            handle.write(f"{preview.sha256(self.dist / SERVER)}  {SERVER}\n")
+        installed = self.dist / "installed"
+        old = installed / "Apple tests"
+        old.mkdir(parents=True)
+        (old / "Results-private.json").write_bytes(b"keep")
+        (old / "mac-manifest.json").write_bytes(b"outdated")
+        update._unpack_tar(self.dist / KIT, installed, log=lambda _: None)
+        self.assertEqual((old / "Results-private.json").read_bytes(), b"keep")
+        self.assertEqual((installed / pack.MAC_CHECKER).read_bytes(), pack.CHECKER)
+        for name in pack.MAC_REPORTS:
+            self.assertEqual((old / name).read_bytes(), (reports / name).read_bytes())
+        (reports / "mac-manifest.json").write_bytes(b"old extras must not replace the new kit")
+        with tarfile.open(self.build(reports)) as archive:
+            names = archive.getnames()
+            self.assertEqual(len(names), len(set(names)))
+            self.assertEqual(archive.getmember(ROOT + "/" + pack.MAC_CHECKER).mode, 0o755)
+            self.assertEqual(archive.extractfile(ROOT + "/Apple tests/mac-manifest.json").read(), b'{"files":{}}')
+            self.assertEqual({n for n in names if "/Apple tests/" in n},
+                             {ROOT + "/Apple tests/" + n for n in pack.MAC_REPORTS})
+
+    def test_missing_stale_and_personal_reports_refused(self):
+        folder = self.reports()
+        plan = folder / "mac-plan.json"
+        stored = json.loads(plan.read_bytes())
+        for change in ({"log_checked": True}, {"plugins": {"addons": {"present": True}}}, {"manifest_sha256": "old"}):
+            with self.subTest(change=change):
+                plan.write_text(json.dumps({**stored, **change}))
+                with self.assertRaisesRegex(ValueError, "fresh Mac"):
+                    pack.mac_test_files(folder)
+        (folder / "Apple-Addons.md").unlink()
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            pack.mac_test_files(folder)
+
+    def test_reports_are_mac_only(self):
+        for platform in ("linux", "windows"):
+            with self.subTest(platform=platform), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                pack.main([TAG, "--platform", platform, "--mac-reports", "reports"])
+
+    def test_incomplete_or_unexpected_kit_reports_refused(self):
+        for name, data in (("Apple tests/Results-private.json", b"private"),
+                           ("Apple tests/mac-manifest.json", b"partial"), (pack.MAC_CHECKER, b"unexpected")):
+            with self.subTest(name=name):
+                self.kit[name] = data
+                self.write(no_exec=name if name.startswith("Apple tests/") else "")
+                with self.assertRaises(ValueError):
+                    self.build()
+                del self.kit[name]
 
     def test_unpacks_to_wizard_defaults(self):
         extras = self.dist / "extras"

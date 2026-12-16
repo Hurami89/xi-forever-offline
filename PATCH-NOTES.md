@@ -5,6 +5,7 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 ## v0.4.28 · 15 December 2026
 
 ### New
+• Mac testers wanted! Try the experimental Apple silicon build at https://xiforever.com/#mac with a fresh world and a test character. Tell us how setup, themes, add-ons and Hub visits work on your Mac.
 • Hardcore: a job that reaches level 75 is safe. A knock-out on that job costs Steel no levels and Silver or Randomized permadeath no life. Each job has to reach 75 on its own.
 • Randomized: the random squad now fills all 18 slots, and a character with empty slots gets them filled once at its next log in.
 • Crystal Boy: the Crystal Boy and its game cartridges count in any bag (Mog Safe, Storage, Locker, Satchel, Sack, Case and the wardrobes), in game and in the XIFO app. Outside your inventory, open it with /cb.

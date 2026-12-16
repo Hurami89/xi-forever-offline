@@ -28,6 +28,7 @@ jobs:
           mkdir kit home
           tar --exclude 'XI Forever Offline Mac Preview v0.4.28/server/*' --strip-components 1 -xzf preview.tar.gz -C kit
           cd kit
+          cp "$GITHUB_WORKSPACE"/{launcher_pages.py,launcher_macos.py,launcher_theme.py,PATCH-NOTES.md} .
           export HOME="$work/home" XIFO_SCREENSHOTS="$GITHUB_WORKSPACE/mac-look"
           ./XI-Forever-Offline --run "$GITHUB_WORKSPACE/dev/macos-tests/mac_look.py"
           test -s "$XIFO_SCREENSHOTS/checks.json"

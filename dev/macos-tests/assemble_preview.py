@@ -1,7 +1,7 @@
 """Combine the two checked Mac release packages into a single unpack-and-test archive.
 
 The release packages stay unchanged. The wizard discovers its matching server in
-<kit>/server. CI can supply the optional add-on reports in a separate directory.
+<kit>/server. New kits carry the checker. Older kits can use --extras to add it.
 """
 import argparse
 import hashlib
@@ -15,23 +15,9 @@ import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import launcher_macos as mac
+from package_kit import CHECKER, MAC_CHECKER, MAC_REPORTS, MAC_TEST_FILES
 
-
-EXTRAS = ("Apple-Addons.json", "Apple-Addons.md", "mac-manifest.json", "mac-plan.json", "XI-Apple-Tests.zip")
-CHECKER = b'''#!/bin/bash
-set -e
-cd "$(dirname "$0")" || exit 1
-if [[ ! -d Ashita/addons ]]; then
-  echo "Start XI Forever Offline and finish setup in this test folder first."
-  exit 1
-fi
-args=(--artifacts "$PWD/Apple tests" --ashita "$PWD/Ashita")
-if [[ -f logs/ashita.log ]]; then args+=(--log "$PWD/logs/ashita.log"); fi
-out="Apple tests/Results-$(date +%Y%m%d-%H%M%S).json"
-echo "Use a test character. Skip any feature you have not checked."
-./XI-Forever-Offline --run "$PWD/dev/apple-tests/wine_addons.py" "${args[@]}" --record --out "$out"
-echo "Saved $out"
-'''
+EXTRAS = (*MAC_REPORTS, "XI-Apple-Tests.zip")
 PROGRAMS = ("xi_connect", "xi_world", "xi_search", "xi_profile", "xi_map")
 START = "Start XI Forever Offline.command"
 
@@ -62,6 +48,7 @@ def append_package(dest, root, path, tag, server, seen):
     prefix = f"xi-forever-offline-server-{tag}/" if server else "XI Forever Offline/"
     required = set(PROGRAMS if server else ("XI-Forever-Offline", START))
     found_version = found_sql = False
+    reports = set()
     with tarfile.open(path, "r|gz") as source:
         for member in source:
             if not member.isfile() or not member.name.startswith(prefix):
@@ -69,15 +56,25 @@ def append_package(dest, root, path, tag, server, seen):
             name = member.name[len(prefix):]
             first = name.split("/")[0].casefold()
             if first in ("config.json", "login.key", "login.cert", "profile.key", "profile.cert",
-                         "mariadb", "prefix", "server", "apple tests"):
+                         "mariadb", "prefix", "server"):
                 raise ValueError(f"Unexpected install data {name!r}")
+            if first in ("apple tests", MAC_CHECKER.casefold()):
+                if server or name not in MAC_TEST_FILES:
+                    raise ValueError(f"Unexpected install data {name!r}")
+                if not member.size or bool(member.mode & 0o111) != (name == MAC_CHECKER):
+                    raise ValueError(f"Invalid Mac add-on report or checker {name!r}")
+                reports.add(name)
             dest_name = ("server/" if server else "") + name
             info = file_info(root, dest_name, member.size, member.mode & 0o111, seen)
             if name in required and info.mode == 0o755:
                 required.remove(name)
             found_sql |= name.startswith("sql/") and name.endswith(".sql")
             with source.extractfile(member) as src:
-                if name == "VERSION.txt":
+                if name == MAC_CHECKER:
+                    if member.size != len(CHECKER) or src.read() != CHECKER:
+                        raise ValueError("Unexpected Mac add-on checker")
+                    dest.addfile(info, io.BytesIO(CHECKER))
+                elif name == "VERSION.txt":
                     expected = "XI: Forever Offline " + ("server " if server else "") + tag
                     data = src.read(4097)
                     if len(data) > 4096 or data.split(b"\n", 1)[0].rstrip(b"\r") != expected.encode("ascii"):
@@ -88,6 +85,9 @@ def append_package(dest, root, path, tag, server, seen):
                     dest.addfile(info, src)
     if not found_version or required or (server and not found_sql):
         raise ValueError(f"Incomplete {path.name}. Check VERSION.txt, SQL and executable permissions for {sorted(required)}.")
+    if reports and reports != MAC_TEST_FILES:
+        raise ValueError("Incomplete Mac add-on reports")
+    return bool(reports)
 
 
 def assemble(tag, dist, out, extras=None):
@@ -107,14 +107,15 @@ def assemble(tag, dist, out, extras=None):
         temp_archive = Path(temp) / result.name
         seen = set()
         with tarfile.open(temp_archive, "w:gz", compresslevel=3) as dest:
-            for name in names:
-                append_package(dest, root, dist / name, tag, name == names[1], seen)
-            if extras is not None:
-                if not extras.is_dir():
+            embedded = append_package(dest, root, dist / names[0], tag, False, seen)
+            append_package(dest, root, dist / names[1], tag, True, seen)
+            # The kit wins. Never mix a new kit's hashes with a previous --extras directory.
+            if extras is not None and not embedded:
+                if extras.is_symlink() or not extras.is_dir():
                     raise ValueError(f"Missing add-on reports directory {extras}")
                 if (extras / "Apple-Addons.json").is_file() and any(
                         (extras / n).is_file() for n in ("mac-manifest.json", "XI-Apple-Tests.zip")):
-                    info = file_info(root, "Check Ashita Add-ons.command", len(CHECKER), True, seen)
+                    info = file_info(root, MAC_CHECKER, len(CHECKER), True, seen)
                     dest.addfile(info, io.BytesIO(CHECKER))
                 for name in EXTRAS:
                     path = extras / name

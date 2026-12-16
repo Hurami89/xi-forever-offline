@@ -365,9 +365,12 @@ def load_font(look):
         try:
             if os.name == "nt":
                 added += 1 if ctypes.windll.gdi32.AddFontResourceExW(path, 0x10, 0) else 0     # FR_PRIVATE: this program only, until it closes
+            elif sys.platform == "darwin":
+                import launcher_macos
+                added += int(launcher_macos.register_font(path))
             else:
-                import ctypes.util
-                library = ctypes.CDLL(ctypes.util.find_library("fontconfig") or "libfontconfig.so.1")
+                from ctypes.util import find_library
+                library = ctypes.CDLL(find_library("fontconfig") or "libfontconfig.so.1")
                 library.FcConfigAppFontAddFile.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
                 added += 1 if library.FcConfigAppFontAddFile(None, os.fsencode(path)) else 0
         except Exception:

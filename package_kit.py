@@ -6,13 +6,15 @@ xi-forever-offline-<version>-linux-x64.tar.gz (+ SHA256SUMS-linux.txt; build_rel
 
 Inside is one folder, "XI Forever Offline", with every file git tracks in this kit (the launcher's scripts, assets,
 addons, data, tests) and XI Forever Offline.exe. A player unzips it anywhere and runs the exe; the first-run setup
-does the rest. Never inside: anything git does not track (config.json, rates.json, your squad mates, backups, logs, ROMs,
-downloads, dist\\ and build\\).
+does the rest. The Mac release also carries four generated reference reports and the Ashita checker.
+Player results, settings, backups, logs and downloads stay out of the kit.
 """
 import argparse
 import hashlib
 import io
+import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import tarfile
@@ -24,6 +26,47 @@ EXE = "XI Forever Offline.exe"
 LINUX_EXE = "XI-Forever-Offline"
 TOP = "XI Forever Offline/"
 LINUX_ONE_CLICK = "XI-Forever-Offline-Linux.tar.gz"     # same file under a fixed name: .../releases/latest/download/<this>
+
+
+MAC_REPORTS = ("Apple-Addons.json", "Apple-Addons.md", "mac-manifest.json", "mac-plan.json")
+MAC_CHECKER = "Check Ashita Add-ons.command"
+MAC_TEST_FILES = {"Apple tests/" + name for name in MAC_REPORTS} | {MAC_CHECKER}
+CHECKER = b'''#!/bin/bash
+set -e
+cd "$(dirname "$0")" || exit 1
+if [[ ! -d Ashita/addons ]]; then
+  echo "Start XI Forever Offline and finish setup in this test folder first."
+  exit 1
+fi
+args=(--artifacts "$PWD/Apple tests" --ashita "$PWD/Ashita")
+if [[ -f logs/ashita.log ]]; then args+=(--log "$PWD/logs/ashita.log"); fi
+out="Apple tests/Results-$(date +%Y%m%d-%H%M%S).json"
+echo "Use a test character. Skip any feature you have not checked."
+./XI-Forever-Offline --run "$PWD/dev/apple-tests/wine_addons.py" "${args[@]}" --record --out "$out"
+echo "Saved $out"
+'''
+
+
+def mac_test_files(folder):
+    """Refresh only CI reference files. Never archive the directory or a player's Results-*.json."""
+    if folder.is_symlink() or not folder.is_dir():
+        raise ValueError("Expected a Mac add-on reports directory.")
+    files = {}
+    for name in MAC_REPORTS:
+        path = folder / name
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"Missing or unsafe Mac add-on report {name}")
+        files["Apple tests/" + name] = path.read_bytes()
+    plan = json.loads(files["Apple tests/mac-plan.json"])
+    if (not isinstance(plan, dict) or plan.get("log_checked") is not False
+            or not isinstance(plan.get("plugins"), dict) or not isinstance(plan.get("addons"), dict)
+            or any(not isinstance(row, dict) or row.get("present", False) is not None for row in plan["plugins"].values())
+            or any(not isinstance(row, dict) or row.get("files") != "unchecked" for row in plan["addons"].values())
+            or plan.get("inventory_sha256") != hashlib.sha256(files["Apple tests/Apple-Addons.json"]).hexdigest()
+            or plan.get("manifest_sha256") != hashlib.sha256(files["Apple tests/mac-manifest.json"]).hexdigest()):
+        raise ValueError("Expected a fresh Mac add-on plan for this inventory and manifest.")
+    files[MAC_CHECKER] = CHECKER
+    return files
 
 
 def is_song(rel):
@@ -59,7 +102,10 @@ def main(argv):
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--platform", choices=("windows", "linux", "macos"),
                         default="windows" if os.name == "nt" else "macos" if sys.platform == "darwin" else "linux")
+    parser.add_argument("--mac-reports", type=Path, help="Add the generated Ashita checks to a Mac update kit")
     args = parser.parse_args(argv)
+    if args.mac_reports is not None and args.platform != "macos":
+        parser.error("--mac-reports requires --platform macos")
     if args.platform == "macos":
         import launcher_macos
         launcher_macos.names(args.version)
@@ -113,6 +159,9 @@ def write_unix(args, files, exe, commit):
     if mac:
         import launcher_macos
         name = launcher_macos.names(args.version)[0]
+        if any(f.split("/")[0].casefold() in ("apple tests", MAC_CHECKER.casefold()) for f in files):
+            raise ValueError("Mac add-on reports and checker must come only from the release build.")
+        reports = mac_test_files(args.mac_reports) if args.mac_reports is not None else {}
     else:
         name = f"xi-forever-offline-{args.version}-linux-x64.tar.gz"
     target = os.path.join(args.out, name)
@@ -133,6 +182,11 @@ def write_unix(args, files, exe, commit):
             entry = tarfile.TarInfo(TOP + "Start XI Forever Offline.command")
             entry.size, entry.mode = len(command), 0o755
             archive.addfile(entry, io.BytesIO(command))
+            for rel, data in reports.items():
+                entry = tarfile.TarInfo(TOP + rel)
+                entry.size = len(data)
+                entry.mode = 0o755 if rel == MAC_CHECKER else 0o644
+                archive.addfile(entry, io.BytesIO(data))
         data = f"XI: Forever Offline {args.version}\ncommit {commit}\n".encode()
         info = tarfile.TarInfo(TOP + "VERSION.txt")
         info.size, info.mtime, info.mode = len(data), int(time.time()), 0o644

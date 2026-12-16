@@ -5530,6 +5530,14 @@ class App(tk.Tk):
                              "settings (FFXI config) work again.")
             except Exception as e:
                 self.say(f"Could not check Ashita's Sandbox ({e}).")
+        if self.ashita:                       # (2026-12-16, SGRxii) a Japanese game stays Japanese under the Sandbox
+            try:
+                import launcher_game as lg
+                if lg.sync_sandbox_language(self.ashita, str(cfg.get("pol_lang") or "").upper()):
+                    self.say("Ashita's Sandbox: PlayOnline language set to match your game "
+                             f"({str(cfg.get('pol_lang') or 'US').upper()}).")
+            except Exception as e:
+                self.say(f"Could not set the Sandbox's game language ({e}).")
 
         visit, self.pending_visit = getattr(self, "pending_visit", None), None
         if visit is not None:                 # co-op: play in a friend's world; none of our own servers start

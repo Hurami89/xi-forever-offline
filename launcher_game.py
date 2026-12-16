@@ -978,6 +978,40 @@ def set_windows_sandbox(boot_ini, cfg):
         handle.write(text)
 
 
+SANDBOX_LANG_BEGIN = "; >>> XI: Forever Offline: Japanese PlayOnline and FINAL FANTASY XI"
+SANDBOX_LANG_END = "; <<< XI: Forever Offline: Japanese"
+SANDBOX_LANG_KEY = r"[(PlayOnline|PlayOnlineUS|PlayOnlineEU)\\(Square|SquareEnix)\\PlayOnlineViewer\\Settings$]"
+
+
+def sync_sandbox_language(ashita_dir, lang):
+    """(2026-12-16, SGRxii: a Japanese game showed English since v0.4.20) Ashita's Sandbox answers PlayOnline's
+    Settings\\Language itself, and its base file says 1 (English): a Japanese game turned English as soon as the
+    Sandbox was on. Ashita's own guide (docs/sandbox/README.md, "Using Japanese PlayOnline") overrides it in
+    config/sandbox/sandbox.ini with Language=dword:00000000. JP: our block is there; any other language: our block
+    goes (an override the player wrote himself is left alone). Returns True when the file was changed."""
+    path = os.path.join(ashita_dir, "config", "sandbox", "sandbox.ini")
+    try:
+        with open(path, encoding="utf-8-sig", errors="replace") as handle:
+            text = handle.read()
+    except OSError:
+        if lang != "JP":
+            return False
+        text = ""
+    begin, end = text.find(SANDBOX_LANG_BEGIN), text.find(SANDBOX_LANG_END)
+    new = text
+    if begin >= 0 and end > begin:
+        new = text[:begin].rstrip("\n") + "\n" + text[end + len(SANDBOX_LANG_END):].lstrip("\n")
+    if lang == "JP":
+        new = (new.rstrip("\n") + f"\n\n{SANDBOX_LANG_BEGIN}\n{SANDBOX_LANG_KEY}\nLanguage=dword:00000000\n"
+               f"{SANDBOX_LANG_END}\n")
+    if new == text:
+        return False
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\r\n") as handle:
+        handle.write(new)
+    return True
+
+
 def undo_windows_sandbox(boot_ini):
     """(2026-12-10) Takes back a Sandbox that v0.4.20 turned on where it wasn't wanted: only when the boot file still
     has our own [sandbox.paths] block (between WIN_SANDBOX_BEGIN and WIN_SANDBOX_END), so a Sandbox the player set up

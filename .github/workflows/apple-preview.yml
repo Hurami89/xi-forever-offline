@@ -77,21 +77,26 @@ jobs:
           python -m unittest discover -s dev/macos-tests
           PYTHON=python bash build_release.sh
           ./XI-Forever-Offline --run "$PWD/dev/macos-tests/smoke_ui.py"
-          python package_kit.py "$SERVER_TAG" --platform macos --out dist/kit
 
       - name: Check the current Ashita inventory with the packaged launcher
         run: |
-          mkdir -p reports
+          mkdir reports
           python -m unittest discover -s dev/apple-tests -p 'test_wine_addons.py'
           python dev/apple-tests/audit_addons.py --json reports/Apple-Addons.json --markdown reports/Apple-Addons.md
           python dev/apple-tests/xia.py --mac-manifest --out reports/mac-manifest.json
           ./XI-Forever-Offline --run "$PWD/dev/apple-tests/wine_addons.py" --artifacts reports --out reports/mac-plan.json
+      - name: Package matching add-on checks for both fresh installs and in-app updates
+        run: python package_kit.py "$SERVER_TAG" --platform macos --out dist/kit --mac-reports reports
       - uses: actions/upload-artifact@v4
         with:
           name: mac-addon-tests
           if-no-files-found: error
           retention-days: 7
-          path: reports/*
+          path: |
+            reports/Apple-Addons.json
+            reports/Apple-Addons.md
+            reports/mac-manifest.json
+            reports/mac-plan.json
 
       - uses: actions/upload-artifact@v4
         with:
@@ -286,16 +291,12 @@ jobs:
         with:
           name: mac-server
           path: dist
-      - uses: actions/download-artifact@v4
-        with:
-          name: mac-addon-tests
-          path: reports
       - name: Assemble one test download from the checked Mac packages
         run: |
           mv dist/kit/*.tar.gz dist/
           cat dist/kit/SHA256SUMS-macos.txt >> dist/SHA256SUMS-macos.txt
           (cd dist && sha256sum -c SHA256SUMS-macos.txt)
-          python3 dev/macos-tests/assemble_preview.py "$SERVER_TAG" --dist dist --out dist/preview --extras reports
+          python3 dev/macos-tests/assemble_preview.py "$SERVER_TAG" --dist dist --out dist/preview
           (cd dist/preview && sha256sum -c SHA256SUMS-preview.txt)
           cp dist/macos-build.txt README-MACOS.md dist/preview/
       - uses: actions/upload-artifact@v4
@@ -307,11 +308,13 @@ jobs:
           path: dist/preview/*
 
   publish-mac:
-    # Only after device validation and explicit project opt-in. No iOS binaries or game assets.
-    if: github.event_name == 'push' && github.ref_type == 'tag' && vars.XIFO_MAC_RELEASES == 'true'
+    name: Attach experimental Mac downloads
+    # The Windows publisher creates this release. Never publish a branch or manual build.
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted && vars.XIFO_MAC_RELEASES != 'false'
     needs: preview
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 90
+    concurrency: mac-release-${{ github.ref }}
     permissions:
       contents: write
     steps:
@@ -322,20 +325,73 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: mac-server
-      - name: Attach both files to the published kit tag and put checksums last
+          path: server
+      - uses: actions/download-artifact@v4
+        with:
+          name: XI-Forever-Offline-Mac-Test-${{ github.ref_name }}
+          path: preview
+      - name: Verify the Mac packages and upload the updater checksum last
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mv kit/*.tar.gz .
-          cat kit/SHA256SUMS-macos.txt >> SHA256SUMS-macos.txt
-          sha256sum -c SHA256SUMS-macos.txt
-          for i in $(seq 1 120); do
-            if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null | grep -qx false; then
-              gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" ./*-macos-arm64.tar.gz
-              gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" SHA256SUMS-macos.txt
-              exit 0
-            fi
-            sleep 30
-          done
-          echo "::error::No published release for this tag after an hour."
-          exit 1
+          python3 -I - <<'PY'
+          import hashlib, json, os, subprocess, time
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+
+          def release(command, *args, check=True):
+              return subprocess.run(["gh", "release", command, tag, "--repo", repo, *args],
+                                    stdout=subprocess.PIPE, check=check)
+
+          def digest(path):
+              with path.open("rb") as stream:
+                  return hashlib.file_digest(stream, "sha256").hexdigest()
+
+          kit = Path("kit", f"xi-forever-offline-{tag}-macos-arm64.tar.gz")
+          server = Path("server", f"xi-forever-offline-server-{tag}-macos-arm64.tar.gz")
+          preview = Path("preview", f"XI-Forever-Offline-{tag}-macos-arm64-preview.tar.gz")
+          sums = Path("SHA256SUMS-macos.txt")
+          preview_sums = preview.with_name("SHA256SUMS-preview.txt")
+          files = [kit, server, preview, preview_sums, sums]
+          hashes = {path: digest(path) for path in (kit, server, preview)}
+          for path in (kit, server, preview):
+              manifest = preview_sums if path == preview else path.with_name(sums.name)
+              if manifest.read_bytes() != f"{hashes[path]}  {path.name}\n".encode():
+                  raise SystemExit(f"Unexpected checksum or file name for {path.name}")
+          sums.write_bytes(server.with_name(sums.name).read_bytes() + kit.with_name(sums.name).read_bytes())
+          hashes.update({sums: digest(sums), preview_sums: digest(preview_sums)})
+
+          # Wait for precisely this release, including a test release if the publisher chose one.
+          for attempt in range(120):
+              result = release("view", "--json", "tagName,isDraft,assets", check=False)
+              info = json.loads(result.stdout) if result.returncode == 0 else {}
+              if info.get("tagName") == tag and info.get("isDraft") is False:
+                  break
+              time.sleep(30)
+          else:
+              raise SystemExit(f"No published kit release for {tag} after one hour")
+
+          # Resume a failed job only when every existing asset is byte-identical.
+          existing = {asset["name"]: asset for asset in info["assets"]}
+          for path in files:
+              if path.name not in existing:
+                  continue
+              previous = existing[path.name].get("digest")
+              if not previous:
+                  with TemporaryDirectory() as tmp:
+                      copy = Path(tmp, path.name)
+                      release("download", "--pattern", path.name, "--output", str(copy))
+                      previous = "sha256:" + digest(copy)
+              if previous != "sha256:" + hashes[path]:
+                  raise SystemExit(f"Conflicting release asset {path.name}. No files uploaded.")
+
+          for path in files:
+              if path.name not in existing:
+                  label = "#Experimental Mac preview (Apple silicon)" if path == preview else ""
+                  release("upload", str(path) + label)
+                  print(f"Attached {path.name} to {tag}")
+          PY
