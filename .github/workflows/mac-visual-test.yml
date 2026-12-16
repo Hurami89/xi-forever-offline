@@ -1,0 +1,41 @@
+name: Mac preview appearance
+on:
+  push:
+    branches: ["codex/mac-visual-test"]
+
+permissions:
+  contents: read
+
+jobs:
+  appearance:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: dev/macos-tests
+      - name: Check packaged launcher on Apple silicon
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install mariadb
+          work="$(mktemp -d "$RUNNER_TEMP/mac-look.XXXXXX")"
+          cd "$work"
+          curl -fLsS --retry 3 -o preview.tar.gz https://github.com/Hurami89/xi-forever-offline/releases/download/mac-preview-v0.4.28/XI-Forever-Offline-v0.4.28-macos-arm64-preview.tar.gz
+          echo '2f514e8d7b1b4a5f0b6fc9e92a4f721d23616df372d447ffc3894545f5a81b20  preview.tar.gz' | shasum -a 256 -c -
+          mkdir kit home
+          tar --exclude 'XI Forever Offline Mac Preview v0.4.28/server/*' --strip-components 1 -xzf preview.tar.gz -C kit
+          cd kit
+          export HOME="$work/home" XIFO_SCREENSHOTS="$GITHUB_WORKSPACE/mac-look"
+          ./XI-Forever-Offline --run "$GITHUB_WORKSPACE/dev/macos-tests/mac_look.py"
+          test -s "$XIFO_SCREENSHOTS/checks.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-preview-appearance
+          path: |
+            mac-look/checks.json
+            mac-look/*.png
+          if-no-files-found: error
+          retention-days: 7
