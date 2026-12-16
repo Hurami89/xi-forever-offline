@@ -1,0 +1,48 @@
+name: Mac player test
+on:
+  push:
+    branches: ["codex/mac-player-test-v0.4.28"]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  preview:
+    if: github.repository == 'Hurami89/xi-forever-offline'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA: b53c18891fb43d39cbacd088ab88422b457f9093
+      ARCHIVE: XI-Forever-Offline-v0.4.28-macos-arm64-preview.tar.gz
+    steps:
+      - name: Verify the successful Apple silicon build and its artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/actions/runs/49728940991" -q '.head_sha + " " + .conclusion')" = "$SHA success"
+          gh api "repos/$GH_REPO/actions/artifacts/16970246191/zip" > preview.zip
+          echo 'eca931dbde3d829884829469991f86b41e7fa62b457cb22842c626cc69029446  preview.zip' | sha256sum -c -
+          unzip -q preview.zip "$ARCHIVE" SHA256SUMS-preview.txt macos-build.txt
+          test "$(sha256sum "$ARCHIVE")" = "$(cat SHA256SUMS-preview.txt)"
+          cat SHA256SUMS-preview.txt
+          tar -tzf "$ARCHIVE" > files.txt
+          for entry in "Start XI Forever Offline.command" "Check Ashita Add-ons.command" "server/xi_map" "XI-Forever-Offline"; do
+            grep -Fx "XI Forever Offline Mac Preview v0.4.28/$entry" files.txt
+          done
+      - name: Share the experimental build separately from stable releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          **Mac testers wanted** · Apple silicon, macOS 15 or later
+
+          [Setup instructions and feedback](https://xiforever.com/#mac) · [Build and startup checks](https://github.com/Hurami89/xi-forever-offline/actions/runs/49728940991)
+
+          Download the **macos-arm64-preview.tar.gz** file below. It includes the launcher and offline server. You need an updated copy of Final Fantasy XI with PlayOnline Viewer, Homebrew libraries and a Wine build that can run 32-bit Windows applications. This experimental build is not notarized.
+
+          Start in an empty folder with a new test character. The launcher wizard opened and the server started on Apple silicon. Please help test login, saving, themes, add-ons and Hub travel. Keep your main character and world separate.
+          NOTES
+          gh release create mac-preview-v0.4.28 --target "$SHA" --prerelease --latest=false \
+            --title "Mac player test v0.4.28 · Experimental" --notes-file notes.md \
+            "$ARCHIVE" SHA256SUMS-preview.txt macos-build.txt
