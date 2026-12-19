@@ -44,7 +44,7 @@ git tag -a v0.1.1 -m "XI: Forever Offline v0.1.1"
 git push origin v0.1.1
 ```
 Then on GitHub: **Save draft first, upload the files, then Publish** (uploading on an unsaved form makes a separate draft).
-Server release: the server zip + `dist\SHA256SUMS.txt`. Launcher release: `dist\kit\` zip + `dist\kit\SHA256SUMS.txt`.
+Server release: the server zip + `dist\SHA256SUMS.txt` + `dist\files-sha256.json`. Launcher release: `dist\kit\` zip + `dist\kit\SHA256SUMS.txt` + `dist\kit\files-sha256.json`. (The two `files-sha256.json` let players' launchers download only the files that changed; without them a player downloads the whole zip, as before.)
 
 ## What players download
 `xi-forever-offline-<v>-win64.zip`: unzip anywhere, run `XI Forever Offline.exe`. The first-run setup downloads the

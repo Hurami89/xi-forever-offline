@@ -159,6 +159,27 @@ def check_macos_programs(server):
             raise RuntimeError(f"{name} has no arm64 slice. Build the Apple silicon server first.")
 
 
+
+def write_file_sums(zip_path, out):
+    """(2026-12-19) files-sha256.json beside SHA256SUMS.txt: the SHA-256 of every file in the zip (by its path inside
+    the zip's top folder). The launcher then downloads only the files that changed since the player's version, each
+    checked against this list (launcher_update._stage_changed). Upload it with the zip and SHA256SUMS.txt."""
+    sums = {}
+    with zipfile.ZipFile(zip_path) as archive:
+        for info in archive.infolist():
+            rest = info.filename.partition("/")[2]
+            if not rest or info.is_dir():
+                continue
+            digest = hashlib.sha256()
+            with archive.open(info) as source:
+                for block in iter(lambda: source.read(1 << 20), b""):
+                    digest.update(block)
+            sums[rest] = digest.hexdigest()
+    path = os.path.join(out, "files-sha256.json")
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        json.dump({"zip": os.path.basename(zip_path), "files": sums}, handle, separators=(",", ":"), sort_keys=True)
+    return path
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("version", help="the release tag, for example v0.1.0")
@@ -218,7 +239,10 @@ def main(argv):
     sums = SUMS[args.platform]
     with open(os.path.join(args.out, sums), "w", encoding="utf-8", newline="\n") as handle:
         handle.write(f"{digest.hexdigest()}  {name}\n")
-    print(f"Wrote {target} ({os.path.getsize(target) / 1e6:.0f} MB) and {sums} (server commit {commit[:10]}).")
+    if target.lower().endswith(".zip"):
+        write_file_sums(target, args.out)
+    print(f"Wrote {target} ({os.path.getsize(target) / 1e6:.0f} MB) and {sums} (server commit {commit[:10]})"
+          + (" and files-sha256.json." if target.lower().endswith(".zip") else "."))
     return 0
 
 

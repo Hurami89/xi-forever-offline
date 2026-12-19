@@ -52,7 +52,9 @@ class ServerPackages(unittest.TestCase):
         name = f"xi-forever-offline-server-{self.tag}-{suffix}"
         expected = hashlib.sha256((self.out / name).read_bytes()).hexdigest()
         self.assertEqual((self.out / sums).read_text(), f"{expected}  {name}\n")
-        self.assertEqual({f.name for f in self.out.iterdir()}, {name, sums})
+        # (2026-12-19) a Windows zip also gets files-sha256.json (every file's SHA-256, for updates of changed files only)
+        extra = {"files-sha256.json"} if name.endswith(".zip") else set()
+        self.assertEqual({f.name for f in self.out.iterdir()}, {name, sums} | extra)
         return self.out / name
 
     def test_macos_archive(self):

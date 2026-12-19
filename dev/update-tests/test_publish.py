@@ -30,6 +30,24 @@ class PublishTests(unittest.TestCase):
         self.assertIn("assets?name=XI.Forever.Offline.zip", calls[1][1])      # spaces become dots, like GitHub's own uploads
         self.assertEqual(calls[-1], ("PATCH", "me/repo/releases/7", False))
 
+    def test_release_uploads_each_files_sha256_json(self):
+        # (2026-12-19) every file's SHA-256 goes up with each release, when package_*.py made it
+        kit = tempfile.mkdtemp()
+        dist = os.path.join(kit, "dist")
+        os.makedirs(os.path.join(dist, "kit"))
+        for folder in (dist, os.path.join(dist, "kit")):
+            open(os.path.join(folder, "files-sha256.json"), "w").write("{}")
+        sent = {}
+        saved = lp.make_release, lp.prune_dist
+        lp.make_release = lambda repo, tag, title, notes, pre, files, token, log=None: sent.setdefault(repo, files)
+        lp.prune_dist = lambda *a, **k: None
+        try:
+            lp.publish(kit, kit, "v1.0.0", "n", False, log=lambda m: None, token="tok", steps=["release"])
+        finally:
+            lp.make_release, lp.prune_dist = saved
+        self.assertIn(os.path.join(dist, "files-sha256.json"), sent[lp.SERVER_REPO])
+        self.assertIn(os.path.join(dist, "kit", "files-sha256.json"), sent[lp.KIT_REPO])
+
     def test_token_from_git(self):
         run = lambda cmd, **kw: Done("protocol=https\nhost=github.com\nusername=Hurami89\npassword=gho_abc\n")
         self.assertEqual(lp.github_token(run), "gho_abc")

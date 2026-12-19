@@ -9,10 +9,12 @@ database the way the server's own tools/dbtool.py does: the game-data tables are
 """
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
 import shutil
+import struct
 import sys
 import time
 import zipfile
@@ -229,6 +231,9 @@ def prune_updates(kit, keep=(), log=print):
     if not os.path.isdir(folder):
         return 0
     files = [os.path.join(folder, n) for n in os.listdir(folder)]
+    for staged in [f for f in files if os.path.isdir(f) and os.path.basename(f).startswith("changed-")]:
+        if os.path.normcase(os.path.abspath(staged)) not in {os.path.normcase(os.path.abspath(k)) for k in keep}:
+            shutil.rmtree(staged, ignore_errors=True)  # (2026-12-19) an update of changed files stopped halfway
     files = [f for f in files if os.path.isfile(f)]
     keep = {os.path.normcase(os.path.abspath(k)) for k in keep}
     newest = {}
@@ -248,6 +253,34 @@ def prune_updates(kit, keep=(), log=print):
             pass
     if freed:
         log(f"Removed old update downloads ({freed // (1024 * 1024)} MB).")
+    return freed
+
+
+def drop_whole_downloads(kit, kind, log=print):
+    """(2026-12-19, review) After an update that came as changed files, the whole release download of that kind
+    ("server" or "launcher") an earlier update left in downloads/updates is never read again: it goes. Returns the bytes
+    freed."""
+    folder = os.path.join(kit, "downloads", "updates")
+    freed = 0
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return 0
+    for name in names:
+        path = os.path.join(folder, name)
+        low = name.lower()
+        if not os.path.isfile(path) or not low.endswith((".zip", ".tar.gz")):
+            continue
+        if ("-server-" in low) != (kind == "server"):
+            continue
+        try:
+            size = os.path.getsize(path)
+            os.remove(path)
+            freed += size
+        except OSError:
+            pass
+    if freed:
+        log(f"Removed an old {kind} update download ({freed // (1024 * 1024)} MB); only the changed files were needed.")
     return freed
 
 
@@ -319,6 +352,19 @@ def _into_place(part, target, sleep=time.sleep):
                        "(a second launcher window, the game, an editor). Close it and press Update again.")
 
 
+def _running_aside(target, running_exe):
+    """The running launcher is renamed out of the way before its file is replaced (Windows lets a running program be
+    renamed, not replaced)."""
+    if running_exe and os.path.normcase(os.path.abspath(target)) == os.path.normcase(os.path.abspath(running_exe)):
+        old = target[:-4] + ".old.exe"
+        if os.path.exists(old):
+            try:
+                os.remove(old)
+            except OSError:               # still running (an old launcher or one of its helpers): move it aside
+                os.replace(old, target[:-4] + f".old-{int(time.time())}.exe")
+        os.replace(target, old)
+
+
 def _unpack(zip_path, dest, keep=(), log=print, running_exe=None):
     """Unpacks the zip's single top folder over dest. A file in keep is never replaced. The running exe is renamed
     out of the way first (Windows lets a running program be renamed, not replaced). A file that already is what the
@@ -340,14 +386,7 @@ def _unpack(zip_path, dest, keep=(), log=print, running_exe=None):
             if _same(target, info):
                 same += 1
                 continue
-            if running_exe and os.path.normcase(os.path.abspath(target)) == os.path.normcase(os.path.abspath(running_exe)):
-                old = target[:-4] + ".old.exe"
-                if os.path.exists(old):
-                    try:
-                        os.remove(old)
-                    except OSError:               # still running (an old launcher or one of its helpers): move it aside
-                        os.replace(old, target[:-4] + f".old-{int(time.time())}.exe")
-                os.replace(target, old)
+            _running_aside(target, running_exe)
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with archive.open(info) as src, open(target + ".part", "wb") as out:
                 shutil.copyfileobj(src, out)
@@ -359,6 +398,280 @@ def _unpack(zip_path, dest, keep=(), log=print, running_exe=None):
     for rest in held:
         log(f"Left as it was (it is being played; it is replaced at the next update): {rest}")
     return count
+
+
+# ----- only the files that changed (2026-12-19) -----
+# The two release zips are about 1 GB together (the server's navigation meshes, the launcher's songs and art), and most
+# of it is the same from one version to the next: v0.5.0 to v0.5.1 changed 190 of about 27,000 files, 40 MB. A zip keeps
+# its list of files (name, size, checksum, place) at its end. That list is read with a ranged download, compared with
+# the files here, and only the changed files are downloaded, each from its own place in the same zip on GitHub. Each is
+# checked against the release's files-sha256.json (the SHA-256 of every file in the zip, written by package_kit.py and
+# package_server.py), so nothing is taken on a weaker check than the whole zip's SHA256SUMS.txt. Everything is staged
+# first; anything that does not work (a release without that list, a site that does not send parts of a file, most of
+# the files changed, a failed or wrong download) falls back to the whole zip before a single file was changed.
+FILE_SUMS = "files-sha256.json"
+CHANGED_MAX_SHARE = 0.6                  # beyond this share of the zip: the whole zip in one go
+RANGE_GAP = 1 << 20                      # changed files closer than this in the zip come in one request
+RANGE_MAX = 64 << 20                     # and no request asks for more than this (plus one file)
+TAIL = 65536 + 22                        # the zip's end record, with room for a comment
+
+
+class _NoRanges(RuntimeError):
+    """The download site sends the whole file, not the part asked for."""
+
+
+class _Remote:
+    """Parts of one release download. `opener(start, end)` (the tests) hands over bytes [start, end) itself."""
+
+    def __init__(self, url, opener=None):
+        self.url, self.signed, self.opener = url, None, opener
+        self.requests = self.received = 0
+
+    def get(self, start, end):
+        data = self.opener(start, end) if self.opener else self._http(start, end)
+        self.requests += 1
+        self.received += len(data)
+        if len(data) != end - start:
+            raise RuntimeError(f"a part of the download came short ({len(data)} of {end - start} bytes)")
+        return data
+
+    def _http(self, start, end):
+        import launcher_thirdparty as tp
+        for attempt in range(1, DOWNLOAD_TRIES + 2):
+            used = self.signed
+            try:
+                with tp._open_url(used or self.url, 300, {"Range": f"bytes={start}-{end - 1}"}) as response:
+                    if getattr(response, "status", None) != 206:
+                        raise _NoRanges("the download site sends whole files only")
+                    self.signed = response.geturl()   # GitHub's signed link: reused while it lasts (a few minutes)
+                    return response.read()
+            except _NoRanges:
+                raise
+            except Exception as problem:
+                import http.client
+                self.signed = None
+                if used:
+                    continue                          # an expired signed link: GitHub hands out a fresh one
+                dropped = isinstance(problem, http.client.HTTPException)   # (a connection cut in the middle of an answer)
+                if attempt > DOWNLOAD_TRIES or not (dropped or _worth_retrying(problem)):
+                    raise
+                time.sleep(2)
+        raise RuntimeError("the download kept stopping")
+
+
+class _Pieces(io.RawIOBase):
+    """The few parts of a remote zip that zipfile reads to list it (its end record and its list of files)."""
+
+    def __init__(self, size, pieces):
+        self.size, self.pieces, self.pos = size, pieces, 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=0):
+        self.pos = offset if whence == 0 else self.pos + offset if whence == 1 else self.size + offset
+        return self.pos
+
+    def readinto(self, buffer):
+        done = 0
+        while done < len(buffer) and self.pos < self.size:
+            for start, data in self.pieces:
+                if start <= self.pos < start + len(data):
+                    n = min(len(buffer) - done, start + len(data) - self.pos)
+                    buffer[done:done + n] = data[self.pos - start:self.pos - start + n]
+                    self.pos += n
+                    done += n
+                    break
+            else:
+                if done:
+                    break
+                raise RuntimeError("the zip's list of files is not where its end record says")
+        return done
+
+
+def _remote_index(remote, size):
+    """(the zip's list of files, where that list starts) of a remote zip, read with one or two ranged downloads."""
+    tail_start = max(0, size - TAIL)
+    tail = remote.get(tail_start, size)
+    at = tail.rfind(b"PK\x05\x06")
+    if at < 0 or at + 22 > len(tail):
+        raise RuntimeError("no zip end record")
+    entries, cd_size, cd_start = struct.unpack_from("<HII", tail, at + 10)
+    if entries == 0xFFFF or cd_size == 0xFFFFFFFF or cd_start == 0xFFFFFFFF:
+        raise RuntimeError("a zip too large for this (ZIP64)")
+    pieces = [(tail_start, tail)]
+    if cd_start < tail_start:
+        pieces.insert(0, (cd_start, remote.get(cd_start, tail_start)))
+    return zipfile.ZipFile(_Pieces(size, pieces)), cd_start
+
+
+def _groups(infos, end_of_data):
+    """[start, end, infos] of the requests for `infos`: files close together in the zip come in one request."""
+    groups = []
+    for info in sorted(infos, key=lambda i: i.header_offset):
+        start = info.header_offset
+        end = min(end_of_data, start + 30 + 1024 + len(info.filename.encode("utf-8")) + info.compress_size)
+        if groups and start - groups[-1][1] <= RANGE_GAP and end - groups[-1][0] <= RANGE_MAX:
+            groups[-1][1] = max(groups[-1][1], end)
+            groups[-1][2].append(info)
+        else:
+            groups.append([start, end, [info]])
+    return groups
+
+
+def _remote_files(remote, infos, end_of_data):
+    """(info, the file's bytes) for each of `infos`. Each file's size and CRC are checked here; the SHA-256 by the
+    caller."""
+    for start, end, members in _groups(infos, end_of_data):
+        data = remote.get(start, end)
+        for info in members:
+            at = info.header_offset - start
+            if data[at:at + 4] != b"PK\x03\x04":
+                raise RuntimeError(f"{info.filename} is not where the zip's list says")
+            name_len, extra_len = struct.unpack_from("<HH", data, at + 26)
+            first = at + 30 + name_len + extra_len
+            last = first + info.compress_size
+            if last > len(data):                  # a longer local header than allowed for: the rest of the file
+                data += remote.get(start + len(data), start + last)
+            packed = data[first:last]
+            if info.compress_type == zipfile.ZIP_STORED:
+                content = packed
+            elif info.compress_type == zipfile.ZIP_DEFLATED:
+                unpacker = zlib.decompressobj(-15)
+                content = unpacker.decompress(packed) + unpacker.flush()
+            else:
+                raise RuntimeError(f"{info.filename} is packed in a way this does not read")
+            if len(content) != info.file_size or (zlib.crc32(content) & 0xFFFFFFFF) != info.CRC:
+                raise RuntimeError(f"{info.filename} did not arrive as the zip lists it")
+            yield info, content
+
+
+class _Staged:
+    """The changed files of an update, downloaded and checked, waiting in downloads/updates/changed-<version>."""
+
+    def __init__(self, folder, files, names, same):
+        self.folder, self.files, self.names, self.same = folder, files, names, same
+
+    def place(self, dest, log=print, running_exe=None):
+        """Puts the files into dest the way _unpack does (a song being played is left for the next update)."""
+        count, held = 0, []
+        try:
+            for rest, staged in self.files:
+                target = os.path.join(dest, *rest.split("/"))
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                try:
+                    os.replace(staged, target + ".part")   # the same drive: no second copy on disk
+                except OSError:
+                    shutil.copyfile(staged, target + ".part")
+                # (review) only once the new file stands beside its place: a virus scanner that took the staged launcher
+                # away must not leave the player without one
+                _running_aside(target, running_exe)
+                if _into_place(target + ".part", target):
+                    count += 1
+                else:
+                    held.append(rest)
+        finally:
+            self.discard()
+        log(f"{count} files updated" + (f", {self.same} already up to date." if self.same else "."))
+        for rest in held:
+            log(f"Left as it was (it is being played; it is replaced at the next update): {rest}")
+        return count
+
+    def discard(self):
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
+def _stage_changed(release, pattern, kit, dest, fetch, keep=(), log=print, progress=None, opener=None):
+    """Downloads only the files of the release's zip that differ from the ones in dest, checked, into a staging folder.
+    Returns a _Staged, or None: then the whole zip is downloaded as before (nothing has been changed)."""
+    if not IS_WINDOWS or IS_MAC:
+        return None                               # (a .tar.gz cannot be read in parts)
+    assets = {a.get("name"): a for a in release.get("assets", []) or []}
+    names = [n for n in assets if n and re.search(pattern, n) and n.lower().endswith(".zip")]
+    if not names or FILE_SUMS not in assets or not os.path.isfile(os.path.join(dest, "VERSION.txt")):
+        return None                               # an older release, or a first install: the whole zip
+    import launcher_thirdparty as tp
+    opener = opener or getattr(fetch, "ranges", None)
+    if opener is None and fetch is not tp._get:
+        return None                               # a stand-in fetch without parts (the tests): the whole zip
+    name = names[0]
+    size = int(assets[name].get("size") or 0)
+    kind = "server" if "-server-" in name else "launcher"
+    folder = os.path.join(kit, "downloads", "updates",
+                          f"changed-{kind}-" + re.sub(r"[^\w.\-]", "_", str(release.get("tag_name"))))
+
+    def report(received, total):
+        if progress is not None:
+            try:
+                progress(received, total)
+            except Exception:
+                pass                              # a display problem never stops an update
+
+    try:
+        listed = json.loads(fetch(assets[FILE_SUMS]["browser_download_url"]))
+        if listed.get("zip") != name or not isinstance(listed.get("files"), dict) or not size:
+            log(f"The update's file list is not the one for {name}; downloading the whole update.")
+            return None
+        sums = listed["files"]
+        remote = _Remote(assets[name]["browser_download_url"], opener)
+        index, end_of_data = _remote_index(remote, size)
+        changed, release_names, same = [], set(), 0
+        for info in index.infolist():
+            head, _, rest = info.filename.partition("/")
+            if not rest or info.is_dir():
+                continue
+            parts = rest.split("/")
+            if ".." in parts or ":" in rest:
+                raise RuntimeError("refusing a path outside the folder: " + info.filename)
+            release_names.add(rest)
+            if rest in keep:
+                continue
+            if _same(os.path.join(dest, *parts), info):
+                same += 1
+            else:
+                changed.append(info)
+        if set(sums) != release_names:
+            log("The update's file list and its zip do not agree; downloading the whole update.")
+            return None
+        # (review) what really comes down: the requests, with the bytes between files that come in one request
+        need = sum(end - start for start, end, _ in _groups(changed, end_of_data))
+        if need > CHANGED_MAX_SHARE * size:
+            log("Most of the update changed; downloading it whole.")
+            return None                           # one whole download is quicker
+        unlisted = [i.filename for i in changed if i.filename.partition("/")[2] not in sums]
+        if unlisted:
+            log(f"The update's file list leaves out {unlisted[0]}; downloading the whole update.")
+            return None
+        log(f"Downloading only what changed: {len(changed)} of {len(release_names)} files, "
+            f"{size_text(need) or '0 MB'} instead of {size_text(size)}...")
+        updates = os.path.dirname(folder)
+        for left in os.listdir(updates) if os.path.isdir(updates) else ():
+            if left.startswith(f"changed-{kind}-"):  # this one, or one an update that stopped halfway left
+                shutil.rmtree(os.path.join(updates, left), ignore_errors=True)
+        report(0, need)
+        files, listed_bytes = [], remote.received
+        for info, content in _remote_files(remote, changed, end_of_data):
+            rest = info.filename.partition("/")[2]
+            if hashlib.sha256(content).hexdigest() != str(sums[rest]).lower():
+                raise RuntimeError(f"{rest} does not match its published checksum")
+            path = os.path.join(folder, *rest.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as handle:
+                handle.write(content)
+            files.append((rest, path))
+            report(min(need, remote.received - listed_bytes), need)
+        report(None, None)
+        return _Staged(folder, files, release_names, same)
+    except Exception as problem:
+        shutil.rmtree(folder, ignore_errors=True)
+        log(f"Downloading only the changed files did not work ({problem}); downloading the whole update instead.")
+        return None
 
 
 # (2026-11-30, Billy, Kroked: new hardcore and Randomized characters stayed WAR 1) An update only adds and replaces files,
@@ -495,8 +808,13 @@ def update_kit(kit, release, fetch, log=print, progress=None):
     """Installs a kit release over the kit folder. Returns True: the launcher must restart."""
     cleanup_old_exes(kit)                         # leftovers from an update made while an old copy was still running
     options = {"progress": progress} if progress is not None else {}
-    path = _download(release, KIT_ASSET, kit, fetch, log, "launcher", **options)
     running = sys.executable if getattr(sys, "frozen", False) else None
+    staged = _stage_changed(release, KIT_ASSET, kit, kit, fetch, log=log, **options)
+    if staged is not None:                        # (2026-12-19) only the files that changed
+        staged.place(kit, log=log, running_exe=running)
+        drop_whole_downloads(kit, "launcher", log=log)
+        return True
+    path = _download(release, KIT_ASSET, kit, fetch, log, "launcher", **options)
     _unpack(path, kit, log=log, running_exe=running)
     return True
 
@@ -570,11 +888,41 @@ def update_database(cfg, server_dir, log=print, run=None, connect=None):
 def update_server(kit, cfg, release, fetch, log=print, run=None, connect=None, progress=None):
     """Saves the database, installs a server release over the server folder, updates the database."""
     import subprocess
-    import launcher_setup as setup
     run = run or subprocess.run
     server = cfg["server_dir"]
     options = {"progress": progress} if progress is not None else {}
-    path = _download(release, SERVER_ASSET, kit, fetch, log, "server", **options)
+    keep = ("settings/network.lua",)
+    staged = _stage_changed(release, SERVER_ASSET, kit, server, fetch, keep=keep, log=log, **options)
+    path = None if staged is not None else _download(release, SERVER_ASSET, kit, fetch, log, "server", **options)
+    try:
+        dump = _save_database_first(kit, cfg, server, release, log, run)
+    except BaseException:
+        if staged is not None:
+            staged.discard()
+        raise
+    if staged is not None:                        # (2026-12-19) only the files that changed
+        staged.place(server, log=log)
+        drop_whole_downloads(kit, "server", log=log)
+        names = staged.names
+    else:
+        _unpack(path, server, keep=keep, log=log)
+        names = None
+    try:                                   # (2026-11-30) files the new release no longer has (see STALE_SERVER_FILES)
+        remove_stale(server, log=log, release_names=names if names is not None else _archive_names(path))
+    except Exception as problem:
+        log(f"Could not check for old server files ({problem}).")
+    update_database(cfg, server, log=log, run=run, connect=connect)
+    log(f"Server updated to {release.get('tag_name')}. Your database from before is in {dump}.")
+    try:
+        prune_db_backups(kit, keep=3, log=log)
+    except Exception:
+        pass
+
+
+def _save_database_first(kit, cfg, server, release, log, run):
+    """The whole database to backups/db-before-<version>-<time>.sql before a server update changes anything. Returns
+    that file's path."""
+    import launcher_setup as setup
     backups = os.path.join(kit, "backups")
     os.makedirs(backups, exist_ok=True)
     dump = os.path.join(backups, f"db-before-{release.get('tag_name')}-{time.strftime('%Y%m%d-%H%M%S')}.sql")
@@ -597,17 +945,8 @@ def update_server(kit, cfg, release, fetch, log=print, run=None, connect=None, p
                   f"DROP TABLE IF EXISTS `{broken}`", database=cfg["db_name"], run=run)
         dropped.append(broken)
         log(f"The game-data table {broken} was damaged (its file is missing); it is made again from the new version.")
-    _unpack(path, server, keep=("settings/network.lua",), log=log)
-    try:                                   # (2026-11-30) files the new release no longer has (see STALE_SERVER_FILES)
-        remove_stale(server, log=log, release_names=_archive_names(path))
-    except Exception as problem:
-        log(f"Could not check for old server files ({problem}).")
-    update_database(cfg, server, log=log, run=run, connect=connect)
-    log(f"Server updated to {release.get('tag_name')}. Your database from before is in {dump}.")
-    try:
-        prune_db_backups(kit, keep=3, log=log)
-    except Exception:
-        pass
+    return dump
+
 
 # Tools a server release depends on: when the kit pins another version (thirdparty.json "tag"), the installed copy is
 # replaced. xiloader has to match the server (Phoenix's server from 2026-11 refuses any xiloader older than 3.0).

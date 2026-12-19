@@ -177,10 +177,15 @@ def publish(kit, server, version, notes, prerelease, log=print, run=subprocess.r
         log("4/4 Creating the GitHub releases...")
         token = token or github_token(run)
         dist = os.path.join(kit, "dist")
-        make_release(SERVER_REPO, version, f"XI: Forever Offline server {version}", notes, prerelease,
-                     [os.path.join(dist, f"xi-forever-offline-server-{version}-win64.zip"), os.path.join(dist, "SHA256SUMS.txt")], token, log)
+        server_files = [os.path.join(dist, f"xi-forever-offline-server-{version}-win64.zip"), os.path.join(dist, "SHA256SUMS.txt")]
         kit_files = [os.path.join(dist, "kit", f"xi-forever-offline-{version}-win64.zip"), os.path.join(dist, "kit", "SHA256SUMS.txt"),
                      (os.path.join(dist, "kit", f"xi-forever-offline-{version}-win64.zip"), ONE_CLICK_NAME)]
+        # (2026-12-19) every file's SHA-256 (package_*.py): players' launchers then download only the files that changed
+        for files, folder in ((server_files, dist), (kit_files, os.path.join(dist, "kit"))):
+            sums = os.path.join(folder, "files-sha256.json")
+            if os.path.isfile(sums):
+                files.append(sums)
+        make_release(SERVER_REPO, version, f"XI: Forever Offline server {version}", notes, prerelease, server_files, token, log)
         if os.path.isfile(os.path.join(dist, SETUP_FILE)):
             kit_files.append((os.path.join(dist, SETUP_FILE), SETUP_NAME))
         else:
