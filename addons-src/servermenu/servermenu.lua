@@ -3589,14 +3589,14 @@ function X.mateCard(mate)
             if wait > 0 then
                 imgui.SameLine(0, 8);
                 colorText(C.faint, string.format('recall in %d:%02d', math.floor(wait / 60), wait % 60));
-                tooltip('If you dismiss this mate now, the call/death timer lets you call them again after this (no wait in towns). Iron, Steel, Silver and permadeath Randomized characters still wait 2 minutes after a fall, in towns too.');
+                tooltip('Classic squad mates: if you dismiss this mate now, its call timer lets you call it again after this (no wait in towns). New squadmates have no such wait: a call is always taken, and they travel to you (the Call/death timer).');
             end
         elseif calling then
             button('Call', 'call' .. slot, 70, 0, 'busy');   -- (there, greyed and not clickable: it was pressed)
             tooltip('Already called: waiting for the server to say that this mate is out.');
         elseif wait > 0 then
             colorText(C.faint, string.format('ready in %d:%02d', math.floor(wait / 60), wait % 60));
-            tooltip('The call/death timer: this mate can come again then, counted from its last call or its fall (the launcher\'s RULES > Squad sets how long; no wait in towns). Iron, Steel, Silver and permadeath Randomized characters still wait 2 minutes after a fall, in towns too.');
+            tooltip('Classic squad mates: this mate can be called again then, counted from its last call or its fall (no wait in towns). New squadmates have no such wait: a call is always taken, and they travel to you (the Call/death timer).');
         else
             if button('Call', 'call' .. slot, 70, 0) then
                 enqueue('/say !squad call ' .. slot); ask(3);
