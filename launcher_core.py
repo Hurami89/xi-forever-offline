@@ -391,17 +391,17 @@ def explain_start_error(problem):
     if "forbidden by its access permissions" in text:
         # (2026-11-22, Tetazos: xi_profile "bind: An attempt was made to access a socket in a way forbidden by its
         # access permissions") Windows hands blocks of ports to Hyper-V, WSL and Docker, and one of them covers a port
-        # the server listens on. Restarting the service that holds them (winnat) gives them back.
+        # the server listens on. Restarting the PC gives them back.
         # (2026-12-18, Hurami: the same words for xi_connect, and port 54001 was held by another program's outgoing
-        # connection) Windows lends 49152-65535 to every program's connections, and that covers 54001-54231; the
-        # launcher offers at PLAY to move that range above the game's ports (launcher_ports.apply_range_fix).
+        # connection) Windows lends 49152-65535 to every program's connections, and that covers the game's ports.
+        # (2026-12-19, the owner) the launcher never changes Windows' settings: PLAY checks the ports before the servers
+        # start (launcher_ports.check_ports) and names what holds one; this is for a port taken after that check. Nor
+        # does it tell the player to change Windows' services: a restart of the PC is the advice.
         return (text + "\n\nWhat this means: Windows gave the network port this server needs to something else. "
-                "Usually that is another program's internet connection (a browser, Discord, Steam...): Windows lends "
-                "ports 49152-65535 to them, and the game's ports are in that range. Press PLAY again and say Yes when "
-                "the launcher offers to move that range above the game's ports, or run these in PowerShell as "
-                "administrator:\n\n    " + "\n    ".join(_range_fix_lines()) + "\n\nIf it still happens, Hyper-V, "
-                "WSL or Docker may have set the port aside: in PowerShell as administrator run\n\n    net stop "
-                "winnat\n    net start winnat")
+                "Usually that is another program's internet connection (a browser, Discord, Steam...), which lets it "
+                "go within a minute or two: press PLAY again then, and the launcher shows which program holds it if "
+                "it is still taken. If it keeps happening, Hyper-V, WSL or Docker may have set the port aside: "
+                "restarting the PC usually clears that.")
     if "Injection failed" in text or "Failed to install Ashita into the remote process" in text:
         # (2026-11-22, Telunian: "[E] Failed to install Ashita into the remote process! [E] Injection failed!") Ashita
         # starts the game loader and then puts itself into it. When that second step is refused, it is nearly always
@@ -415,33 +415,15 @@ def explain_start_error(problem):
     if "Only one usage of each socket address" in text:
         return (text + "\n\nWhat this means: another program is already using the network port this server needs: "
                 "another FFXI server, a second copy of this one, or another program's internet connection that Windows "
-                "lent the port to. Close it (or wait a minute) and press PLAY again. The launcher offers at PLAY to keep "
-                "Windows from lending the game's ports.")
+                "lent the port to. Close it (or wait a minute) and press PLAY again: the launcher checks the ports "
+                "first and names the program that holds one.")
     if "Address already in use" in text and not IS_WINDOWS:
         # (2026-12-18, a Steam Deck tester: xi_profile) Linux lends 32768-60999 to outgoing connections, which covers
-        # every game port; reserving them keeps them free
+        # every game port. (2026-12-19) no system setting is suggested any more: PLAY checks the ports first.
         return (text + "\n\nWhat this means: another program is using the network port this server needs, often "
                 "another program's internet connection that the system lent the port to. Wait a minute and press PLAY "
-                "again. To keep the system from lending the game's ports, run this in a terminal (once per start-up of "
-                "the computer):\n\n    " + _linux_fix_line())
+                "again: the launcher checks the ports first and names the program that holds one.")
     return text
-
-
-def _range_fix_lines():
-    try:
-        import launcher_ports
-        return launcher_ports.range_fix_lines()
-    except Exception:
-        return [f"netsh int {ip} set dynamicport {p} start=55000 num=10536"
-                for ip, p in (("ipv4", "tcp"), ("ipv4", "udp"), ("ipv6", "tcp"), ("ipv6", "udp"))]
-
-
-def _linux_fix_line():
-    try:
-        import launcher_ports
-        return launcher_ports.linux_fix_line()
-    except Exception:
-        return "sudo sysctl -w net.ipv4.ip_local_reserved_ports=51220,51240,54001,54002,54003,54230,54231"
 
 
 def loader_log_since(since, appdata=None):

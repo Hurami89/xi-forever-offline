@@ -274,6 +274,15 @@ class World:
             except Exception as e:
                 self.say(f"Could not see to {what} ({e}) - starting anyway.")
 
+    def ports_free(self):
+        """(2026-12-19, the owner) PLAY's port check (launcher_ports.check_ports): a world has nobody to answer a window,
+        so a game port that another program holds is written to the log in plain words (which port, which program, what
+        to do) as a warning, and the start goes on: a false alarm must never keep a world down, and a service manager
+        restarting it would only loop. A real conflict still shows when the server stops ("... stopped by itself")."""
+        import launcher_ports
+        self.say("Checking the game's ports...")
+        launcher_ports.wait_until_free(self.cfg.get("server_dir", ""), ask=None, log=self.say, servers=set(core.SERVERS))
+
     def wait_for_tailscale(self):
         """(2026-12-16) A world reached over Tailscale (launcher_world_setup.py --network tailscale) waits for Tailscale at
         its start: at boot its service can start before Tailscale has this machine's address, and a world that started
@@ -458,6 +467,7 @@ class World:
         self.write_status()
         self.say("Cleaning up old processes...")
         self.clean_up()
+        self.ports_free()                        # (2026-12-19) a busy port is logged as a warning before anything starts
         self.wait_for_tailscale()                # (before anything is started: a world that cannot be reached starts later)
         if self.settings.get("mode") == "tailscale" and not self.settings.get("open") and self.settings.get("share_link"):
             days = co.share_days_left(self.settings)

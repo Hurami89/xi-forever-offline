@@ -4999,6 +4999,8 @@ class App(tk.Tk):
                     messagebox.showerror("Launcher", val)
                 elif kind == "logfile":                   # (launcher.log only, not the window's list)
                     self.write_launcher_log(val)
+                elif kind == "ask_ports":                 # (2026-12-19) PLAY's port check waits for this answer
+                    self.show_ports_window(*val)
                 elif kind == "done":
                     if getattr(self, "launch_pct", None) is not None:
                         self.launch_pct.stop()
@@ -5158,40 +5160,6 @@ class App(tk.Tk):
             self.autologin_slot = None
             self.start()
 
-    def offer_port_range_fix(self):
-        """(2026-12-18, Hurami: xi_connect could not open 54001, which Windows had lent to another program's outgoing
-        connection) Windows lends ports 49152-65535 to every program's connections, and the game's 54001-54231 are in
-        that range. On Windows, PLAY offers once to move the range to 55000-65535 (Windows asks for administrator
-        rights). No = not asked again until a server cannot open its port."""
-        if not IS_WINDOWS or self.cfg.get("port_range_fix") == "declined":
-            return
-        try:
-            import launcher_ports
-            server_dir = self.cfg.get("server_dir", "")
-            lent = launcher_ports.lent_game_ports(server_dir)
-            if not lent:
-                return
-            ports = sorted({p for *_, inside in lent for p in inside})
-            if not messagebox.askyesno(
-                    "Keep the game's ports free",
-                    "Windows lends the network ports 49152-65535 to other programs' internet connections (a browser, "
-                    "Discord, Steam...). The game's servers need ports in that range (" + ", ".join(map(str, ports))
-                    + "), so now and then one is taken and PLAY fails with \"bind: ... forbidden by its access "
-                    "permissions\".\n\nMove Windows' range to 55000-65535 so this cannot happen? Windows asks for "
-                    "administrator rights once; nothing else changes.\n\nNo = keep it as it is.", parent=self):
-                self.cfg["port_range_fix"] = "declined"
-                save_config_value("port_range_fix", "declined")
-                return
-            if launcher_ports.apply_range_fix(server_dir):
-                self.cfg["port_range_fix"] = "done"
-                save_config_value("port_range_fix", "done")
-                self.say("Windows no longer lends the game's ports to other programs (range moved to 55000-65535).")
-            else:
-                self.say("The port range was not changed (administrator rights refused?). To do it yourself, run in "
-                         "PowerShell as administrator: " + " ; ".join(launcher_ports.range_fix_lines()))
-        except Exception as e:
-            self.say(f"Port range check: {e}")
-
     def start(self):
         if self.running:
             return
@@ -5267,7 +5235,6 @@ class App(tk.Tk):
                 self.say("XIPivot was looking for its packs in a folder that is gone (the game folder moved): fixed.")
         except Exception:
             pass
-        self.offer_port_range_fix()
         self.running, self.stop_requested = True, False
         self.file_progress = None
         self.pending_visit = visit
@@ -5597,17 +5564,14 @@ class App(tk.Tk):
             self.say("Stopped.")
         except Exception as e:
             text = core.explain_start_error(e)
-            try:                                  # (2026-12-18) a busy port: name the program holding it in the box,
-                import launcher_ports             # and ask about Windows' port range again at the next PLAY
+            try:                                  # (2026-12-18) a busy port: name the program holding it in the box
+                import launcher_ports             # (a port taken after PLAY's own check, launcher_ports.check_ports)
                 hint = launcher_ports.box_hint(str(e), self.cfg.get("server_dir", ""))
                 if launcher_ports.failed_server(str(e)):
                     if hint and "What this means:" in text:
                         text = text.replace("What this means:", hint.strip() + "\n\nWhat this means:", 1)
                     elif hint:
                         text += hint
-                    if self.cfg.get("port_range_fix") == "declined":
-                        self.cfg.pop("port_range_fix", None)
-                        save_config_value("port_range_fix", None)
             except Exception:
                 pass
             self.q.put(("error", text))
@@ -5655,6 +5619,54 @@ class App(tk.Tk):
         if not gate["start"]:
             raise RuntimeError(gate["message"])
         self.xitrove_ok = bool(gate["xitrove_ok"])
+
+    def ports_free(self, cfg):
+        """(2026-12-19, the owner: "a port availability check when play is pressed, and if there is a port conflict it
+        asks the player to close the program that has the port") Before the servers start: every port they open
+        (settings/network.lua) is looked at. One that another program holds brings up a window that names the program
+        and says what to do, with Try again, Start anyway and Stop. Runs on PLAY's own thread; the window is shown by
+        the window's thread (pump) and this thread waits for its answer. Stop (or the launcher's STOP) raises Cancelled,
+        so nothing is started and PLAY ends as it does when stopped. A check that cannot be made lets PLAY go on."""
+        import launcher_ports
+        self.say("Checking the game's ports...")
+        servers = set(core.SERVERS)
+        if not launcher_ports.wait_until_free(cfg.get("server_dir", ""), ask=self.ask_ports, servers=servers,
+                                              log=lambda text: self.q.put(("logfile", text))):
+            raise Cancelled()
+
+    def ask_ports(self, text):
+        """The busy-port window, asked from PLAY's thread: 'retry', 'anyway' or 'stop'. When the launcher's STOP comes
+        first, the question is marked abandoned, so the window's thread never shows it after "Stopped."."""
+        self.say("A port the game needs is in use - see the window.")
+        box = {"event": threading.Event(), "answer": "stop", "abandoned": False}
+        self.q.put(("ask_ports", (text, box)))
+        while not box["event"].wait(0.2):
+            if self.stop_requested:
+                box["abandoned"] = True
+                return "stop"
+        if box["answer"] == "retry":
+            self.say("Checking the ports again...")
+        return box["answer"]
+
+    def show_ports_window(self, text, box):
+        """(the window's thread) The busy-port window in the launcher's own style; its answer goes back to PLAY. A
+        question PLAY no longer waits for (STOP was pressed) is not shown."""
+        try:
+            if box.get("abandoned") or self.stop_requested:
+                box["answer"] = "stop"
+                return
+            self.write_launcher_log("Ports in use:\n" + str(text))
+            box["answer"] = dialogs.ask("Ports in use", text, [("Stop", "stop"), ("Start anyway", "anyway"),
+                                                               ("Try again", "retry")],
+                                        kind="warning", default="retry", cancel="stop", parent=self,
+                                        heading="A port the game needs is in use", inside=dialogs._game_mode())
+        except Exception:
+            try:
+                box["answer"] = "retry" if messagebox.askretrycancel("Ports in use", text, parent=self) else "stop"
+            except Exception:
+                box["answer"] = "stop"
+        finally:
+            box["event"].set()
 
     def launch(self):
         cfg = self.cfg
@@ -5959,6 +5971,8 @@ class App(tk.Tk):
         if warmed:
             self.say(f"Server files ready: {warmed[0]} read in {warmed[1]:.1f} s.")
 
+        self.check()
+        self.ports_free(cfg)                  # (2026-12-19) every game port free, or the player is asked; Stop = Cancelled
         self.procs.clear()
         for n in core.SERVERS:
             self.check()

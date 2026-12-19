@@ -76,6 +76,9 @@ class World(wd.World):
     def clean_up(self):
         self.steps.append("clean up")
 
+    def ports_free(self):                    # (2026-12-19) the real port check is tested in launcher-tests/test_ports.py
+        pass
+
     def database(self):
         self.steps.append("database")
 
