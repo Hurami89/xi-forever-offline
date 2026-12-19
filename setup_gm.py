@@ -209,14 +209,19 @@ def db_tool(cfg, name):
     exe = os.path.join(cfg["mariadb_dir"], "bin", name + ".exe") if cfg.get("mariadb_dir") else name
     return [exe] + ([f"-P{cfg['db_port']}"] if cfg.get("db_port") else [])
 
-def backup(cfg):
-    folder = os.path.join(HERE, "backups")
-    os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, "db-manual-" + time.strftime("%Y%m%d-%H%M%S") + ".sql")
+def backup(cfg, running=None):
     # One dump function for every launcher backup (XITrove M3): a consistent snapshot, written to a temporary name,
     # checked for completeness, and a manifest (<file>.manifest.json) written last. A file without its manifest is
     # an incomplete backup.
     import launcher_trove
+    # (2026-12-19) not while the game runs: the whole-world restore only takes a backup made with the game closed, so
+    # one made while playing could never be restored. (The backups before an update, co-op or a mod are not this one.)
+    if launcher_trove.servers_running() if running is None else running:
+        say("Close the game first, so this backup can be restored later. No backup was made.")
+        return 1
+    folder = os.path.join(HERE, "backups")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "db-manual-" + time.strftime("%Y%m%d-%H%M%S") + ".sql")
     try:
         launcher_trove.dump_database(cfg, path, reason="manual", kit=HERE)
     except (RuntimeError, launcher_trove.TroveRefusal) as e:

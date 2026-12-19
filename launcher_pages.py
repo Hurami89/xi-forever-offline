@@ -1263,13 +1263,16 @@ class CharactersPage(w.ScrollPage):
         bar = tk.Frame(world.body, bg=PANEL)
         bar.pack(fill="x", pady=(6, 2))
         w.button(bar, "Back up database now", self.backup_database).pack(side="left")
-        w.button(bar, "Open backups folder", lambda: app.open_dir(os.path.join(G.HERE, "backups"))).pack(side="left", padx=8)
+        w.button(bar, "Restore a backup...", self.restore_database).pack(side="left", padx=8)      # (2026-12-19)
+        bar = tk.Frame(world.body, bg=PANEL)            # (a line of its own: three buttons don't fit the card's width)
+        bar.pack(fill="x", pady=(4, 2))
+        w.button(bar, "Open backups folder", lambda: app.open_dir(os.path.join(G.HERE, "backups"))).pack(side="left")
         # (XITrove M3) only there when a restore of the whole database was interrupted: until it is finished PLAY, the
         # backups and everything that loads a character are refused (launcher_trove.py keeps a journal in backups\)
         try:
             import launcher_trove
             if launcher_trove.restore_pending(G.HERE) is not None:
-                w.button(bar, "Finish the interrupted restore", self.finish_restore).pack(side="left")
+                w.button(bar, "Finish the interrupted restore", self.finish_restore).pack(side="left", padx=8)
         except Exception:
             pass
 
@@ -1413,14 +1416,98 @@ class CharactersPage(w.ScrollPage):
         self.after(2500, self.load)             # a loaded or restored character may be new to the list
 
     def backup_database(self):
+        if getattr(self.app, "running", False):  # (2026-12-19) a backup made while the game runs can never be restored
+            messagebox.showwarning("Close the game first", "Close the game first, so this backup can be restored later.", parent=self)
+            return
         open_system(self.app, "gm")             # its result is printed in the output box there
         self.app.updates_tab.run_script("setup_gm.py", ["backup"])
+
+    def restore_database(self):
+        """(2026-12-19) "Restore a backup...": pick a backup file, say Restore (with "Back up my current world first"),
+        and launcher_trove.restore_backup_file does the rest in the background."""
+        title = "Restore a backup"
+        if getattr(self.app, "running", False):
+            messagebox.showwarning("Close the game first", "Close the game first: a restore replaces your whole world.", parent=self)
+            return
+        from tkinter import filedialog
+        path = filedialog.askopenfilename(parent=self, title="Pick a backup to restore", initialdir=os.path.join(G.HERE, "backups"),
+                                          filetypes=[("Database backup", "*.sql")])
+        if not path:
+            return
+        name = os.path.basename(path)
+        backup_first = RestoreConfirm(self, name).choose()
+        if backup_first is None:
+            return
+        import launcher_trove as trove
+        cfg, coop = self.app.cfg, self.coop
+
+        def work():
+            try:
+                return ("ok", trove.restore_backup_file(cfg, path, G.HERE, backup_first, log=coop.log))
+            except (trove.TroveRefusal, RuntimeError) as e:
+                return ("no", str(e))
+            except Exception as e:
+                return ("no", f"The restore stopped: {type(e).__name__}: {e}")
+
+        def done(result):
+            kind, value = result
+            if kind != "ok":
+                coop.note(value)
+                messagebox.showwarning(title, value, parent=self)
+                return
+            text = f"Your world was restored from {name}."
+            if value["saved"]:
+                text += f" Your world from before is saved as {os.path.basename(value['saved'])}."
+            coop.note(text)
+            if value["kept"]:
+                text += "\n\nThe copy the restore kept of your world from before was not removed: " + value["kept"]
+            messagebox.showinfo(title, text, parent=self)
+            self.after(500, self.load)          # the characters of the restored world
+
+        coop.job(work, done, f"Restoring your world from {name}. This can take a few minutes...")
 
     def finish_restore(self):
         if getattr(self.app, "running", False):
             return
         open_system(self.app, "gm")             # its result is printed in the output box there
         self.app.updates_tab.run_script("launcher_trove.py", ["recover"])
+
+
+class RestoreConfirm(tk.Toplevel):
+    """(2026-12-19) The question before a restore: Restore or Cancel, and "Back up my current world first" (ticked).
+    choose() -> True or False (the box), or None for Cancel."""
+
+    def __init__(self, parent, name):
+        super().__init__(parent)
+        self.title("Restore a backup")
+        self.configure(bg=BG)
+        self.resizable(False, False)
+        self.result = None
+        box = tk.Frame(self, bg=BG)
+        box.pack(fill="both", expand=True, padx=22, pady=(16, 14))
+        tk.Label(box, text=f"Restore {name}? Everything since that backup is lost.", bg=BG, fg=FG, font=(UI_FONT, 10),
+                 anchor="w", justify="left", wraplength=480).pack(fill="x", pady=(0, 10))
+        self.backup_first = tk.BooleanVar(master=self, value=True)
+        tk.Checkbutton(box, text="Back up my current world first", variable=self.backup_first, bg=BG, fg=FG, selectcolor=PANEL2,
+                       activebackground=BG, activeforeground=FG, font=(UI_FONT, 10), anchor="w").pack(fill="x")
+        bar = tk.Frame(box, bg=BG)
+        bar.pack(fill="x", pady=(14, 0))
+        w.button(bar, "Restore", self.restore, primary=True).pack(side="right")
+        w.button(bar, "Cancel", self.destroy).pack(side="right", padx=8)
+        self.bind("<Escape>", lambda e: self.destroy())
+
+    def restore(self):
+        self.result = bool(self.backup_first.get())
+        self.destroy()
+
+    def choose(self):
+        try:
+            self.transient(self.master.winfo_toplevel())
+            self.grab_set()
+        except tk.TclError:
+            pass
+        self.wait_window()
+        return self.result
 
 
 class PatchNotesPage(w.ScrollPage):

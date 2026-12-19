@@ -130,7 +130,7 @@ python launcher_trove.py discard-previous data-before-restore-<id>
 
 The first lists it with its size. The second removes it; the exact name is the confirmation. It is refused while a restore is unfinished or running, while a database runs on that folder, and while a program holds a file in it. It cannot be undone.
 
-**The restored database must be running when you give the command.** The folder of before may be the only other copy of your world, so the command first makes sure that the database in use is the restored world and is complete: the folder `data` is the one that restore built, MariaDB runs on it and answers, every table the restored world had is still there (XITrove's own tables included, if that world had them) and can be opened, and it is the world that restore made. The command does **not** start the database. So:
+**The restored database must be running when you give the command.** The folder of before may be the only other copy of your world, so the command first makes sure that the database in use is the restored world and is complete: the folder `data` is the one that restore built, MariaDB runs on it and answers, every table the restored world had is still there (XITrove's own tables included, if that world had them; only game data an update dropped since is excused, 2026-12-19) and can be opened, and it is the world that restore made. The command does **not** start the database. So:
 
 1. Start the launcher (it starts the database). Play once if you have not, and make sure the world is the one you want to keep.
 2. With the launcher still open, give the command.

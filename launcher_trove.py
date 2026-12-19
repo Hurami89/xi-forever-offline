@@ -1400,8 +1400,21 @@ def _describe(q, schema):
             if r[0] in tables:
                 tables[r[0]][key] = r[1] or ""
     names = sorted(tables)
-    for start in range(0, len(names), 40):
-        for r in q("CHECKSUM TABLE " + ", ".join(f"{_name(schema)}.{_name(t)}" for t in names[start:start + 40])):
+    # (2026-12-19) a table with a generated column: MariaDB's CHECKSUM TABLE over it is not the same before and after a
+    # restart (audit_gil's VIRTUAL txn_id: 3912080915, then 629050306, rows unchanged), so a good backup was refused
+    # about one restore in three ("not the verified world in: audit_gil"). Its sum is made from its stored columns
+    # instead; the generated ones follow from them, so nothing is checked less.
+    generated = {r[0] for r in q("SELECT DISTINCT table_name FROM information_schema.columns WHERE table_schema = ? "
+                                 "AND extra LIKE '%GENERATED%'", (schema,))} & set(names)
+    for name in sorted(generated):
+        stored = [r[0] for r in q("SELECT column_name FROM information_schema.columns WHERE table_schema = ? AND table_name = ? "
+                                  "AND extra NOT LIKE '%GENERATED%' ORDER BY ordinal_position", (schema, name))]
+        row = ", ".join(f"IFNULL(HEX({_name(c)}), '~')" for c in stored)
+        for r in q(f"SELECT COUNT(*), IFNULL(BIT_XOR(CRC32(CONCAT_WS('|', {row}))), 0) FROM {_name(schema)}.{_name(name)}"):
+            tables[name]["sum"] = f"rows {r[0]}, crc {r[1]}"
+    plain = [t for t in names if t not in generated]
+    for start in range(0, len(plain), 40):
+        for r in q("CHECKSUM TABLE " + ", ".join(f"{_name(schema)}.{_name(t)}" for t in plain[start:start + 40])):
             name = str(r[0]).split(".", 1)[-1]
             if name in tables:
                 tables[name]["sum"] = r[1]
@@ -2660,6 +2673,34 @@ def previous_folders(cfg):
             for n in _restore_folders(mariadb_dir) if n.startswith(OLD_PREFIX)]
 
 
+def _game_data(cfg, name):
+    """(2026-12-19) Is this table the server's game data, which a release may drop or rename (v0.5.2's migrations dropped
+    spell_list, mob_skills, abilities, job_points and more)? Only then may it be missing from the restored world after
+    an update: it has a file in the server's sql folder and is not a player table (tools/dbtool.py player_data, as
+    launcher_update.player_tables reads it), or one of the server's tools/migrations drops it. Every other table - the
+    player tables, XITrove's, the tables of XIFO's own modules (squad_mate, account_vars, ...) - stays required."""
+    import launcher_update
+    server = cfg.get("server_dir") or ""
+    if not server or name in ITEM_TABLES or name in launcher_update.player_tables(server):
+        return False
+    if os.path.isfile(os.path.join(server, "sql", name + ".sql")):
+        return True
+    folder = os.path.join(server, "tools", "migrations")
+    try:
+        files = [os.path.join(folder, n) for n in os.listdir(folder) if n.endswith(".py")]
+    except OSError:
+        return False
+    for path in files:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                text = handle.read()
+        except OSError:
+            continue
+        if "DROP TABLE" in text.upper() and re.search(r"[`'\"]" + re.escape(name) + r"[`'\"]", text):
+            return True
+    return False
+
+
 def _require_restored_world_in_use(cfg, restore_id, run):
     """Before the folder of before is removed: is the database in use the world the restore with this id built, and
     is it usable? Everything is established here from what is there - nothing is started, created or repaired for it.
@@ -2669,8 +2710,9 @@ def _require_restored_world_in_use(cfg, restore_id, run):
       * a MariaDB is running and answers, and says that it runs on exactly that folder;
       * the game database is in it with EVERY table the restored world had - the list that restore recorded in the
         marker: the character tables, XITrove's warehouse tables if that world had them (a world from before XITrove
-        has none in its list), everything else. Tables added since are no objection. What is in the tables is not
-        compared: the world has been played. If the marker holds no such list, nothing can be established;
+        has none in its list), everything else - except game data an update has dropped since (_game_data,
+        2026-12-19). Tables added since are no objection. What is in the tables is not compared: the world has been
+        played. If the marker holds no such list, nothing can be established;
       * none of those tables is one MariaDB cannot open;
       * its world epoch is the one that restore gave it (the marker's)."""
     def refuse(why, start=False):
@@ -2707,7 +2749,7 @@ def _require_restored_world_in_use(cfg, restore_id, run):
     try:
         q_live = cli_runner(cfg, database=live, root=True, run=run)
         have = {r[0] for r in root("SELECT table_name FROM information_schema.tables WHERE table_schema = ? AND table_type = 'BASE TABLE'", (live,))}
-        missing = sorted(name for name in set(expected) | set(ITEM_TABLES) if name not in have)
+        missing = sorted(name for name in set(expected) | set(ITEM_TABLES) if name not in have and not _game_data(cfg, name))
         broken = _broken_tables(root, live)
         found_epoch = epoch(q_live) if "server_variables" in have else None
     except Exception as e:
@@ -2797,6 +2839,42 @@ def restore_dump(cfg, dump_path, kit=None, confirm=None, log=print, run=subproce
                                      "world has XITrove items or history. Putting it back could bring items back or lose them, "
                                      "so it was not put back.")
     return bool(legacy(cfg, dump_path)) if legacy is not None else False
+
+
+def restore_backup_file(cfg, dump_path, kit=None, backup_first=True, log=print, run=subprocess.run):
+    """(2026-12-19) The launcher's "Restore a backup..." (CHARACTERS page, Whole database), after the player picked a
+    backup file and said Restore. All under one hold of the busy lock, so PLAY and the other backups and restores wait:
+      1. backup_first: the world as it is now, backups\\db-before-restore-<time>.sql (never deleted here);
+      2. the folder of before an earlier restore kept, if any, is removed (it is an older world than this one);
+      3. restore_world, the player's Restore being the confirmation;
+      4. the folder of before this restore kept is removed too: the player's backup is the way back, so such
+         folders never pile up (if that removal is refused, the restore still counts; 'kept' says why).
+    Returns {'out', 'saved', 'kept'}. Raises TroveRefusal (restore_world's own words) or RuntimeError (the backup)."""
+    kit = kit or KIT_DIR
+    try:
+        with _Busy(kit, "restore"):
+            saved = None
+            read_manifest(dump_path)               # (review) the picked backup is complete, before anything is removed
+            if backup_first:
+                saved = os.path.join(kit, "backups", "db-before-restore-" + time.strftime("%Y%m%d-%H%M%S") + ".sql")
+                log("Saving your world as it is now first...")
+                dump_database(cfg, saved, reason="before-restore", kit=kit, log=log, run=run)
+                # (review) a game server seen during the backup makes it one the restore will never take: stop here
+                if read_manifest(saved).get("servers_running") is not False:
+                    raise TroveRefusal("running", "A game server was running while your world was being saved, so that "
+                                       f"backup ({os.path.basename(saved)}) cannot be restored later. Close the game and "
+                                       "try again. Your world was not changed.")
+            for name in [n for n in _restore_folders(cfg.get("mariadb_dir") or "") if n.startswith(OLD_PREFIX)]:
+                discard_previous(cfg, name, kit=kit, log=log, run=run)
+            out = restore_world(cfg, dump_path, kit=kit, confirm=lambda info: True, log=log, run=run)
+            kept = None
+            try:
+                discard_previous(cfg, out["previous"], kit=kit, log=log, run=run)
+            except Exception as e:                 # (review) also a file Windows held: the restore itself is done
+                kept = str(e)
+            return {"out": out, "saved": saved, "kept": kept}
+    except _BusyHeld as e:
+        raise TroveRefusal("busy", "A backup or a restore of this database is running (" + _holder(e.held) + "). Nothing was changed.")
 
 
 # ---------------------------------------------------------------------------------------------------------------------

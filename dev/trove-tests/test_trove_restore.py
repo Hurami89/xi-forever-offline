@@ -180,7 +180,8 @@ class Backups(World):
         was = (setup_gm.HERE, server_update.HERE)
         setup_gm.HERE = server_update.HERE = self.kit
         try:
-            self.assertEqual(setup_gm.backup(self.cfg), 0)                                   # "Back up database now"
+            self.assertEqual(setup_gm.backup(self.cfg, running=False), 0)                    # "Back up database now" (game closed)
+            self.assertEqual(setup_gm.backup(self.cfg, running=True), 1)                     # (2026-12-19) refused while it runs
             made += [os.path.join(self.kit, "backups", n) for n in os.listdir(os.path.join(self.kit, "backups")) if n.startswith("db-manual-") and n.endswith(".sql")]
             path = os.path.join(self.kit, "backups", "db-before-update-test.sql")            # git update
             self.assertTrue(server_update.default_backup_db(self.cfg, path))
