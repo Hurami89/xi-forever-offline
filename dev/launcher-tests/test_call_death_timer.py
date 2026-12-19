@@ -41,8 +41,10 @@ keys = [k for e in st.SETTINGS for k in e["keys"]]
 ok(OLD not in keys and OLD not in st.covered_keys(), "the pages no longer show Call fallen mates anytime")
 entry = next(e for e in st.SETTINGS if e["key"] == "squad_call_cooldown")
 ok(entry["label"] == "Call/death timer (min)" and entry["lo"] == 0 and entry["hi"] == 30, "the timer is called Call/death timer, 0-30")
-for words in ("fell", "Raise", "fight", "bot player", "towns", "entering a town ends every timer", "walks over with no wait",
-              "0 = no wait once the fight is over", "Iron, Steel, Silver and permadeath Randomized", "2 minutes", "in towns too"):
+# (2026-12-19, the owner) travel time: a call is never refused, nobody arrives in a fight, towns bring those on their way
+for words in ("Travel time", "fell", "Raise", "fight", "bot player", "never refused", "No travel time in towns",
+              "on their way arrive when you enter one", "walks over", "0 = no delay", "Iron, Steel, Silver and permadeath Randomized",
+              "2 minutes", "in towns too"):
     ok(words in entry["tip"], "the tip says: " + words)
 ok(all(ord(c) < 128 for c in entry["tip"] + entry["label"]), "label and tip are plain ASCII")
 ok(OLD not in [f[0] for f in core.RATE_FIELDS] and OLD not in core.RATE_DEFAULTS, "the launcher no longer writes the key")
