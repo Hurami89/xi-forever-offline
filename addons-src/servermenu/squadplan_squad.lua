@@ -116,7 +116,7 @@ local function stateCell(mate, wait, calling)
         if wait > 0 then
             K.imgui.SameLine(0, 6);
             K.colorText(C.faint, string.format('ready in %d:%02d', math.floor(wait / 60), wait % 60));
-            K.tooltip('The call/death timer: it can come again then, counted from its last call or its fall (no wait in towns). Iron, Steel, Silver and permadeath Randomized characters still wait 2 minutes after a fall, in towns too.');
+            K.tooltip('Classic squad mates: it can be called again then, counted from its last call or its fall (no wait in towns). New squadmates have no such wait: they travel to you (the Call/death timer).');
         end
     end
 end
@@ -135,7 +135,7 @@ local function callCell(mate, wait, calling)
         K.tooltip('Already called: waiting for it to arrive.');
     elseif wait > 0 then
         K.button('Call', 'sqcall' .. slot, 66, 0, 'busy');
-        K.tooltip('The call/death timer: it can come again then, counted from its last call or its fall (no wait in towns). Iron, Steel, Silver and permadeath Randomized characters still wait 2 minutes after a fall, in towns too.');
+        K.tooltip('Classic squad mates: it can be called again then, counted from its last call or its fall (no wait in towns). New squadmates have no such wait: they travel to you (the Call/death timer).');
     elseif K.button('Call', 'sqcall' .. slot, 66, 0) then
         K.enqueue('/say !squad call ' .. slot); K.ask(3);
         X.markCalling(slot);
