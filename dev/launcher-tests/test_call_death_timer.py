@@ -46,6 +46,12 @@ for words in ("Travel time", "fell", "Raise", "fight", "bot player", "never refu
               "on their way arrive when you enter one", "walks over", "0 = no delay", "Iron, Steel, Silver and permadeath Randomized",
               "2 minutes", "in towns too"):
     ok(words in entry["tip"], "the tip says: " + words)
+# (2026-12-20, the owner) "Call back after a fall" retired: calling a fallen member sends it on its way at once, for everyone
+for words in ("Calling a fallen one sends it on its way at once", "do not call it, it waits for a Raise first", "holds a Raise",
+              "a fallen one you call is back right away, or once the fight is over", "battlefield or an instance"):
+    ok(words in entry["tip"], "the tip says: " + words)
+ok("Call back after a fall" not in [e["label"] for e in st.SETTINGS] and "squad_perk_callBack" not in keys,
+   "the perk Call back after a fall is gone from the pages")
 ok(all(ord(c) < 128 for c in entry["tip"] + entry["label"]), "label and tip are plain ASCII")
 ok(OLD not in [f[0] for f in core.RATE_FIELDS] and OLD not in core.RATE_DEFAULTS, "the launcher no longer writes the key")
 ok(core.FALLEN_RECALL_MERGED in st.INTERNAL and core.FALLEN_RECALL_MERGED in core.PROFILE_SKIP,

@@ -458,10 +458,13 @@ S("main.TM_PRICE_RATE", "rules", "Tetra Master", RATE, "Card prices",
 S("squad_call_cooldown", "rules", "Squad", COUNT, "Call/death timer (min)", lo=0, hi=30, step=1,
   tip="Travel time: how long a squadmate or bot player takes to reach you in the field after you call or invite it, "
       "or after it fell (counted from when it heads to its Home Point). A call is never refused: it is on its way and "
-      "arrives after this. Nobody arrives while you, your party or your alliance fight; a Raise brings a fallen one "
-      "back at once. No travel time in towns, and members on their way arrive when you enter one; one already in your "
-      "area walks over. 0 = no delay (still not during a fight). Iron, Steel, Silver and permadeath Randomized "
-      "characters: at least 2 minutes after a fall, in towns too. 0-30.")
+      "arrives after this. Calling a fallen one sends it on its way at once: it heads to its Home Point and travels "
+      "back (not while it holds a Raise for \"get up\", nor from inside a battlefield or an instance with you). If you "
+      "do not call it, it waits for a Raise first. Nobody arrives while you, your party or your alliance fight; a "
+      "Raise brings a fallen one back at once. No travel time in towns, and members on their way arrive when you enter one; one already in your "
+      "area walks over. 0 = no delay (still not during a fight): a fallen one you call is back right away, or once the "
+      "fight is over. Iron, Steel, Silver and permadeath Randomized characters: at least 2 minutes after a fall, in "
+      "towns too. 0-30.")
 S("spell_scrolls", "rules", "Squad", SWITCH, "Spells from scrolls",
   tip="Spells of level 18 and up must be bought and given to your squad once (trade the scroll to a mate, or "
       "!squad give). Blue magic from 18 is learned from monsters you defeat with a squad Blue Mage out. "
@@ -512,9 +515,6 @@ for _name, _label, _tip in (
         ("maxSkills", "Skills at maximum", "Combat and magic skills are always at the cap for their level. Off = they skill up as they fight."),
         ("keepLevel", "Never lose a level", "When a squad mate falls it can lose experience, but never a level. Off = it can lose a level, "
          "as you can."),
-        ("callBack", "Call back after a fall", "A squad mate that fell stays down until you call it; then it heads home "
-         "and travels back to you (the Call/death timer), never during a fight. Off = a Raise brings it back, or it "
-         "heads to its Home Point by itself and travels back from there, as bot players do."),
         ("fastRest", "Fast resting", "They get HP and MP back faster while they rest. Off = they rest as slowly as a player."),
         ("noShare", "No share of gil and drops", "They take no part of the gil or the treasure. Off = they keep their share of the gil, "
          "and take drops they need if Bots pass all loot (World > Bot players) is off too. With Squad bags they never sell or throw "

@@ -1218,7 +1218,9 @@ RATE_DEFAULTS.update({"buff_range": "retail"})   # map.lua TRUST_AOE_RANGE (newe
 # their own: sharedGear (Squad gear) and unseen (squad_aggro).
 # (alliances) the server's alliance entry waivers (member.lua M.WAIVERS) follow these switches: all off = "Normal rules",
 # anything else = the "Squadmate comforts" values (a GM sets one apart with !recruit perk).
-SQUAD_PERKS = ("supplies", "spells", "maxSkills", "keepLevel", "callBack", "fastRest", "noShare", "ownerMerits",
+# (2026-12-20, the owner) "Call back after a fall" (callBack) is retired: calling a fallen member releases it for everyone
+# now. A squad_perk_callBack left in rates.json or a saved build is never read, and perks_config.lua no longer names it.
+SQUAD_PERKS = ("supplies", "spells", "maxSkills", "keepLevel", "fastRest", "noShare", "ownerMerits",
                "ownerProgress", "jobAnywhere", "levelLimit", "noAfflictor")
 SQUAD_PERK_KEYS = {"squad_perk_" + name: name for name in SQUAD_PERKS}
 RATE_DEFAULTS.update({key: True for key in SQUAD_PERK_KEYS})
