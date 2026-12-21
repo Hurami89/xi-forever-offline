@@ -526,6 +526,14 @@ do
         box('raisewait', 7); check(value('raisewait') == 'raisewait 7', 'typed 7 minutes')
         W.clicks['##k4defrestb' .. baseAt(srv, 'raisewait') .. 'up'] = true; W.frame(); frames(W, srv, 4)
         check(value('raisewait') == 'raisewait 10', '+ from 7: 10, the next of the list: ' .. tostring(value('raisewait')))
+        -- (2026-12-20, the owner) 0 = Don't wait: - from 1 goes to 0, the server takes it, the box says Don't wait
+        box('raisewait', 1); check(value('raisewait') == 'raisewait 1', 'typed 1 minute')
+        W.clicks['##k4defrestb' .. baseAt(srv, 'raisewait') .. 'dn'] = true; W.frame(); frames(W, srv, 4)
+        check(value('raisewait') == 'raisewait 0' and W.text('Don\'t wait') ~= nil, '- from 1: 0, Don\'t wait: ' .. tostring(value('raisewait')))
+        check(R.valueLabel(R.entry('raisewait'), '0') == 'Don\'t wait' and R.valueLabel(R.entry('raisewait'), '1') == '1 minute' and R.valueLabel(R.entry('raisewait'), '5') == '5 minutes',
+              'its value in words: Don\'t wait, 1 minute, 5 minutes')
+        check(R.kindTip(R.entry('raisewait')):find('0 = Don\'t wait: it goes to its Home Point at once.', 1, true) ~= nil, 'the tooltip says what 0 does')
+        box('raisewait', 10); check(value('raisewait') == 'raisewait 10', 'back to 10')
         -- an own row: the Engage distance of a party starts at the usual 20
         click(W, srv, '##k4defadd'); frames(W, srv, 2)
         pick(W, srv, '##k4def1who', 'PT1'); pick(W, srv, '##k4def1what', 'Engage distance'); frames(W, srv, 3)
@@ -546,6 +554,8 @@ do
         check(o1 and o1.call == 'join me' and o1.kind == 'join' and o2 and o2.call == 'join defend' and O.customWhy(O.store().custom[1]) == nil, 'own buttons: join me, join defend')
         check(O.chipSays({ who = 'pt1', text = 'pt1 join me' }, o1.call) and O.chipSays({ who = 'all', text = 'join me' }, 'defend off'), 'and they light while that order stands')
         check(O.chipText('pt2 join order') == 'pt2 join on my order' and O.chipText('pt2 stay') == 'pt2 position here' and O.chipText('raisewait 10') == 'wait for Raise 10 min.', 'In force says them in words')
+        check(O.chipText('raisewait 0') == 'don\'t wait for a Raise' and O.chipText('pt2 raisewait 0') == 'pt2 don\'t wait for a Raise' and O.chipText('raisewait 30') == 'wait for Raise 30 min.',
+              'In force: raisewait 0 in words: ' .. tostring(O.chipText('raisewait 0')))
         check(R.kindText('attack'):find('beyond the Engage distance', 1, true) and R.kindTip(R.entry('here')):find('Position here: Puts a mark where you stand and sends them there.', 1, true) == 1, 'the tooltips of round 3')
     end
     local bad = judge(srv)

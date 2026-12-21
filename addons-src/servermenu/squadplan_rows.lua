@@ -125,7 +125,7 @@ R.KIND_TIPS3 = {
     join = 'Join fights: When they fight by themselves.',
     engagedist = 'Engage distance: The furthest they go to fight, from their mark, the camp, else from you; when you have fallen, from where they stand. A monster that attacks a member within it counts too, up to 60 yalms away. A monster they fight is fought until it is dead. An attack order goes further, up to 60 yalms.',
     weakness = 'Weakness: After a Raise, until the weakness is over. Rest: it stays out of the fight and sits, at the recovery mark if there is one. Its cures and Raises go on. When you walk on it gets up, comes along, and rests again where you stop. Act normally: it fights on.',
-    raisewait = 'Wait for Raise: With no Raise after this many minutes it goes to its Home Point, also when you have left the area. In a battlefield or an instance you are in it stays down.',
+    raisewait = 'Wait for Raise: With no Raise after this many minutes it goes to its Home Point, also when you have left the area. 0 = Don\'t wait: it goes to its Home Point at once. A Raise already on its way still holds it. In a battlefield or an instance you are in it stays down.',
     support = 'Support a party: Cures and buffs go to that party first, also for rules on the lowest HP.',
     attack = 'Attack my target: Everyone fights it until it is dead, also beyond the Engage distance and when you turn to another one. Ends at Stop, Follow, Position here or a new attack. Lifts their holds for this monster, not Hold two-hours.',
 };
@@ -297,7 +297,7 @@ function R.valueLabel(e, v, job)
     local new = id and R.round3() and R.VALUE_LABELS3[id] and R.VALUE_LABELS3[id][v];
     if new then return new; end
     if id == 'engagedist' and tonumber(v) then return string.format('%s yalms', v); end
-    if id == 'raisewait' and tonumber(v) then return string.format('%s %s', v, v == '1' and 'minute' or 'minutes'); end
+    if id == 'raisewait' and tonumber(v) then return (tonumber(v) == 0 and 'Don\'t wait') or string.format('%s %s', v, v == '1' and 'minute' or 'minutes'); end
     local own = id and R.VALUE_LABELS[id] and R.VALUE_LABELS[id][v];
     if own then return own; end
     local field = id and FIELD_OF[id];
@@ -797,7 +797,7 @@ R.REST_IDS = { rest = true, restfight = true };
 R.BOXES = {
     engagedist = { lo = 5, hi = 60, unit = 'yalms', usual = 20 },
     spacing = { lo = 0, hi = 20, unit = 'yalms', zero = 'close together', usual = 3, steps = { 0, 2, 3, 4, 5, 6, 8, 10, 15, 20 } },
-    raisewait = { lo = 1, hi = 999, unit = 'min.', usual = 3, steps = { 1, 3, 5, 10, 30, 60 } },
+    raisewait = { lo = 0, hi = 999, unit = 'min.', zero = 'Don\'t wait', usual = 3, steps = { 0, 1, 3, 5, 10, 30, 60 } },
 };
 function R.isPct(e)
     if e ~= nil and R.BOXES[e.id] then return true; end

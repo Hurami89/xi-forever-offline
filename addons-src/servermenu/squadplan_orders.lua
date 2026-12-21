@@ -616,7 +616,7 @@ function O.chipText(text)
     text = tostring(text or '');
     text = text:gsub('%f[%w]restfight (%d+)%f[^%w]', 'rest in fights below %1%%');
     -- (1.84) the words of round 3, and "stay"
-    text = text:gsub('%f[%w]engagedist (%d+)%f[^%w]', 'engage distance %1'):gsub('%f[%w]raisewait (%d+)%f[^%w]', 'wait for Raise %1 min.');
+    text = text:gsub('%f[%w]engagedist (%d+)%f[^%w]', 'engage distance %1'):gsub('%f[%w]raisewait 0+%f[^%w]', 'don\'t wait for a Raise'):gsub('%f[%w]raisewait (%d+)%f[^%w]', 'wait for Raise %1 min.');
     text = text:gsub('%f[%w]join defend%f[^%w]', 'join with me, or if attacked'):gsub('%f[%w]join me%f[^%w]', 'join with me only'):gsub('%f[%w]join order%f[^%w]', 'join on my order');
     if plan.round4() then
         text = text:gsub('%f[%w]meleepos (%a+)', 'melee position %1'):gsub('%f[%w]rangedpos (%a+)', 'ranged position %1'):gsub('%f[%w]tankpos (%w+)', 'tank position %1');

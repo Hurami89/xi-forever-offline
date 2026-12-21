@@ -72,7 +72,7 @@ OLD_WORDS = {"join engage": "join", "join first": "join", "assist on": "join", "
              "defend off": "engagedist", "rest on": "rest"}
 DIRECTIONS = ("any", "behind", "side", "front")
 # the base rows with a number: the lowest and the highest
-NUMBER_ROWS = {"rest": (10, 100), "restfight": (10, 100), "engagedist": (5, 60), "raisewait": (1, 999), "spacing": (0, 20)}
+NUMBER_ROWS = {"rest": (10, 100), "restfight": (10, 100), "engagedist": (5, 60), "raisewait": (0, 999), "spacing": (0, 20)}
 # a row of a plan saved before F17: left where it is for the game, which drops it at its next read (and says so)
 GONE_ROW = r"^(\S+ )*sleep adds( off)?$"
 # (code review 2026-12-15) one row per who and kind in the Defaults (alliance_calls.lua C.rowKey, the same words): the kind
