@@ -192,7 +192,8 @@ static int net_start(void)
 		       sizeof(err));
 	fox_clear(&fox_ticket, sizeof(fox_ticket));
 	if (!ok) {
-		fox_say("Hub sign-in failed. Check your game data.");
+		log_line("hub sign-in: %s\n", err[0] ? err : "no reason given");
+		fox_say(err[0] ? err : "Hub sign-in failed. Check your Wi-Fi.");
 		goto fail;
 	}
 	for (int k = 0; k < g_login.ncharacters; k++) {
@@ -200,7 +201,8 @@ static int net_start(void)
 		    strcasecmp(g_login.characters[k].name, fox_pick.name))
 			continue;
 		if (!net_enter(&g_login, &g_zone, &g_huffman, k, err, sizeof(err))) {
-			fox_say("Cannot enter the zone. Retry shortly.");
+			log_line("hub zone: %s\n", err[0] ? err : "no reason given");
+			fox_say(err[0] ? err : "Cannot enter the zone. Retry shortly.");
 			goto fail;
 		}
 		g_zone.unity_chat_on = (u8)g_unity_chat;
