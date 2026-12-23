@@ -47,6 +47,7 @@ Defaults support the public TEST builds. Use **Settings > Secrets and variables 
 | --- | --- |
 | `XIFO_3DS_RELEASES` | In either repo, set `false` before tagging to pause release uploads. Builds continue. Leave unset or set `true` for automatic TEST attachments. |
 | `FOXI_3DS_HOST` and `FOXI_3DS_PIN` | Launcher only. Defaults use the public test Hub IPv4 address and its pinned HTTPS key. Override both together. The pin is `SHA256:` followed by the unpadded base64 SPKI digest. |
+| `FOXI_3DS_OLD_HOSTS` | Launcher only. Earlier IPv4 addresses of the same Hub, separated by spaces. Set it when the Hub moves, or every system linked before the move is locked out. |
 | `FOXI_3DS_PORT` | Launcher HTTPS service port, default `54100`. |
 | `FOXI_3DS_CLIENT` | Launcher login protocol version, default `30261204_0`. |
 | `FOXI_3DS_SDK` | Either repo. Use a reviewed `devkitpro/devkitarm@sha256:…` digest. The default digest is pinned in the workflow. |

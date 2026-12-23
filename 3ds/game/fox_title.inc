@@ -65,6 +65,20 @@ static const char *fox_mode(const struct fox_character *c)
 	return fox_mode_names[c->mode];
 }
 
+/* The Hub's address when this system was linked. A build for a moved Hub
+ * lists the earlier ones (FOXI_3DS_OLD_HOSTS), or every linked system
+ * would be locked out. The pinned key still decides who gets the token.
+ */
+static int fox_known_host(const char *host)
+{
+	static const char *const known[] = { FOX_HOST FOX_OLD_HOSTS };
+
+	for (size_t i = 0; i < ARRAY_SIZE(known); i++)
+		if (!strcmp(host, known[i]))
+			return 1;
+	return 0;
+}
+
 /* Never turn an unreadable enrollment into a second account. */
 static int fox_load(const char *file, char *key, size_t n)
 {
@@ -75,7 +89,7 @@ static int fox_load(const char *file, char *key, size_t n)
 		return errno == ENOENT ? 0 : -1;
 	fclose(fp);
 	if (!account_load(file, host, sizeof(host), key, n) ||
-	    strcmp(host, FOX_HOST) || !fox_hex(key, n - 1)) {
+	    !fox_known_host(host) || !fox_hex(key, n - 1)) {
 		fox_clear(key, n);
 		return -1;
 	}

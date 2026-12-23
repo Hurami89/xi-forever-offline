@@ -45,6 +45,7 @@ jobs:
         env:
           FOXI_3DS_HOST: ${{ vars.FOXI_3DS_HOST }}
           FOXI_3DS_PIN: ${{ vars.FOXI_3DS_PIN }}
+          FOXI_3DS_OLD_HOSTS: ${{ vars.FOXI_3DS_OLD_HOSTS }}
           FOXI_3DS_PORT: ${{ vars.FOXI_3DS_PORT || '54100' }}
           FOXI_3DS_CLIENT: ${{ vars.FOXI_3DS_CLIENT || '30261204_0' }}
         run: |

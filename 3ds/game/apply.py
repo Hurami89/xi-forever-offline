@@ -32,6 +32,8 @@ def config(env):
     """Only public release configuration goes into the binary."""
     host = str(ipaddress.IPv4Address(env["FOXI_3DS_HOST"]))
     port = int(env.get("FOXI_3DS_PORT") or 54100)
+    # Addresses the same Hub had before, so systems linked there still open.
+    old = [str(ipaddress.IPv4Address(h)) for h in (env.get("FOXI_3DS_OLD_HOSTS") or "").split()]
     pin = env["FOXI_3DS_PIN"]
     tag = env.get("FOXI_3DS_VERSION") or "dev"
     version = env.get("FOXI_3DS_CLIENT") or "30261204_0"
@@ -46,7 +48,8 @@ def config(env):
         raise ValueError("Invalid game data version")
     return (f'#pragma once\n#define FOX_HOST "{host}"\n#define FOX_PORT {port}\n'
             f'#define FOX_PIN "{pin}"\n#define FOX_VERSION "{tag}"\n'
-            f'#define FOX_CLIENT "{version}"\n')
+            f'#define FOX_CLIENT "{version}"\n'
+            '#define FOX_OLD_HOSTS' + "".join(f' , "{h}"' for h in old) + "\n")
 
 
 def replace(s, old, new):
