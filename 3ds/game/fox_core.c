@@ -71,7 +71,8 @@ static int same_name(const char *a, const char *b)
 
 static int ask(struct fox_state *f, const char *route, const char *body)
 {
-	int first = !strcmp(route, ROUTE "device/register");
+	int first = !strcmp(route, ROUTE "device/register") ||
+		    !strcmp(route, ROUTE "version");
 
 	if (!first && !fox_hex(f->token, 64))
 		return fail(f, "Set up this system first.");
@@ -147,6 +148,106 @@ static int parse_character(const char *j, struct fox_character *c)
 	c->nation = number(j, "nation", 0, 2);
 	return valid_mode(c->mode) && c->job > 0 && c->race > 0 &&
 	       c->face >= 0 && c->size >= 0 && c->nation >= 0;
+}
+
+/* No I, L, O or U: those are read as 1, 1, 0 and a mistake. */
+static const char base32[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+#define KEY_BYTES 32
+#define CODE_BYTES (KEY_BYTES + 3)
+#define CODE_CHARS (CODE_BYTES * 8 / 5)
+
+/* CRC-24: finds any one wrong letter, and any two swapped neighbours. */
+static uint32_t crc24(const uint8_t *p, size_t n)
+{
+	uint32_t c = 0xB704CE;
+
+	while (n--) {
+		c ^= (uint32_t)*p++ << 16;
+		for (int i = 0; i < 8; i++)
+			c = c & 0x800000 ? (c << 1 ^ 0x864CFB) & 0xFFFFFF : c << 1;
+	}
+	return c;
+}
+
+int fox_backup(const char *token, char *out, size_t n)
+{
+	uint8_t key[CODE_BYTES];
+	uint32_t crc, bits = 0;
+	int have = 0, made = 0;
+
+	if (n < FOX_BACKUP || !fox_hex(token, 2 * KEY_BYTES))
+		return 0;
+	for (int i = 0; i < KEY_BYTES; i++) {
+		int hi = strchr("0123456789abcdef", token[2 * i]) - "0123456789abcdef";
+		int lo = strchr("0123456789abcdef", token[2 * i + 1]) - "0123456789abcdef";
+
+		key[i] = (uint8_t)(hi << 4 | lo);
+	}
+	crc = crc24(key, KEY_BYTES);
+	for (int i = 0; i < 3; i++)
+		key[KEY_BYTES + i] = (uint8_t)(crc >> (16 - 8 * i));
+	for (int i = 0; i < CODE_BYTES; i++) {
+		bits = (bits << 8 | key[i]) & 0xFFFF;
+		for (have += 8; have >= 5; have -= 5) {
+			if (made && made % 4 == 0)
+				*out++ = '-';
+			*out++ = base32[bits >> (have - 5) & 31];
+			made++;
+		}
+	}
+	*out = 0;
+	fox_clear(key, sizeof(key));
+	return 1;
+}
+
+int fox_restore(const char *text, char *token, size_t n)
+{
+	static const char prefix[] = FOX_BACKUP_QR;
+	uint8_t key[CODE_BYTES];
+	uint32_t bits = 0;
+	size_t at = 0;
+	int have = 0, chars = 0, ok = 0;
+
+	if (n < 2 * KEY_BYTES + 1)
+		return 0;
+	token[0] = 0;
+	while (prefix[at] && toupper((unsigned char)text[at]) == prefix[at])
+		at++;
+	if (!prefix[at])
+		text += at;
+	at = 0;
+	for (; *text; text++) {
+		int c = toupper((unsigned char)*text);
+		const char *digit;
+
+		if (c == ' ' || c == '-' || c == '\r' || c == '\n')
+			continue;
+		if (c == 'O')
+			c = '0';
+		if (c == 'I' || c == 'L')
+			c = '1';
+		digit = strchr(base32, c);
+		if (!digit || chars++ == CODE_CHARS)
+			goto done;
+		bits = (bits << 5 | (uint32_t)(digit - base32)) & 0xFFFF;
+		have += 5;
+		if (have >= 8) {
+			have -= 8;
+			key[at++] = (uint8_t)(bits >> have);
+		}
+	}
+	if (chars != CODE_CHARS ||
+	    crc24(key, KEY_BYTES) != ((uint32_t)key[KEY_BYTES] << 16 |
+				      (uint32_t)key[KEY_BYTES + 1] << 8 |
+				      key[KEY_BYTES + 2]))
+		goto done;
+	for (int i = 0; i < KEY_BYTES; i++)
+		snprintf(token + 2 * i, 3, "%02x", key[i]);
+	ok = 1;
+done:
+	fox_clear(key, sizeof(key));
+	return ok;
 }
 
 int fox_register(struct fox_state *f)
@@ -310,6 +411,34 @@ int fox_squad(struct fox_state *f, uint32_t id)
 		return fail(f, "Incomplete squad.");
 	f->nmates = n;
 	return 1;
+}
+
+int fox_news(struct fox_state *f)
+{
+	int ok = ask(f, ROUTE "version", "{}") &&
+		 field(reply, "kit", f->latest, sizeof(f->latest)) &&
+		 strspn(f->latest, LETTERS NUMBERS ".-") == strlen(f->latest);
+
+	if (!ok)
+		f->latest[0] = 0;
+	f->error[0] = 0;
+	return ok;
+}
+
+/* Only between release numbers such as v0.5.6: a test build has none. */
+int fox_newer(const char *theirs, const char *mine)
+{
+	int a[3], b[3], used = 0, end = 0;
+
+	if (sscanf(theirs, "v%4d.%4d.%4d%n", &a[0], &a[1], &a[2], &used) != 3 ||
+	    theirs[used] ||
+	    sscanf(mine, "v%4d.%4d.%4d%n", &b[0], &b[1], &b[2], &end) != 3 ||
+	    mine[end])
+		return 0;
+	for (int i = 0; i < 3; i++)
+		if (a[i] != b[i])
+			return a[i] > b[i];
+	return 0;
 }
 
 /* XIFO can read this offline. Project exactly these display fields. */

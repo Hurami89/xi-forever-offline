@@ -500,6 +500,8 @@ class Host:
 
             def do_POST(self):
                 try:
+                    if self.secure and self.path == "/3ds/v1/version" and host.handheld is not None:
+                        return self.handheld_version()
                     if self.secure and self.path.startswith("/3ds/v1/") and host.handheld is not None:
                         return host.handheld.handle(self)
                     size = int(self.headers.get("Content-Length", "0"))
@@ -519,6 +521,20 @@ class Host:
                         self.end_headers()
                     except Exception:
                         pass
+
+            def handheld_version(self):
+                """(2026-12-22) The release this Hub runs, so an older 3DS app can say that a new one is out. Asked
+                without a key, and it says no more than the world's greeting already does."""
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 64:
+                    raise CoopError("no")
+                self.rfile.read(size)
+                answer = json.dumps({"ok": True, "kit": versions(host.kit, None)["kit"]}, separators=(",", ":")).encode("ascii")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
 
             def do_GET(self):
                 self.send_response(404)

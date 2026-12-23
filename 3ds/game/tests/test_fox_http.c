@@ -114,6 +114,9 @@ static void requests(void)
 	reset(OK);
 	assert(post(REGISTER, "", "{}", 3));
 	reset(OK);
+	assert(post("/3ds/v1/version", NULL, "{}", 3));
+	assert(!strstr(net.outgoing, "Authorization"));
+	reset(OK);
 	assert(post(MENU, TOKEN, "{\"q\":1}", 3));
 	assert(strstr(net.outgoing, "POST " MENU " HTTP/1.0\r\n") == net.outgoing);
 	assert(strstr(net.outgoing, "\r\nAuthorization: Bearer " TOKEN "\r\n"
@@ -139,6 +142,8 @@ static void invalid_requests(void)
 	INVALID(MENU "\r\nInjected: 1", TOKEN, "{}");
 	INVALID("https://elsewhere.invalid", TOKEN, "{}");
 	INVALID(REGISTER, TOKEN, "{}");
+	INVALID("/3ds/v1/version", TOKEN, "{}");
+	INVALID("/3ds/v1/versions", "", "{}");
 	INVALID(MENU, "", "{}");
 	INVALID(MENU, NULL, "{}");
 	INVALID(MENU, "abc", "{}");

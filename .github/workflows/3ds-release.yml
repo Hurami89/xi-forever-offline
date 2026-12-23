@@ -64,6 +64,7 @@ jobs:
           export CC=clang
           python3 3ds/game/tests/test_client.py xi3ds
           python3 3ds/game/tests/run_fox_http.py
+          python3 3ds/game/tests/test_title.py xi3ds
           python3 3ds/game/tests/test_gambits.py xi3ds
           "$CC" -std=c11 -Wall -Wextra -Werror 3ds/game/tests/field.c -o /tmp/fox-field
           /tmp/fox-field

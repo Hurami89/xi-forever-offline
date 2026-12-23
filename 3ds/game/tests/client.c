@@ -56,7 +56,7 @@ int fox_post(const char *path, const char *token, const char *body,
     CHECK(expected_path != NULL);
     CHECK(!strncmp(path, base, strlen(base)));
     CHECK(!strcmp(path + strlen(base), expected_path));
-    if (!strcmp(expected_path, "device/register"))
+    if (!strcmp(expected_path, "device/register") || !strcmp(expected_path, "version"))
         CHECK(!token || !*token);
     else
         CHECK(token && !strcmp(token, TOKEN));
@@ -271,9 +271,68 @@ static void squad(struct fox_state *f)
     CHECK(fox_squad(f, 12) && f->nmates == 0);
 }
 
+static void backups(void)
+{
+    char code[FOX_BACKUP], back[65], text[128];
+    size_t i;
+    CHECK(!fox_backup("abcd", code, sizeof(code)));
+    CHECK(!fox_backup(TOKEN, code, sizeof(code) - 1));
+    CHECK(fox_backup(TOKEN, code, sizeof(code)));
+    CHECK(strlen(code) == FOX_BACKUP - 1 && code[4] == '-' && code[64] == '-');
+    CHECK(strspn(code, "0123456789ABCDEFGHJKMNPQRSTVWXYZ-") == strlen(code));
+    CHECK(fox_restore(code, back, sizeof(back)) && !strcmp(back, TOKEN));
+    CHECK(!fox_restore(code, back, sizeof(back) - 1));
+    /* as typed by hand: small letters, spaces, O for 0 and l for 1 */
+    for (i = 0; code[i]; ++i)
+        text[i] = code[i] == '-' ? ' ' : code[i] == '0' ? 'o' : code[i] == '1' ? 'l' :
+                  (char)(code[i] >= 'A' ? code[i] + 32 : code[i]);
+    text[i] = 0;
+    CHECK(fox_restore(text, back, sizeof(back)) && !strcmp(back, TOKEN));
+    snprintf(text, sizeof(text), "%s%s", FOX_BACKUP_QR, code);
+    CHECK(fox_restore(text, back, sizeof(back)) && !strcmp(back, TOKEN));
+    /* one wrong letter or two swapped ones anywhere is noticed */
+    for (i = 0; code[i]; ++i) {
+        if (code[i] == '-')
+            continue;
+        strcpy(text, code);
+        text[i] = text[i] == '7' ? '8' : '7';
+        CHECK(!fox_restore(text, back, sizeof(back)) && !back[0]);
+        if (code[i + 1] && code[i + 1] != '-' && code[i + 1] != code[i]) {
+            strcpy(text, code);
+            text[i] = code[i + 1];
+            text[i + 1] = code[i];
+            CHECK(!fox_restore(text, back, sizeof(back)));
+        }
+    }
+    snprintf(text, sizeof(text), "%sA", code);
+    CHECK(!fox_restore(text, back, sizeof(back)));
+    code[FOX_BACKUP - 2] = 0;
+    CHECK(!fox_restore(code, back, sizeof(back)));
+    CHECK(!fox_restore("", back, sizeof(back)));
+    CHECK(!fox_restore("XIFOHUB:", back, sizeof(back)));
+    CHECK(!fox_restore("https://example.invalid/u", back, sizeof(back)));
+}
+
+static void news(struct fox_state *f)
+{
+    expect("version", "{}", OK "\"kit\":\"v0.5.10\"}");
+    CHECK(fox_news(f) && !strcmp(f->latest, "v0.5.10"));
+    /* a Hub without the answer, or a strange one, is quiet */
+    expect("version", "{}", NULL);
+    CHECK(!fox_news(f) && !f->latest[0] && !f->error[0]);
+    expect("version", "{}", OK "\"kit\":\"v1 <b>\"}");
+    CHECK(!fox_news(f) && !f->latest[0]);
+    CHECK(fox_newer("v0.5.10", "v0.5.9") && fox_newer("v1.0.0", "v0.9.9"));
+    CHECK(!fox_newer("v0.5.6", "v0.5.6") && !fox_newer("v0.5.6", "v0.5.7"));
+    CHECK(!fox_newer("dev", "v0.5.6") && !fox_newer("v0.5.6", "dev"));
+    CHECK(!fox_newer("v0.5.6x", "v0.5.5") && !fox_newer("", "v0.5.6"));
+}
+
 int main(void)
 {
     struct fox_state f = {0};
+    backups();
+    news(&f);
     registration(&f);
     creation(&f);
     roster(&f);

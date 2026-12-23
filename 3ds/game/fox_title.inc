@@ -12,7 +12,8 @@
 
 enum fox_page {
 	FO_SETUP, FO_HOME, FO_ROSTER, FO_MODE, FO_EDIT, FO_CONFIRM, FO_LINK,
-	FO_TRIP, FO_RETURN, FO_CARD, FO_SQUAD, FO_INFO, FO_LOCKED
+	FO_TRIP, FO_RETURN, FO_CARD, FO_SQUAD, FO_INFO, FO_LOCKED, FO_BACKUP,
+	FO_RESTORE
 };
 enum fox_action {
 	FO_REGISTER, FO_LIST, FO_CREATE, FO_CLAIM, FO_REFRESH, FO_END,
@@ -24,7 +25,7 @@ static struct fox_character fox_pick, fox_draft;
 static struct fox_game fox_ticket;
 static char fox_request[33], fox_code[13], fox_note[120];
 static int fox_page, fox_at, fox_top, fox_visitor, fox_confirmed;
-static int fox_linked;
+static int fox_linked, fox_unreadable, fox_asked, fox_told;
 static const int fox_modes[] = { 0, 1, 2, 3, 4, 6 };
 static const char *const fox_mode_names[] = {
 	"Normal", "Iron", "Steel", "Silver", "Randomized", "", "Era"
@@ -41,7 +42,8 @@ static const char *const fox_rules[] = {
 static const char *const fox_head[] = {
 	"Welcome", "The Hub", "Characters", "Choose a mode", "Create character",
 	"Review", "Play on another device", "Hub visit", "Send home",
-	"Character", "Squad", "Controls", "Cannot connect"
+	"Character", "Squad", "Controls", "Cannot connect", "Backup code",
+	"Restore characters"
 };
 
 static void fox_say(const char *s)
@@ -127,6 +129,10 @@ static void fox_work(void *arg)
 		break;
 	case FO_LIST:
 		t->ok = fox_list(&fox);
+		if (t->ok && !fox_asked) {
+			fox_asked = 1;
+			fox_news(&fox);
+		}
 		break;
 	case FO_CREATE:
 		t->ok = fox_create(&fox, &fox_draft, fox_request);
@@ -234,15 +240,18 @@ fail:
 static int fox_rows(void)
 {
 	switch (fox_page) {
-	case FO_SETUP: return 3;
-	case FO_HOME: return 4;
+	case FO_SETUP: return 4;
+	case FO_HOME: return 5;
 	case FO_ROSTER: return fox.count + 1;
 	case FO_MODE: return (int)ARRAY_SIZE(fox_modes);
 	case FO_EDIT: return fox_draft.mode == 4 ? 3 : fox_draft.mode == 6 ? 8 : 7;
 	case FO_TRIP: return !strcmp(fox.state, "active") ? 4 : 2;
 	case FO_CONFIRM:
 	case FO_CARD:
+	case FO_BACKUP:
 	case FO_RETURN: return 2;
+	case FO_RESTORE: return 3;
+	case FO_LOCKED: return fox_unreadable ? 2 : 1;
 	case FO_SQUAD: return fox.nmates + (fox_visitor ? 1 : 2);
 	case FO_INFO: return 5;
 	default: return 1;
@@ -252,7 +261,8 @@ static int fox_rows(void)
 static void fox_row(int i, struct row *r)
 {
 	static const char *const home[] = {
-		"Play", "Create character", "Play on another device", "Controls"
+		"Play", "Create character", "Play on another device", "Controls",
+		"Back up characters"
 	};
 	static const char *const controls[] = {
 		"Main Menu", "Squad and Camp", "Orders / Gambits", "Pin a shortcut", "Back"
@@ -266,13 +276,15 @@ static void fox_row(int i, struct row *r)
 	switch (fox_page) {
 	case FO_SETUP:
 		left = i == 0 ? "Preview a character" : i == 1 ? "Controls" :
-		       "Register this system";
-		right = i == 0 ? "6 modes" : i == 1 ? "3DS" : "The Hub";
+		       i == 2 ? "Register this system" : "Restore characters";
+		right = i == 0 ? "6 modes" : i == 1 ? "3DS" :
+			i == 2 ? "The Hub" : "Backup code";
 		break;
 	case FO_HOME:
 		left = home[i];
 		right = i == 2 ? (fox.visit[0] ? "Visit" : "Link") :
-			i == 1 ? "6 modes" : i == 0 ? "Roster" : "3DS";
+			i == 1 ? "6 modes" : i == 0 ? "Roster" :
+			i == 4 ? "Code" : "3DS";
 		break;
 	case FO_ROSTER:
 		if (i == fox.count) {
@@ -343,7 +355,16 @@ static void fox_row(int i, struct row *r)
 		right = shortcut[i];
 		break;
 	case FO_LOCKED:
-		left = "Quit";
+		left = i ? "Restore characters" : "Quit";
+		right = i ? "Backup code" : "";
+		break;
+	case FO_BACKUP:
+		left = i ? "Show my backup code" : "Go back";
+		right = i ? "Private" : "";
+		break;
+	case FO_RESTORE:
+		left = i == 0 ? "Scan the QR code" : i == 1 ? "Type the code" : "Back";
+		right = i == 0 ? "Camera" : i == 1 ? "56 characters" : "";
 		break;
 	}
 	snprintf(r->left, sizeof(r->left), "%s", left);
@@ -355,15 +376,30 @@ static void fox_show(void)
 	const char *title = fox_head[fox_page], *hint = "A: choose  B: back  START: quit";
 	const char *info = "Play here, or bring a character from your PC.";
 	const char *detail = "Hub only    /    New Nintendo 3DS";
-	char line[96] = "", note[120] = "";
+	char line[96] = "", note[120] = "", version[64];
 	int model = 0;
 	struct xi_new_character saved = g_new;
 
 	if (fox_page == FO_SETUP) {
 		info = fox_at == 0 ? "Try the character creator." : fox_at == 1 ?
-		       "Learn the two-screen controls." : "Make a private system profile.";
-		detail = fox_at == 2 ? "Keep the SD card with this console." :
-		         "No sign-in or Hub changes.";
+		       "Learn the two-screen controls." : fox_at == 2 ?
+		       "Make a private system profile." :
+		       "Bring back characters from another card or console.";
+		detail = fox_at == 2 ? "New here? Start with this." :
+			 fox_at == 3 ? "Use the backup code you saved." :
+				       "No sign-in or Hub changes.";
+	} else if (fox_page == FO_HOME && fox_at == 4) {
+		info = "Your characters open only with this SD card.";
+		detail = "Save a code to get them back if it is lost.";
+	} else if (fox_page == FO_BACKUP) {
+		info = "Anyone with this code can play your characters.";
+		detail = "Never post it. Take a photo and keep it safe.";
+	} else if (fox_page == FO_RESTORE) {
+		info = "Show the photo of your code to the outer camera.";
+		detail = "Dashes, spaces and small letters are fine to type.";
+	} else if (fox_page == FO_LOCKED && fox_unreadable) {
+		info = "This card's profile is from another console, or damaged.";
+		detail = "Put it back in its console, or use a backup code.";
 	} else if (fox_page == FO_MODE) {
 		info = fox_rules[fox_modes[fox_at]];
 		detail = "Review the rules before creating a character.";
@@ -429,7 +465,10 @@ static void fox_show(void)
 	fox_seal(model);
 	fox_star(29, 33, 3, FOX_ACCENT);
 	ui_print_spaced(40, 26, "THE HUB", 0.95f, 2.1f, FOX_ACCENT);
-	ui_print_small(370 - ui_small_width(FOX_VERSION), 24, FOX_VERSION, FOX_LIGHT);
+	snprintf(version, sizeof(version), fox_newer(fox.latest, FOX_VERSION) ?
+		 "%s   Update: %s" : "%s", FOX_VERSION, fox.latest);
+	ui_print_small(370 - ui_small_width(version), 24, version,
+		       fox_newer(fox.latest, FOX_VERSION) ? UI_GOLD : FOX_LIGHT);
 	ui_print_spaced(26, 53, "XI FOREVER", 1.85f, 1.9f, 0x020F2FFFu);
 	ui_print_spaced(25, 51, "XI FOREVER", 1.85f, 1.9f, UI_WHITE);
 	ui_print_spaced(26, 82, "OFFLINE", 1.85f, 3.0f, 0x020F2FFFu);
@@ -469,6 +508,7 @@ static void fox_back(void)
 	case FO_CARD: fox_go(FO_ROSTER); break;
 	case FO_RETURN: fox_go(FO_TRIP); break;
 	case FO_SQUAD: fox_go(fox_visitor ? FO_TRIP : FO_CARD); break;
+	case FO_RESTORE: fox_go(fox_unreadable ? FO_LOCKED : FO_SETUP); break;
 	case FO_LOCKED:
 	case FO_SETUP:
 	case FO_HOME: break;
@@ -550,7 +590,164 @@ static void fox_welcome(void)
 	}
 	fox_linked = 1;
 	fox_go(FO_HOME);
-	fox_say("Your system is linked.");
+	fox_say("Linked. Next, use Back up characters.");
+}
+
+/* The system's key on the bottom screen, as a QR code and as text. */
+static void fox_backup_page(void)
+{
+	static uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(CO_QR_MOST)];
+	uint8_t work[sizeof(qr)];
+	char code[FOX_BACKUP], plain[sizeof(FOX_BACKUP_QR) + FOX_BACKUP];
+	int n, size, at = 0;
+
+	if (!fox_backup(fox.token, code, sizeof(code))) {
+		fox_say("No profile to back up.");
+		return;
+	}
+	/* capitals and digits alone, so the squares stay large */
+	at = snprintf(plain, sizeof(plain), "%s", FOX_BACKUP_QR);
+	for (const char *p = code; *p; p++)
+		if (*p != '-')
+			plain[at++] = *p;
+	plain[at] = 0;
+	backdrop("Backup code", "Private");
+	if (qrcodegen_encodeText(plain, work, qr, qrcodegen_Ecc_LOW,
+				 qrcodegen_VERSION_MIN, CO_QR_MOST,
+				 qrcodegen_Mask_AUTO, true)) {
+		n = qrcodegen_getSize(qr);
+		size = 172 / (n + 8);
+		ui_fill(8, 34, 8 + size * (n + 8), 34 + size * (n + 8), 0xFFFFFFFFu);
+		for (int y = 0; y < n; y++)
+			for (int x = 0; x < n; x++)
+				if (qrcodegen_getModule(qr, x, y))
+					ui_fill(8 + size * (x + 4), 34 + size * (y + 4),
+						8 + size * (x + 5), 34 + size * (y + 5),
+						0x000000FFu);
+	}
+	for (int k = 0; k < 7; k++) {
+		char pair[10];
+
+		snprintf(pair, sizeof(pair), "%.9s", code + 10 * k);
+		ui_print(204, 40 + 23 * k, pair, UI_WHITE);
+	}
+	ui_print(12, 218, "B: hide the code", UI_GREY);
+	ui_show(1);
+	C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+	C3D_RenderTargetClear(g_top, C3D_CLEAR_ALL, 0x000000FF, 0);
+	ui_render_top(g_top);
+	ui_render();
+	C3D_FrameEnd(0);
+	fox_clear(code, sizeof(code));
+	fox_clear(plain, sizeof(plain));
+	fox_clear(work, sizeof(work));
+	fox_clear(qr, sizeof(qr));
+	while (aptMainLoop()) {
+		hidScanInput();
+		if (hidKeysDown() & (KEY_B | KEY_A | KEY_START))
+			break;
+		gspWaitForVBlank();
+	}
+	fox_go(FO_HOME);
+	fox_say("Keep your photo of the code safe.");
+}
+
+/* An unreadable file is kept as .old, never deleted. */
+static int fox_set_aside(const char *path)
+{
+	char old[128];
+
+	snprintf(old, sizeof(old), "%s.old", path);
+	if (remove(old) && errno != ENOENT)
+		return 0;
+	return !rename(path, old) || errno == ENOENT;
+}
+
+/* Another card's or console's characters, once the Hub knows the key. */
+static void fox_bring_back(const char *text)
+{
+	char token[65];
+
+	if (!fox_restore(text, token, sizeof(token))) {
+		fox_say("Not a backup code, or it has a typing mistake.");
+		return;
+	}
+	memcpy(fox.token, token, sizeof(token));
+	fox_clear(token, sizeof(token));
+	if (!fox_run(FO_LIST)) {
+		char why[96];
+
+		snprintf(why, sizeof(why), "%s", fox_note);
+		fox_clear(fox.token, sizeof(fox.token));
+		snprintf(fox_note, sizeof(fox_note), "Not restored: %s", why);
+		return;
+	}
+	/* a visit this console can still read stays open */
+	if ((fox_unreadable && (!fox_set_aside(FOX_DEVICE) ||
+				(!fox.visit[0] && !fox_set_aside(FOX_TRIP)))) ||
+	    !fox_keep(FOX_DEVICE, fox.token)) {
+		/* as it was, for the console that can read it */
+		if (fox_unreadable) {
+			rename(FOX_DEVICE ".old", FOX_DEVICE);
+			rename(FOX_TRIP ".old", FOX_TRIP);
+		}
+		fox_clear(fox.token, sizeof(fox.token));
+		fox_say("Cannot save. Check the SD card, then try again.");
+		return;
+	}
+	fox_unreadable = 0;
+	fox_linked = 1;
+	fox_go(FO_ROSTER);
+	fox_say(fox.count ? "Welcome back. Your characters are here." :
+			    "Linked. This profile has no characters yet.");
+}
+
+static void fox_scan_backup(void)
+{
+	char text[300] = { 0 };
+
+	backdrop("Restore characters", "Camera");
+	ui_print(12, 60, "Point the outer camera at your code.", UI_WHITE);
+	ui_print(12, 84, "Keep the whole square in view.", UI_GREY);
+	ui_print(12, 218, "B: cancel", UI_GREY);
+	ui_show(1);
+	C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+	C3D_RenderTargetClear(g_top, C3D_CLEAR_ALL, 0x000000FF, 0);
+	ui_render();
+	C3D_FrameEnd(0);
+	if (qr_scan(text, sizeof(text)))
+		fox_bring_back(text);
+	else
+		fox_say("No code was read.");
+	fox_clear(text, sizeof(text));
+}
+
+static void fox_type_backup(void)
+{
+	SwkbdState kb;
+	char text[FOX_BACKUP + 14] = { 0 };
+
+	swkbdInit(&kb, SWKBD_TYPE_NORMAL, 2, FOX_BACKUP + 12);
+	swkbdSetHintText(&kb, "14 groups of 4 characters");
+	g_touch_held = 1;
+	if (swkbdInputText(&kb, text, sizeof(text)) == SWKBD_BUTTON_CONFIRM)
+		fox_bring_back(text);
+	fox_clear(text, sizeof(text));
+}
+
+/* Said once a start, when the roster opens. */
+static void fox_tell_news(void)
+{
+	char text[120];
+
+	if (fox_told)
+		return;
+	fox_told = 1;
+	if (fox_newer(fox.latest, FOX_VERSION)) {
+		snprintf(text, sizeof(text), "Update ready: %s. See the 3DS guide on the site.",
+			 fox.latest);
+		fox_say(text);
+	}
 }
 
 static void fox_link_code(void)
@@ -605,19 +802,40 @@ static int fox_choose(void)
 	fox_say("");
 	switch (fox_page) {
 	case FO_LOCKED:
-		return -1;
+		if (!fox_at)
+			return -1;
+		fox_go(FO_RESTORE);
+		break;
+	case FO_BACKUP:
+		if (fox_at)
+			fox_backup_page();
+		else
+			fox_back();
+		break;
+	case FO_RESTORE:
+		if (fox_at == 0)
+			fox_scan_backup();
+		else if (fox_at == 1)
+			fox_type_backup();
+		else
+			fox_back();
+		break;
 	case FO_SETUP:
 		if (fox_at == 0)
 			fox_go(FO_MODE);
 		else if (fox_at == 1)
 			fox_go(FO_INFO);
-		else
+		else if (fox_at == 2)
 			fox_welcome();
+		else
+			fox_go(FO_RESTORE);
 		break;
 	case FO_HOME:
 		if (fox_at == 0) {
-			if (fox_run(FO_LIST))
+			if (fox_run(FO_LIST)) {
 				fox_go(FO_ROSTER);
+				fox_tell_news();
+			}
 		} else if (fox_at == 1) {
 			fox_go(FO_MODE);
 		} else if (fox_at == 2) {
@@ -626,7 +844,7 @@ static int fox_choose(void)
 			else if (fox_run(FO_REFRESH))
 				fox_go(FO_TRIP);
 		} else {
-			fox_go(FO_INFO);
+			fox_go(fox_at == 4 ? FO_BACKUP : FO_INFO);
 		}
 		break;
 	case FO_ROSTER:
@@ -722,7 +940,7 @@ static int fox_title(void)
 	int linked, trip;
 
 	fox_go(FO_LOCKED);
-	fox_linked = 0;
+	fox_linked = fox_unreadable = 0;
 	if (!net_ready()) {
 		fox_say(g_lost_why);
 		g_lost = 0;
@@ -731,7 +949,9 @@ static int fox_title(void)
 		trip = fox_load(FOX_TRIP, fox.visit, sizeof(fox.visit));
 		if (linked < 0 || trip < 0 || (!linked && trip))
 			fox_say("Profile unreadable. Keep your SD files.");
-		else {
+		if (linked < 0 || (!linked && trip)) {
+			fox_unreadable = 1; /* a backup code can replace it */
+		} else if (trip >= 0) {
 			fox_linked = linked;
 			fox_go(linked ? FO_HOME : FO_SETUP);
 		}

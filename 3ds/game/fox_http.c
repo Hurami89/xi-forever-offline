@@ -61,7 +61,9 @@ static int valid_route(const char *path, const char *token)
 	for (p = path; *p; ++p)
 		if (!alnum_ascii(*p) && *p != '/' && *p != '_' && *p != '-')
 			return 0;
-	if (!strcmp(path, "/3ds/v1/device/register"))
+	/* the only two a system asks before it has a key */
+	if (!strcmp(path, "/3ds/v1/device/register") ||
+	    !strcmp(path, "/3ds/v1/version"))
 		return !token || !*token;
 	if (bounded_length(token, 64) != 64)
 		return 0;

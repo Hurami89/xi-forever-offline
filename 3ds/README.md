@@ -26,6 +26,10 @@ For the full launcher, use the [upstream Windows setup tool](https://github.com/
 
 On an unregistered system, choose **Preview a character** for a dry run through the six modes. Try the D-pad and A to change options. B goes back. **Finish preview** returns to Welcome without sending a request or saving a character. Choose **Register this system** only when the service is ready.
 
+After registering, open **Back up characters** and choose **Show my backup code**. Take a photo of the QR code and keep it private: anyone with it can play your characters. If the SD card or the console is lost or broken, choose **Restore characters** on the new one and show the photo to the outer camera, or type the 56 characters. A card moved to another console says its profile is unreadable and offers the same. The old file stays on the card as `xifo-device.bin.old`. Use the restored profile on one console at a time.
+
+When the Hub runs a newer release than this app, the version at the top right says so and the roster opens with an update line. Test builds do not say it.
+
 The official Hub must enable the new 3DS service before registration, character creation or a visit can succeed. An unavailable Hub is expected during early testing. Wait for server readiness before testing any travel. Use a disposable Normal character when enabled. Keep the home launcher open while visiting. Log out before sending the visitor home, then check pickup on the original computer.
 
 In game, open Main Menu and use L or R to reach Forever Offline. Hold or press Y to pin a shortcut. Orders take effect immediately. Gambits lets you inspect and assign existing rule sets, set a party role, review live decisions and adjust member plans on compatible Hubs. Check the server reply after confirmation. Author new rule sets on desktop.

@@ -11,7 +11,7 @@ extern "C" {
 #define FOX_HTTP_MAX_REPLY 16384u
 
 /* Synchronous, one pinned POST. No retry. Use a worker after socket init.
- * Pass NULL or "" for registration only. Other calls need a device token.
+ * Pass NULL or "" for registration and version only. Other calls need a device token.
  * All sizes include room for NUL. Use separate buffers for every argument.
  * 1 = complete 2xx, caller still checks JSON "ok". 0 = empty reply, with
  * an optional compact error code, HTTP status or local diagnostic in err. */
