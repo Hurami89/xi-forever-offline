@@ -144,13 +144,39 @@ class Setup(MacCase):
         with self.assertRaises(RuntimeError):
             mac.mariadb_base(str(self.base))
         run = Mock(return_value=SimpleNamespace(returncode=0))
-        with patch.object(setup, "no_space_path", return_value=self.db):
+        with patch.object(setup, "no_space_path", side_effect=lambda path: path):
             setup.init_mariadb(self.db, "fixture", 3399, run=run)
         cmd = run.call_args.args[0]
         self.assertEqual(cmd[:2], [str(self.base / "bin" / "mariadb-install-db"), "--no-defaults"])
         self.assertIn(f"--basedir={self.base}", cmd)
         self.assertIn(f"--datadir={self.data}", cmd)
         self.assertNotIn("LD_LIBRARY_PATH", run.call_args.kwargs["env"])
+
+    def test_new_worlds_use_the_bundled_database_and_old_ones_keep_homebrew(self):
+        os.environ.pop("XIFO_MARIADB_PREFIX")
+        bundled = self.kit / "lib" / "mariadb-macos"
+        run = Mock(return_value=SimpleNamespace(returncode=0))
+        with patch.dict(sys.modules, launcher_core=SimpleNamespace(SERVERS=PROGRAMS, KIT_DIR=str(self.kit))), \
+                patch.object(mac, "BREW_MARIADB", str(self.base)):
+            self.assertEqual(mac.mariadb_base(self.db), str(self.base))          # an old kit without the folder
+            fixture(bundled / "bin" / "mariadbd")
+            self.assertEqual(mac.mariadb_base(self.db), str(bundled))
+            links = self.root / "links"
+            with patch.object(setup, "no_space_path", side_effect=lambda path, real=setup.no_space_path: real(path, str(links))):
+                setup.init_mariadb(self.db, "fixture", 3399, run=run)
+            cmd = run.call_args.args[0]
+            for arg in (cmd[0], cmd[2].removeprefix("--basedir="), cmd[3].removeprefix("--datadir=")):
+                self.assertNotIn(" ", arg)                                       # mariadb-install-db splits at spaces
+            self.assertEqual(os.path.realpath(cmd[2].removeprefix("--basedir=")), str(bundled))
+            (self.data / "mysql").mkdir()
+            self.assertEqual(mac.mariadb_base(self.db), str(bundled))            # made by it: stays with it
+            Path(self.db, mac.BUNDLED_MARK).unlink()
+            self.assertEqual(mac.mariadb_base(self.db), str(self.base))          # made by Homebrew's: stays with that
+            (self.base / "bin" / "mariadbd").unlink()
+            self.assertEqual(mac.mariadb_base(self.db), str(bundled))            # Homebrew's is gone
+            (bundled / "bin" / "mariadbd").unlink()
+            with self.assertRaisesRegex(RuntimeError, "whole Mac download"):
+                mac.mariadb_base(self.db)
 
     def test_database_port_must_match_pid_data_and_command(self):
         fixture(self.data / "mariadb.pid", b"71\n")
@@ -364,6 +390,7 @@ class KitArchive(MacCase):
         args = [TAG, "--platform", "macos", "--out", str(out)]
         with patch.object(pack, "HERE", str(self.kit)), patch.object(pack, "tracked", return_value=["setup.sh"]), \
              patch.object(pack.subprocess, "run") as run, redirect_stdout(io.StringIO()):
+            fixture(self.kit / "lib" / "mariadb-macos" / "bin" / "mariadbd")
             run.side_effect = subprocess.CalledProcessError(1, "lipo")
             with self.assertRaises(subprocess.CalledProcessError):
                 pack.main(args)
@@ -371,12 +398,16 @@ class KitArchive(MacCase):
             self.assertFalse(out.exists())
             run.side_effect = None
             run.return_value.stdout = ""
+            (self.kit / "lib" / "mariadb-macos" / "bin" / "mariadbd").unlink()
+            with self.assertRaisesRegex(SystemExit, "macos_bundle.py"):     # no database to put in the download
+                pack.main(args)
+            fixture(self.kit / "lib" / "mariadb-macos" / "bin" / "mariadbd")
             self.assertEqual(pack.main(args), 0)
         target = out / KIT
         self.assertEqual((out / mac.SUMS).read_text(), f"{hashlib.sha256(target.read_bytes()).hexdigest()}  {KIT}\n")
         command = "Start XI Forever Offline.command"
         with tarfile.open(target) as archive:
-            for name in ("setup.sh", pack.LINUX_EXE, command):
+            for name in ("setup.sh", pack.LINUX_EXE, command, "lib/mariadb-macos/bin/mariadbd"):
                 self.assertEqual(archive.getmember(pack.TOP + name).mode, 0o755)
             self.assertIn(b'exec ./XI-Forever-Offline "$@"', archive.extractfile(pack.TOP + command).read())
             self.assertNotIn(pack.TOP + "config.json", archive.getnames())

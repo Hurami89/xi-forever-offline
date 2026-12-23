@@ -66,6 +66,9 @@ class PreviewTests(unittest.TestCase):
     def test_new_kit_refreshes_only_reference_files_and_preview_keeps_one_copy(self):
         reports = self.reports()
         (self.dist / pack.LINUX_EXE).write_bytes(b"launcher")
+        daemon = self.dist / "lib" / "mariadb-macos" / "bin" / "mariadbd"
+        daemon.parent.mkdir(parents=True)
+        daemon.write_bytes(b"database")
         with patch.object(pack, "HERE", str(self.dist)), patch.object(pack, "tracked", return_value=[]), \
              patch.object(pack.subprocess, "run") as run, redirect_stdout(io.StringIO()):
             run.return_value.stdout = ""
@@ -87,6 +90,7 @@ class PreviewTests(unittest.TestCase):
             names = archive.getnames()
             self.assertEqual(len(names), len(set(names)))
             self.assertEqual(archive.getmember(ROOT + "/" + pack.MAC_CHECKER).mode, 0o755)
+            self.assertIn(ROOT + "/lib/mariadb-macos/bin/mariadbd", names)
             self.assertEqual(archive.extractfile(ROOT + "/Apple tests/mac-manifest.json").read(), b'{"files":{}}')
             self.assertEqual({n for n in names if "/Apple tests/" in n},
                              {ROOT + "/Apple tests/" + n for n in pack.MAC_REPORTS})

@@ -76,15 +76,39 @@ def checksum(text, name):
     return matches[0].lower()
 
 
+BUNDLED_MARIADB = os.path.join("lib", "mariadb-macos")      # in the kit folder: macos_bundle.py puts it in the download
+BUNDLED_MARK = "made-with-bundled-database"
+BREW_MARIADB = "/opt/homebrew/opt/mariadb"
+
+
+def _bundled_mariadb():
+    import launcher_core
+    return os.path.join(getattr(launcher_core, "KIT_DIR", ""), BUNDLED_MARIADB)
+
+
 def mariadb_base(mdb):
-    """Use Homebrew's programs and support files. Never start its system service."""
-    prefix = os.environ.get("XIFO_MARIADB_PREFIX", "/opt/homebrew/opt/mariadb")
-    if not os.path.isabs(prefix) or not os.path.isfile(os.path.join(prefix, "bin", "mariadbd")):
-        raise RuntimeError("Install arm64 Homebrew MariaDB first (brew install mariadb). "
-                           "For another installation set XIFO_MARIADB_PREFIX to its full path.")
+    """The database programs that came with the download. A world made with Homebrew's MariaDB (previews up to v0.5.6)
+    stays with that while it is installed: Homebrew's can be the newer one, and MariaDB can't open a newer version's
+    data. Never starts Homebrew's system service."""
+    own = os.environ.get("XIFO_MARIADB_PREFIX")
+    bundled = _bundled_mariadb()
+    order = [own] if own else [bundled, BREW_MARIADB]
+    if not own and os.path.isdir(os.path.join(mdb, "data", "mysql")) and not os.path.exists(os.path.join(mdb, BUNDLED_MARK)):
+        order.reverse()
+    prefix = next((p for p in order if os.path.isabs(p) and os.path.isfile(os.path.join(p, "bin", "mariadbd"))), None)
+    if not prefix:
+        raise RuntimeError("The full path in XIFO_MARIADB_PREFIX has no bin/mariadbd in it." if own else
+                           "The database programs (lib/mariadb-macos) are missing from this folder. "
+                           "Extract the whole Mac download again.")
     if os.path.realpath(mdb) == os.path.realpath(prefix):
         raise RuntimeError("Choose a private MariaDB data folder inside the kit.")
     return prefix
+
+
+def mark_bundled(mdb, made_with):
+    """After a new world's database was made: remember when the download's own database made it (mariadb_base)."""
+    if made_with == _bundled_mariadb():
+        Path(mdb, BUNDLED_MARK).write_text("Made by the database in lib/mariadb-macos. Keep this file.\n", encoding="ascii")
 
 
 def wine_path():

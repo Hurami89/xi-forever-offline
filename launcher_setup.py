@@ -415,8 +415,11 @@ def init_mariadb(mariadb_dir, root_password, port, run=subprocess.run, data=None
             [f"--password={root_password}"] if root_password else []) + [f"--port={port}"]
     else:   # Linux: root starts with no password; set_root_password() gives it one once the server runs
         base = no_space_path(mariadb_dir)          # (the script can't take paths with spaces)
-        cmd = mariadb_cmd(base, "mariadb-install-db") + [
-            f"--basedir={_db_base(base)}", f"--datadir={os.path.join(base, os.path.basename(data))}", "--auth-root-authentication-method=normal",
+        made_with = _db_base(mariadb_dir)          # Mac: the download's own database, or Homebrew's
+        programs = no_space_path(made_with) if IS_MAC else base
+        cmd = [mariadb_exe(base, "mariadb-install-db") if not IS_MAC else
+               os.path.join(programs, "bin", "mariadb-install-db"), "--no-defaults"] + [
+            f"--basedir={programs}", f"--datadir={os.path.join(base, os.path.basename(data))}", "--auth-root-authentication-method=normal",
             "--skip-test-db", "--loose-innodb-buffer-pool-size-max=2G"] + (["--user=root"] if _as_root() else [])   # (passed on to the server: see start_mariadb)
     result = run(cmd, capture_output=True, text=True, errors="replace", creationflags=NO_WINDOW,
                  **({} if IS_WINDOWS else {"env": mariadb_env(mariadb_dir), "cwd": base}))
@@ -432,6 +435,9 @@ def init_mariadb(mariadb_dir, root_password, port, run=subprocess.run, data=None
                 pass
         raise RuntimeError("mariadb-install-db failed" + saved + ": "
                            + (out if len(out) <= 700 else out[:350] + " ... " + out[-350:]))
+    if IS_MAC:
+        import launcher_macos
+        launcher_macos.mark_bundled(mariadb_dir, made_with)
     return "Database folder created."
 
 

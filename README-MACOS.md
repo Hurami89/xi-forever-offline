@@ -12,18 +12,22 @@ An account paired with the companion app cannot sign into the game. A phone runn
 
 ## First Mac test
 
-Use an Apple silicon Mac running macOS 15 or newer. Leave existing worlds alone. The preview uses Homebrew libraries and a separate, already updated copy of the player's SquareEnix folder with PlayOnlineViewer and FINAL FANTASY XI. The Mac launcher does not supply the game or Wine.
+Use an Apple silicon Mac running macOS 15 or newer. Leave existing worlds alone. The download has the server, its database and their libraries in it, and Homebrew is not needed. Use a separate, already updated copy of the player's SquareEnix folder with PlayOnlineViewer and FINAL FANTASY XI. The Mac launcher does not supply the game or Wine.
 
 1. On the [Mac download page](https://xiforever.com/#mac), save the Mac preview archive and its SHA-256 checksum in the same folder. GitHub provides the download without signing in.
-2. In Terminal, open that folder and run the first command below. Check for `OK` before continuing with the Homebrew command.
+2. In Terminal, open that folder and run the first command below. Check for `OK` before continuing with the second one, which unpacks it.
 
 ~~~sh
 shasum -a 256 -c SHA256SUMS-preview.txt
-brew install mariadb zeromq luajit openssl@3
+tar -xzf XI-Forever-Offline-*-macos-arm64-preview.tar.gz
 ~~~
 
-3. Extract the single preview tarball into an empty writable folder. Keep the default server directory in the wizard. The matching server is already inside. The launcher keeps its database under the kit's mariadb directory. Do not start a Homebrew database service for the kit. Set `XIFO_MARIADB_PREFIX` only for a nonstandard Homebrew prefix.
+3. Move the unpacked folder where you want to keep the game. Keep the default server directory in the wizard. The matching server is already inside. The launcher keeps its database under the kit's mariadb directory and runs it with the programs in `lib/mariadb-macos`. A world made with an older preview keeps using Homebrew's MariaDB while that is installed, so don't uninstall it for that world. Set `XIFO_MARIADB_PREFIX` only to test another MariaDB.
 4. Choose a client below. In setup select **Copy the game**, start a small world and keep the test account details for native sign-in. Avoid administrator privileges. These builds have no Developer ID notarization. Use a local build from reviewed source if macOS blocks downloaded executables.
+
+### vana-client (no Wine)
+
+Finish setup without Wine. On the Downloads page install **vana-client** and turn it on. PLAY then starts the world and that client, which has its own Apple silicon build. Ashita's plugins and some add-ons don't work in it. If it cannot start, the launcher falls back to Ashita, which needs Wine.
 
 ### Wine and Ashita
 

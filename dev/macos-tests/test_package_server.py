@@ -40,6 +40,22 @@ class ServerPackages(unittest.TestCase):
         }[command])
         git.start()
         self.addCleanup(git.stop)
+        import macos_bundle
+
+        def bundle(server, names, out):          # macos_bundle has its own tests
+            for name in names + ["lib/libexample.1.dylib", "licenses/example/LICENSE"]:
+                path = Path(out, name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"bundled")
+                path.chmod(0o755)
+            return ["libexample.1.dylib"]
+
+        staged = Path(scratch.name) / "staged"
+        staged.mkdir()
+        for patch in (mock.patch.object(macos_bundle, "server", side_effect=bundle),
+                      mock.patch.object(tempfile, "mkdtemp", return_value=str(staged))):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def build(self, platform=None, tag=None):
         args = [tag or self.tag, "--server", str(self.server), "--out", str(self.out)]
@@ -67,10 +83,12 @@ class ServerPackages(unittest.TestCase):
         target = self.verify_digest("macos-arm64.tar.gz", "SHA256SUMS-macos.txt")
         with tarfile.open(target) as archive:
             expected = pack.LINUX_PROGRAMS + ["settings/default/network.lua", "scripts/enum/job.codegen.lua",
-                                             "sql/test.sql", "navmeshes/fixture", "VERSION.txt"]
+                                             "sql/test.sql", "navmeshes/fixture", "VERSION.txt",
+                                             "lib/libexample.1.dylib", "licenses/example/LICENSE"]
             self.assertCountEqual(archive.getnames(), [self.root + name for name in expected])
             for program in pack.LINUX_PROGRAMS:
                 info = archive.getmember(self.root + program)
+                self.assertEqual(archive.extractfile(info).read(), b"bundled")
                 self.assertTrue(info.isfile())
                 if sys.platform != "win32":
                     self.assertTrue(info.mode & 0o111)

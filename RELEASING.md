@@ -94,8 +94,9 @@ files aren't there yet, and Windows players are not affected. Run it again by ha
 ## Experimental Mac builds
 
 Use **Publish update** as usual. The version tag starts **Apple preview** on GitHub Actions.
-The workflow builds the Apple silicon launcher and server from the paired tags. After the startup tests pass
-and the kit release is published, it attaches the two updater packages, a combined player download, its
+The workflow builds the Apple silicon launcher and server from the paired tags and puts the database and the
+Homebrew libraries they need inside (`macos_bundle.py`). It then unpacks the finished download on a Mac with Homebrew
+moved away and starts the database and all five servers. After these tests pass and the kit release is published, it attaches the two updater packages, a combined player download, its
 checksum and finally `SHA256SUMS-macos.txt`. Players with an older Mac preview can then accept the update.
 Test releases require **Get test builds**. The [Mac download page](https://xiforever.com/#mac) follows
 completed full releases and keeps a working preview available during a build.

@@ -1,7 +1,7 @@
 """Makes the prebuilt server package for players: xi-forever-offline-server-<version>-win64.zip + SHA256SUMS.txt
 (Windows), or xi-forever-offline-server-<version>-linux-x64.tar.gz + SHA256SUMS-linux.txt (Linux; built by the
 GitHub workflow .github/workflows/linux-release.yml in the server repo).
-The Apple silicon test build uses --platform macos and keeps Homebrew libraries external.
+The Apple silicon build uses --platform macos and puts the Homebrew libraries it needs in lib/ (macos_bundle.py).
 It writes xi-forever-offline-server-<version>-macos-arm64.tar.gz and SHA256SUMS-macos.txt.
 
 Run on the dev PC after building the server (Rebuild server.bat):
@@ -204,6 +204,11 @@ def main(argv):
     files, warnings = file_list(server, args.platform, lib)
     if args.platform == "macos":
         check_macos_programs(server)
+        import tempfile
+        import macos_bundle
+        staged = tempfile.mkdtemp(prefix="xifo-mac-")
+        print("Bundled libraries: " + ", ".join(macos_bundle.server(server, LINUX_PROGRAMS, staged)))
+        files = [f for f in files if f[1] not in LINUX_PROGRAMS] + walk(staged, staged)
     size = sum(os.path.getsize(p) for p, _ in files)
     for warning in warnings:
         print("WARNING:", warning)

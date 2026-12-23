@@ -7601,7 +7601,8 @@ class SetupWizard(tk.Tk):
 
     def page_folders_linux(self):
         self.clear("1. Where things are")
-        self.text("Apple silicon preview. See README-MACOS.md for Homebrew and Wine requirements. "
+        self.text("Apple silicon preview. The server and its database are in the download, and Homebrew isn't needed. "
+                  "vana-client (Downloads page, after setup) plays without Wine; Ashita needs Wine (README-MACOS.md). "
                   "XIFO_HOST64 selects XI on Anything for local play. Hub visits need Wine and Ashita." if IS_MAC else
                   "This sets up everything here: the game files, the game add-on loader (Ashita), Proton (runs the "
                   "Windows game on Linux), the game server and a small database. It takes a while and needs an internet "

@@ -85,6 +85,9 @@ jobs:
           python dev/apple-tests/audit_addons.py --json reports/Apple-Addons.json --markdown reports/Apple-Addons.md
           python dev/apple-tests/xia.py --mac-manifest --out reports/mac-manifest.json
           ./XI-Forever-Offline --run "$PWD/dev/apple-tests/wine_addons.py" --artifacts reports --out reports/mac-plan.json
+      - name: Put the database programs in the kit, so players need no Homebrew
+        run: python macos_bundle.py mariadb "$(brew --prefix mariadb)" lib/mariadb-macos
+
       - name: Package matching add-on checks for both fresh installs and in-app updates
         run: python package_kit.py "$SERVER_TAG" --platform macos --out dist/kit --mac-reports reports
       - uses: actions/upload-artifact@v4
@@ -195,6 +198,7 @@ jobs:
             otool -L server/xi_connect server/xi_world server/xi_search server/xi_profile server/xi_map
           } > dist/macos-build.txt
 
+      # The packaged programs with Homebrew's database. The job "standalone" below runs the whole download without Homebrew.
       - name: Start a fresh database and the five packaged servers and wait for the map
         run: |
           testdir=$(mktemp -d /tmp/xifo-mac.XXXXXXXX)
@@ -307,11 +311,42 @@ jobs:
           if-no-files-found: error
           path: dist/preview/*
 
+  standalone:
+    name: Run the download on a Mac without Homebrew
+    needs: [version, preview]
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      SERVER_TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: XI-Forever-Offline-Mac-Test-${{ needs.version.outputs.tag }}
+          path: download
+      - name: Unpack it as a player does and start the database and the five servers
+        shell: bash
+        run: |
+          (cd download && shasum -a 256 -c SHA256SUMS-preview.txt)
+          mkdir "$RUNNER_TEMP/a player"
+          tar -xzf download/XI-Forever-Offline-*-preview.tar.gz -C "$RUNNER_TEMP/a player"
+          cd "$RUNNER_TEMP/a player/XI Forever Offline Mac Preview $SERVER_TAG"
+          # Gone for this step only: anything still asking for Homebrew fails here, as it would on a player's Mac.
+          sudo mv /opt/homebrew /opt/homebrew-away
+          trap 'sudo mv /opt/homebrew-away /opt/homebrew' EXIT
+          for program in server/xi_* lib/mariadb-macos/bin/*; do
+            codesign --verify "$program" 2>/dev/null || head -c 2 "$program" | grep -q '#!' || { echo "Bad signature: $program"; exit 1; }
+          done
+          mkdir -p check/mariadb
+          env -i HOME="$HOME" USER="$USER" TMPDIR="$TMPDIR" LANG=en_US.UTF-8 PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+            ./XI-Forever-Offline --run "$PWD/dev/linux-tests/check_server_package.py" \
+            "$PWD/server" "$PWD/lib/mariadb-macos" "$PWD/check"
+          test -f check/mariadb/made-with-bundled-database
+
   publish-mac:
     name: Attach experimental Mac downloads
     # The Windows publisher creates this release. Never publish a branch or manual build.
     if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted && vars.XIFO_MAC_RELEASES != 'false'
-    needs: preview
+    needs: [preview, standalone]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     concurrency: mac-release-${{ github.ref }}

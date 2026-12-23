@@ -96,6 +96,16 @@ def linux_extras():
 
 
 
+def mac_database():
+    """Mac: lib/mariadb-macos, the database that macos_bundle.py copied out of Homebrew (not in git)."""
+    top = os.path.join(HERE, "lib", "mariadb-macos")
+    if not os.path.isfile(os.path.join(top, "bin", "mariadbd")):
+        raise SystemExit("lib/mariadb-macos is missing: run python macos_bundle.py mariadb "
+                         "\"$(brew --prefix mariadb)\" lib/mariadb-macos first.")
+    return sorted(os.path.relpath(os.path.join(root, name), HERE).replace(os.sep, "/")
+                  for root, _dirs, names in os.walk(top) for name in names)
+
+
 def write_file_sums(zip_path, out):
     """(2026-12-19) files-sha256.json beside SHA256SUMS.txt: the SHA-256 of every file in the zip (by its path inside
     the zip's top folder). The launcher then downloads only the files that changed since the player's version, each
@@ -133,6 +143,8 @@ def main(argv):
     files = [f for f in tracked() if os.path.isfile(os.path.join(HERE, *f.split("/")))]
     if args.platform == "linux":
         files += [f for f in linux_extras() if f not in files]
+    elif args.platform == "macos":
+        files += [f for f in mac_database() if f not in files]
     exe_name = EXE if args.platform == "windows" else LINUX_EXE
     exe = os.path.join(HERE, exe_name)
     if not os.path.isfile(exe):

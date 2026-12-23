@@ -24,6 +24,7 @@
 !/README.md
 !/README-MACOS.md
 !/launcher_macos.py
+!/macos_bundle.py
 !/CREDITS.md
 !/LICENSE
 !/config.example.json
