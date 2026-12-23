@@ -73,6 +73,10 @@ def zone(s):
 #ifdef XI_LOCAL_SERVER
 #error "The XIFO Hub client cannot embed a local world."
 #endif''')
+    # A New 3DS gives an app 124 MB. Upstream asks for 60 here and for 94 plus
+    # 27 of code with its offline server, which this client never carries.
+    s = replace(s, "u32 __ctru_heap_size = 20u << 20;\nu32 __ctru_linear_heap_size = 40u << 20;",
+                "u32 __ctru_heap_size = 28u << 20;\nu32 __ctru_linear_heap_size = 60u << 20;")
     # Restrict both the title path and the otherwise independent reconnect.
     s = block(s, "/* signs in again with the profile and character last used */",
               "/*\n * The zone's pack,", "static int net_start(void);\n\n")
