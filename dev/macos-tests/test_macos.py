@@ -185,6 +185,17 @@ class Setup(MacCase):
             os.environ.pop("XIFO_HOST64")
             mac.preflight(self.db)
             wine.assert_called_once()
+            wine.side_effect = RuntimeError("Install Wine")
+            said = Mock()
+            mac.preflight(self.db, said)        # setup goes on: vana-client plays without Wine
+            self.assertIn("vana-client", said.call_args.args[0])
+
+    def test_vana_client_switched_on_needs_no_wine(self):
+        import launcher_vana as vana
+        self.assertFalse(mac.without_wine(self.kit, {"game_client": "vana"}))      # not installed
+        fixture(Path(vana.exe(self.kit)))
+        self.assertTrue(mac.without_wine(self.kit, {"game_client": "vana"}))
+        self.assertFalse(mac.without_wine(self.kit, {}))                           # installed, switched off
 
     def test_server_architecture_and_version_before_setup(self):
         server = self.kit / "server"

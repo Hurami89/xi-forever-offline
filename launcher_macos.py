@@ -101,12 +101,22 @@ def wine_path():
                        "if it is outside Applications. See README-MACOS.md.")
 
 
-def preflight(mdb):
+def preflight(mdb, log=print):
     if platform.machine().lower() != "arm64":
         raise RuntimeError("This preview requires the native arm64 launcher on an Apple silicon Mac.")
     mariadb_base(mdb)
     if not native_host():
-        wine_path()
+        try:
+            wine_path()
+        except RuntimeError as problem:     # vana-client (launcher_vana.py) plays without Wine
+            log(f"No Wine found, so setup goes on without it. After setup, install vana-client on the Downloads page "
+                f"and turn it on: it runs on this Mac without Wine. Ashita and its plugins need Wine: {problem}")
+
+
+def without_wine(kit, cfg):
+    """vana-client has its own Apple silicon build. While it is switched on, PLAY and visits need no Wine."""
+    import launcher_vana
+    return launcher_vana.use(kit, cfg)
 
 
 def verify_server(server):

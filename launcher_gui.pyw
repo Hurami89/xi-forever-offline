@@ -6068,18 +6068,11 @@ class App(tk.Tk):
                                   and not getattr(self, "world_only", False) and launcher_macos.native_host())
         if self.native_client or (IS_MAC and getattr(self, "world_only", False) and not getattr(self, "pending_visit", None)):
             self.check()  # No Windows game environment is needed.
-        elif linux is not None and self.ashita:
-            self.say(f"Getting {WINE_NAME} ready...")
-            linux.prepare_prefix(HERE, cfg, log=self.say)
-            try:
-                if self.scripts is not None and linux.ensure_wine_plugins(self.scripts):
-                    self.say(f"Turned on Ashita's winefix plugin (smoother play under {WINE_NAME}).")
-                boot = os.path.join(self.ashita, "config", "boot", cfg.get("ashita_boot", core.DEFAULT_BOOT))
-                if bool(cfg.get("linux_sandbox")) != core.polplugin_on(boot, "sandbox"):
-                    linux.set_sandbox(boot, cfg, bool(cfg.get("linux_sandbox")))
-            except Exception as e:
-                self.say(f"Could not check the Ashita script for Linux ({e}).")
+        elif IS_MAC and launcher_macos.without_wine(HERE, cfg):
+            self.wine_later = True            # only if vana-client cannot start and Ashita takes over
             self.check()
+        elif linux is not None and self.ashita:
+            self.prepare_wine(cfg)
         elif self.ashita:                     # (2026-12-10, Volkaru) Windows: Ashita's Sandbox for the game we downloaded
             try:
                 import launcher_game as lg
@@ -6698,9 +6691,26 @@ class App(tk.Tk):
         except Exception as e:
             self.say(f"Could not read the game loader's log ({e}).")
 
+    def prepare_wine(self, cfg):
+        """Linux and Mac: the game's own Windows folder, and Ashita's scripts as Proton or Wine needs them."""
+        self.wine_later = False
+        self.say(f"Getting {WINE_NAME} ready...")
+        linux.prepare_prefix(HERE, cfg, log=self.say)
+        try:
+            if self.scripts is not None and linux.ensure_wine_plugins(self.scripts):
+                self.say(f"Turned on Ashita's winefix plugin (smoother play under {WINE_NAME}).")
+            boot = os.path.join(self.ashita, "config", "boot", cfg.get("ashita_boot", core.DEFAULT_BOOT))
+            if bool(cfg.get("linux_sandbox")) != core.polplugin_on(boot, "sandbox"):
+                linux.set_sandbox(boot, cfg, bool(cfg.get("linux_sandbox")))
+        except Exception as e:
+            self.say(f"Could not check the Ashita script for Linux ({e}).")
+        self.check()
+
     def launch_ashita_linux(self):
         """Linux: Ashita (and through it xiloader and the game) through Proton. Waits until the game has closed."""
         cfg = self.cfg
+        if getattr(self, "wine_later", False):   # Mac: vana-client was on, and could not start the game
+            self.prepare_wine(cfg)
         if self.graphics_tab is not None:
             try:
                 core.apply_graphics(self.boot_ini, self.graphics, self.cfg.get("ffxi_client_dir"))

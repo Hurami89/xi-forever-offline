@@ -1230,7 +1230,7 @@ def run_setup(kit, choices, tp, log=print, fetch=None, run=subprocess.run, popen
 
     if IS_MAC:
         import launcher_macos
-        launcher_macos.preflight(mdb)
+        launcher_macos.preflight(mdb, log)
         os.makedirs(mdb, mode=0o700, exist_ok=True)
         if valid_server(server):
             launcher_macos.verify_server(server)
