@@ -51,7 +51,7 @@ def main():
     if problems:
         for path, reason in problems.items():
             print(f"{path} - {reason}")
-        print("Prepare the main-set data from your own installation with the upstream builder.")
+        print("Make the data from your own game: Characters > Set up my 3DS in the launcher.")
         return 1
     print("Main-set startup files meet the minimum sizes. Contents and zone coverage were not checked.")
     return 0

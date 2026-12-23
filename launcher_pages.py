@@ -1289,7 +1289,11 @@ class CharactersPage(w.ScrollPage):
         w.button(bar, "Save for another PC...", lambda: self.call("carry_save"), primary=True).pack(side="left")
         w.button(bar, "Load from another PC...", lambda: self.call("carry_load")).pack(side="left", padx=8)
         carry.note("For 3DS, visit The Hub with this character. Use Co-op to renew a code or bring them home.", wrap=460)
-        w.button(carry.body, "Play on 3DS...", lambda: self.call("handheld_visit")).pack(anchor="w", pady=(3, 6))
+        bar = tk.Frame(carry.body, bg=PANEL)
+        bar.pack(fill="x", pady=(3, 6))
+        w.button(bar, "Play on 3DS...", lambda: self.call("handheld_visit")).pack(side="left")
+        if os.name == "nt":                         # (2026-12-22) the 3DS's data and the Hub's app, made and put on the SD card
+            w.button(bar, "Set up my 3DS...", self.set_up_3ds).pack(side="left", padx=8)
         carry.row("Do it automatically: load on PLAY, save on STOP", lambda parent: w.Switch(parent, coop.carry_auto, command=coop.carry_toggle))
         bar = tk.Frame(carry.body, bg=PANEL)
         bar.pack(fill="x", pady=(6, 2))
@@ -1409,6 +1413,10 @@ class CharactersPage(w.ScrollPage):
                 self.choice.set(names[0] if names else "")
 
         coop.job(work, done)
+
+    def set_up_3ds(self):
+        import launcher_3ds_gui
+        launcher_3ds_gui.open_window(self, self.app.cfg, G.HERE)
 
     def call(self, method):
         """Runs one of the Co-op page's own actions for the character picked here."""

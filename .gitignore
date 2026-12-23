@@ -18,6 +18,9 @@
 !/3ds/release/**/*.py
 !/3ds/release/**/*.md
 !/3ds/README.md
+# (2026-12-22) "Set up my 3DS": make_data.py runs the 3DS data makers from the launcher
+!/3ds/setup/
+!/3ds/setup/*.py
 
 # ---- project files ----
 !/.gitignore
@@ -42,6 +45,8 @@
 # (2026-12-13, alliances) the Squad tab's "Alliance plans" window, and the plan file it shares with the server (alliance_plans.lua)
 !/launcher_plans.py
 !/launcher_plans_gui.py
+!/launcher_3ds.py
+!/launcher_3ds_gui.py
 # (2026-12-15) gear changes from the XIFO app's Me tab: the files it shares with the server (app_gear.lua)
 !/launcher_app_gear.py
 # (2026-12-18) Gambits in the XIFO app: the launcher's part (the game's is app_gambits.lua)

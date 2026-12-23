@@ -15,7 +15,7 @@ Close both programs and back up your homebrew SD card. Extract the selected ZIP 
 
 **Hub client** opens an offline controls tour without data packs. Hold Y during launch to revisit the tour. Online registration, play, visiting, orders and Gambits require a compatible Hub service. Wait for the operator to enable it before attempting live play. This preview includes no game data or local world.
 
-Use the [reviewed Windows data builder](https://github.com/hasanzainul10/xi-on-3dswitch/blob/7ab333dee0f0237de29c8ef7bb45353bb48e1b91/tools/setup_3ds.py) on your own game installation. Prepare the main set with zone packs in a separate folder with offline mode off. Keep the Hub executable and merge the prepared data into `3ds/xizone` and `3ds/xinet`. Preserve existing credentials and player files. A data format change may require fresh packs.
+Use **Characters > Set up my 3DS** in the Windows launcher. It makes the main set with zone packs from your own game, then merges `3ds/xizone` and `3ds/xinet` into the card and leaves credentials and player files alone. When `REVISION` in [apply.py](../game/apply.py) moves to a newer client, move the `data` source in `launcher_3ds.py` with it (its test compares them), and players make fresh data.
 
 **Companion** runs Weather, Guide, Fishing and Ventures without game packs. Fishing and Ventures are local practice with SD journals. They award no live items or XP. Pairing needs a compatible Armory service. Keep pairing codes and roster snapshots private.
 
