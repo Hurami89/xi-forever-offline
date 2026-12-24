@@ -10,6 +10,8 @@ call that only a newer Android has cannot slip in unnoticed (the few that are th
 """
 import argparse
 import base64
+import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -17,7 +19,9 @@ import sys
 import tempfile
 import types
 import unittest
+import unittest.mock
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -77,6 +81,12 @@ class Overlay(unittest.TestCase):
         # the game's files come from the project's own release, over a secure address
         self.assertIn('GAMEFILES_ORIGIN = "https://github.com";', config)
         self.assertIn('GAMEFILES_REPO = "Hurami89/xi-forever-gamefiles";', config)
+        # Ashita's own files come from Ashita's page, by commit, and must add up to the number worked out here
+        self.assertIn('ASHITA_ORIGIN = "https://codeload.github.com";', config)
+        self.assertIn('ASHITA_REPO = "AshitaXI/Ashita-v4beta";', config)
+        self.assertIn(f'ASHITA_REF = "{apply.ASHITA["ref"]}";', config)
+        self.assertIn(f'ASHITA_DIGEST = "{apply.ASHITA["digest"]}";', config)
+        self.assertRegex(config, r"ASHITA_BYTES = [1-9][0-9]{6,7}L;")
         # nothing of the tests goes into the app
         self.assertEqual(sorted(p.name for p in package.iterdir()), sorted(apply.JAVA + ("Config.java",)))
         self.assertFalse((self.root / apply.MAIN / "java/android").exists())
@@ -101,6 +111,27 @@ class Overlay(unittest.TestCase):
         # the fonts travel with their license (SIL Open Font License), shown with the others
         for name in ("Cinzel-font.txt", "Selawik-font.txt"):
             self.assertIn("SIL OPEN FONT LICENSE", (assets / "licenses" / name).read_text("utf-8"), name)
+        # XI: Forever Offline's own add-ons: the kit's files, and the list of them that the app reads
+        packed = assets / "xifo/addons"
+        index = json.loads((packed / "index.json").read_text("utf-8"))
+        self.assertEqual([row["name"] for row in index["addons"]], list(apply.ADDONS_ON + apply.ADDONS_OFF))
+        self.assertEqual([row["name"] for row in index["addons"] if row["start"]], list(apply.ADDONS_ON))
+        listed = {"index.json"}
+        for row in index["addons"]:
+            self.assertTrue(any(e["path"].lower() == row["name"].lower() + ".lua" for e in row["files"]), row["name"])
+            for entry in row["files"]:
+                data = (packed / row["name"] / entry["path"]).read_bytes()
+                self.assertEqual(data, (apply.KIT / "addons-src" / row["name"] / entry["path"]).read_bytes())
+                self.assertEqual((len(data), hashlib.sha256(data).hexdigest()), (entry["size"], entry["sha256"]))
+                listed.add(f'{row["name"]}/{entry["path"]}')
+        self.assertEqual({p.relative_to(packed).as_posix() for p in packed.rglob("*") if p.is_file()}, listed)
+        self.assertGreater(len(listed), 80)
+        # the Squads menu with its Orders bar, Gambits and the Trove are among them; nothing of Ashita's is
+        for needed in ("servermenu/servermenu.lua", "servermenu/squadplan_orders.lua", "Gambits/Gambits.lua",
+                       "XITrove/XITrove.lua"):
+            self.assertIn(needed, listed)
+        self.assertFalse([name for name in listed if name.lower().startswith("libs/") or name.lower().endswith(".dll")])
+        self.assertIn('getAssets().open("xifo/addons/" + name)', pages)
         self.assertIn("XIFO Hub can read", (self.root / apply.ACTIVITY).read_text())
         # the licenses the app shows: the client's, ours, and the libraries'
         licenses = self.root / apply.MAIN / "assets/licenses"
@@ -138,6 +169,98 @@ class Overlay(unittest.TestCase):
         self.assertGreater(sizes[0][0], sizes[0][1])
         self.assertLess(sizes[1][0], sizes[1][1])
         self.assertEqual(sizes[0][1], sizes[1][1])
+
+    def test_addons_are_whole(self):
+        """What goes into the app as an add-on is what the kit holds, and a kit that cannot give it is not built from."""
+        kit = self.work / "kit"
+        for name in apply.ADDONS_ON + apply.ADDONS_OFF:
+            shutil.copytree(apply.KIT / "addons-src" / name, kit / "addons-src" / name)
+        packed = apply.addons(kit)
+        self.assertEqual(packed, apply.addons())
+        names = [name.lower() for name in apply.ADDONS_ON + apply.ADDONS_OFF]
+        self.assertEqual(len(names), len(set(names)))
+        # the add-ons that need the launcher or a PC program beside the game stay on the PC
+        for elsewhere in ("autologin", "discordpresence", "dlss5", "followme", "stinkshell", "vanasync", "venture",
+                          "worldmonitor", "journal-era", "crystalboy", "libs"):
+            self.assertNotIn(elsewhere, names)
+        # left out as the launcher leaves them out: backups; and what a PC leaves lying about
+        (kit / "addons-src/Gambits/Gambits.lua.before-test").write_text("old")
+        (kit / "addons-src/Gambits/notes.bak").write_text("old")
+        (kit / "addons-src/Gambits/.DS_Store").write_text("x")
+        (kit / "addons-src/Gambits/.git").mkdir()
+        (kit / "addons-src/Gambits/.git/config").write_text("x")
+        self.assertEqual(apply.addons(kit), packed)
+        # a file that cannot go onto a phone stops the build
+        for rel, data in (("Gambits/core.dll", b"MZ"), ("Gambits/tool.EXE", b"MZ"), ("XITrove/odd:name.lua", b"x"),
+                          ("XITrove/trailing /x.lua", b"x"), ("weather/caf\u00e9.lua", b"x")):
+            path = kit / "addons-src" / rel
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(data)
+            with self.assertRaises(ValueError, msg=rel):
+                apply.addons(kit)
+            path.unlink()
+            if path.parent.name == "trailing ":
+                path.parent.rmdir()
+        self.assertEqual(apply.addons(kit), packed)
+        # an add-on without its main file is not one; its main file in other capitals is found, as the game finds it
+        main = kit / "addons-src/squadpass/squadpass.lua"
+        main.rename(main.with_name("SquadPass.LUA"))
+        self.assertIn("xifo/addons/squadpass/SquadPass.LUA", apply.addons(kit))
+        main.with_name("SquadPass.LUA").unlink()
+        with self.assertRaises(ValueError):
+            apply.addons(kit)
+        shutil.rmtree(kit / "addons-src/squadpass")
+        with self.assertRaises(ValueError):
+            apply.addons(kit)
+
+    def test_ashita_files(self):
+        """What the files the app takes from Ashita's archive add up to: only those count, however they are packed."""
+        def pack(path, files, top="Ashita-v4beta-abc/", how=zipfile.ZIP_DEFLATED):
+            with zipfile.ZipFile(path, "w", how) as packed:
+                for rel, data in files:
+                    packed.writestr(top + rel if top else rel, data)
+            return path
+
+        taken = [("addons/libs/common.lua", b"a"), ("addons/fps/fps.lua", b"b"), ("addons/fps/sounds/a b.wav", b"w"),
+                 ("config/ashita/ashita.offsets.ini", b"c"), ("LICENSE.md", b"d"), ("LICENSE - GPLv3.md", b"e")]
+        left = [("Ashita.dll", b"MZ"), ("Ashita-cli.exe", b"MZ"), ("plugins/Addons.dll", b"MZ"), ("README.md", b"r"),
+                ("addons/libs/socket/ssl.DLL", b"MZ"), ("addons/.vscode/settings.json", b"{}"),
+                ("scripts/default.txt", b"s"), ("docs/x.md", b"x"), ("LICENSE-other.md", b"x")]
+        for rel, _data in taken:
+            self.assertTrue(apply.ashita_takes(rel) and apply.safe_path(rel), rel)
+        for rel, _data in left:
+            self.assertFalse(apply.ashita_takes(rel), rel)
+        digest, count = apply.ashita_digest(pack(self.work / "one.zip", taken + left))
+        self.assertEqual(count, len(taken))
+        lines = "".join(f"{rel}\t{hashlib.sha256(data).hexdigest()}\n" for rel, data in sorted(taken))
+        self.assertEqual(digest, hashlib.sha256(lines.encode("ascii")).hexdigest())
+        # the same files in another order, under another folder, packed another way, with other files beside them
+        other = list(reversed(taken)) + [("Ashita.dll", b"another build"), ("plugins/New.dll", b"MZ")]
+        self.assertEqual(apply.ashita_digest(pack(self.work / "two.zip", other, "Other-top/", zipfile.ZIP_STORED)),
+                         (digest, count))
+        # a changed, missing or extra file among those it takes is another number
+        for files in (taken[:-1], taken + [("addons/new/new.lua", b"n")], [(taken[0][0], b"A")] + taken[1:],
+                      [("addons/libs/Common.lua", b"a")] + taken[1:]):
+            self.assertNotEqual(apply.ashita_digest(pack(self.work / "three.zip", files))[0], digest)
+        # archives that are not laid out as GitHub's, or hold a name that cannot go onto a phone, are refused
+        for files, top in (([("loose.lua", b"x")] + [("T/" + rel, data) for rel, data in taken], ""),
+                           ([("T/" + taken[0][0], b"a"), ("U/" + taken[1][0], b"b")], ""),
+                           ([("addons/a\\b.lua", b"x")], "T/"), ([("addons/a:b.lua", b"x")], "T/"),
+                           ([("addons/x /y.lua", b"x")], "T/"), ([("addons/caf\u00e9/x.lua", b"x")], "T/"),
+                           (left, "T/"), ([], "T/")):
+            with self.assertRaises(ValueError, msg=str(files)[:60]):
+                apply.ashita_digest(pack(self.work / "bad.zip", files, top))
+        # the app is told a commit and a count, never a branch
+        with self.assertRaises(ValueError):
+            with unittest.mock.patch.dict(apply.ASHITA, ref="main"):
+                apply.settings({})
+        with self.assertRaises(ValueError):
+            with unittest.mock.patch.dict(apply.ASHITA, digest="0" * 63):
+                apply.settings({})
+        with self.assertRaises(ValueError):
+            with unittest.mock.patch.dict(apply.ASHITA, origin="http://codeload.github.com"):
+                apply.settings({})
+        self.assertEqual(apply.settings({})["ashita"], apply.ASHITA)
 
     def test_manifest(self):
         apply.apply(self.root, HUB)

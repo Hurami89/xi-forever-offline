@@ -12,7 +12,6 @@ import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.io.Reader;
 import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -41,7 +40,6 @@ final class GameFiles {
     static final String GAME_DIR = "FINAL FANTASY XI", VIEWER_DIR = "PlayOnlineViewer";
     /* in the folder holding both: the release that was put in, written last */
     static final String MARKER = "xifo-gamefiles.txt";
-    private static final String AGENT = "XI-Forever-Offline-Android";
     private static final long MANIFEST_MOST = 64L << 20, SPARE = 256L << 20;
     private static final int TRIES = 6;
 
@@ -235,34 +233,8 @@ final class GameFiles {
         }
     }
 
-    /* One GET that follows redirects itself, so a Range header reaches the file's real address. */
     private HttpURLConnection open(String address, long from) throws IOException {
-        boolean local = origin.startsWith("http://127.0.0.1:");
-        for (int hop = 0; hop < 6; hop++) {
-            URL url = new URL(address);
-            if (!"https".equals(url.getProtocol()) && !(local && "127.0.0.1".equals(url.getHost())))
-                throw new IOException("Not a secure address");
-            HttpURLConnection c = (HttpURLConnection) url.openConnection();
-            c.setInstanceFollowRedirects(false);
-            c.setConnectTimeout(20000);
-            c.setReadTimeout(60000);
-            c.setUseCaches(false);
-            c.setRequestProperty("User-Agent", AGENT);
-            c.setRequestProperty("Accept-Encoding", "identity");
-            if (from > 0)
-                c.setRequestProperty("Range", "bytes=" + from + "-");
-            int status = c.getResponseCode();
-            if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
-                String next = c.getHeaderField("Location");
-                c.disconnect();
-                if (next == null)
-                    throw new IOException("Redirect without an address");
-                address = new URL(url, next).toString();
-                continue;
-            }
-            return c;
-        }
-        throw new IOException("Too many redirects");
+        return Fetch.get(address, from, Fetch.local(origin));
     }
 
     /* The current list from the project's release. */

@@ -2,21 +2,29 @@ package com.xiforever.game;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 /*
  * The app's own logic, run on a PC against the stand-ins in fake_hub.py.
  * run_tests.py starts them and passes where they are:
- *   Tests <work folder> <door port> <door pin> <other door port> <files port>
+ *   Tests <work folder> <door port> <door pin> <other door port> <files port> <the app's add-ons>
+ *         <a later app's add-ons> <the stand-in Ashita archive's commit> <what its files add up to>
+ *         [the project's real list of game files]
  * Nothing here needs Android, a phone or the game.
  */
 public final class Tests {
@@ -630,6 +638,424 @@ public final class Tests {
     }
 
     /* The project's real list, when run_tests.py was given one: every path has a place on the phone. */
+    // ----- Addons -----
+    private static final String ZEROS = new String(new char[64]).replace('\0', '0');
+    private static final String REPO = "AshitaXI/Ashita-v4beta";
+
+    private static Addons.Source from(final File folder) {
+        return new Addons.Source() {
+            @Override
+            public InputStream open(String name) throws IOException {
+                return new FileInputStream(new File(folder, name));
+            }
+        };
+    }
+
+    private static String text(File f) throws IOException {
+        return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+    }
+
+    private static void put(File f, String text) throws IOException {
+        f.getParentFile().mkdirs();
+        Files.write(f.toPath(), text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String sha(byte[] data) throws Exception {
+        StringBuilder b = new StringBuilder();
+        for (byte x : java.security.MessageDigest.getInstance("SHA-256").digest(data))
+            b.append(String.format("%02x", x & 0xff));
+        return b.toString();
+    }
+
+    /* The app's list of one add-on named `name`, with these files as path, size, SHA-256. */
+    private static String listOf(String name, String... files) {
+        StringBuilder all = new StringBuilder("{\"format\":1,\"addons\":[{\"name\":" + Json.quote(name)
+                + ",\"start\":true,\"files\":[");
+        for (int i = 0; i < files.length; i += 3)
+            all.append(i > 0 ? "," : "").append("{\"path\":").append(Json.quote(files[i])).append(",\"size\":")
+                    .append(files[i + 1]).append(",\"sha256\":\"").append(files[i + 2]).append("\"}");
+        return all.append("]}]}").toString();
+    }
+
+    /*
+     * An archive as GitHub would never send one, put where the stand-in host serves it as <repository> at
+     * <commit>. Each entry is its whole name and its text. Returns what the files the app takes add up to, so
+     * a refusal is the path's doing and not the count's.
+     */
+    private static String archive(File release, String repository, String commit, String... entries) throws Exception {
+        Map<String, String> sums = new HashMap<>();
+        File file = new File(release, repository + "-" + commit + ".zip");
+        try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(file))) {
+            for (int i = 0; i < entries.length; i += 2) {
+                byte[] data = entries[i + 1].getBytes(StandardCharsets.UTF_8);
+                zip.putNextEntry(new ZipEntry(entries[i]));
+                zip.write(data);
+                zip.closeEntry();
+                int cut = entries[i].indexOf('/');
+                String rel = cut < 0 ? entries[i] : entries[i].substring(cut + 1);
+                if (!rel.isEmpty() && Addons.taken(rel))
+                    sums.put(rel, sha(data));
+            }
+        }
+        return Addons.total(sums);
+    }
+
+    /* Whether anything under a folder is named so. */
+    private static boolean holds(File folder, String name) {
+        File[] inside = folder.listFiles();
+        if (inside != null)
+            for (File f : inside)
+                if (f.getName().equals(name) || (f.isDirectory() && holds(f, name)))
+                    return true;
+        return false;
+    }
+
+    private static void said(String part, Risky r, String what) throws Exception {
+        try {
+            r.run();
+        } catch (IOException e) {
+            ok(String.valueOf(e.getMessage()).contains(part), what + ": said " + e.getMessage());
+            return;
+        }
+        throw new AssertionError(what + ": went through");
+    }
+
+    private static void addons(final File work, int port, File packed, File later, final String ref,
+            final String digest) throws Exception {
+        final String origin = "http://127.0.0.1:" + port;
+        Addons.retryPause = 20;
+
+        // 1. the app's own list of add-ons, as apply.py packs them from the kit
+        List<Addons.Pack> packs;
+        try (Reader r = new BufferedReader(new InputStreamReader(new FileInputStream(new File(packed, Addons.INDEX)),
+                StandardCharsets.UTF_8))) {
+            packs = Addons.read(r);
+        }
+        List<String> starting = new ArrayList<>(), waiting = new ArrayList<>();
+        int files = 0;
+        for (Addons.Pack p : packs) {
+            (p.start ? starting : waiting).add(p.name);
+            ok(Addons.name(p.name) && HubHttp.hex(p.digest, 64), p.name + " is an add-on the game's host can list");
+            boolean main = false;
+            for (Addons.Entry e : p.files) {
+                File f = new File(packed, p.name + "/" + e.path);
+                ok(f.isFile() && f.length() == e.size, p.name + "/" + e.path + " is packed");
+                main |= e.path.equalsIgnoreCase(p.name + ".lua");
+                files++;
+            }
+            ok(main, p.name + " has its main file");
+        }
+        same(Arrays.asList("Gambits", "servermenu", "XITrove", "squadpass", "hcicons"), starting,
+                "the add-ons that start with the game, in the order they load");
+        same(Arrays.asList("squadexp", "squadtrade", "squadpanel", "autobox", "autora", "weather", "craftzilla"), waiting,
+                "the add-ons that are there, switched off");
+        ok(files >= 80, "their files: " + files);
+        // a list that is not in order is not used
+        same(1, Addons.read(new StringReader(listOf("a", "a.lua", "1", ZEROS))).size(), "a list in order");
+        same(1, Addons.read(new StringReader(listOf("a", "icons/x.png", "0", ZEROS, "A.LUA", "1", ZEROS))).size(),
+                "a main file in other capitals, and an empty file");
+        String[] bad = {listOf("a", "b.lua", "1", ZEROS), listOf("libs", "libs.lua", "1", ZEROS),
+                listOf("a b", "a b.lua", "1", ZEROS), listOf("../a", "a.lua", "1", ZEROS), listOf("", ".lua", "1", ZEROS),
+                listOf("a", "a.lua", "1", ZEROS, "../b.lua", "1", ZEROS), listOf("a", "a.lua", "1", ZEROS, "x/../b.lua", "1", ZEROS),
+                listOf("a", "a.lua", "1", ZEROS, ".hidden/b.lua", "1", ZEROS), listOf("a", "a.lua", "1", ZEROS, "/b.lua", "1", ZEROS),
+                listOf("a", "a.lua", "1", ZEROS, "C:/b.lua", "1", ZEROS), listOf("a", "a.lua", "1", ZEROS, "x\\b.lua", "1", ZEROS),
+                listOf("a", "a.lua", "1", ZEROS, "b.dll", "1", ZEROS), listOf("a", "a.lua", "1", ZEROS, "b.EXE", "1", ZEROS),
+                listOf("a", "a.lua", "1", ZEROS, "A.lua", "1", ZEROS), listOf("a", "a.lua", "1", ZEROS, "xifo-packed.txt", "1", ZEROS),
+                listOf("a", "a.lua", "-1", ZEROS), listOf("a", "a.lua", "99999999999", ZEROS), listOf("a", "a.lua", "1.5", ZEROS),
+                listOf("a", "a.lua", "1", ZEROS.substring(1)), listOf("a", "a.lua", "1", ZEROS.replace('0', 'g')),
+                listOf("a"), "[]", "{\"format\":2,\"addons\":[]}", "{\"format\":1}", "not a list",
+                "{\"format\":1,\"addons\":[" + listOf("a", "a.lua", "1", ZEROS).substring(22, listOf("a", "a.lua", "1", ZEROS).length() - 2)
+                        + "," + listOf("A", "A.lua", "1", ZEROS).substring(22)};
+        for (final String list : bad)
+            fails(new Risky() {
+                @Override
+                public void run() throws Exception {
+                    Addons.read(new StringReader(list));
+                }
+            }, "a list out of order is refused: " + list);
+        // an app without add-ons, or with a list it cannot read, has none
+        ok(!new Addons(work, from(new File(work, "no-such-folder")), origin, REPO, ref, digest, 1).packed(), "no add-ons");
+        put(new File(work, "addons-odd/index.json"), bad[0]);
+        ok(!new Addons(work, from(new File(work, "addons-odd")), origin, REPO, ref, digest, 1).packed(), "none it can use");
+        // what the app is told about Ashita's archive must be a repository, a commit and a count
+        for (final String[] odd : new String[][] {{"AshitaXI", ref, digest}, {"AshitaXI/a b", ref, digest},
+                {REPO, "main", digest}, {REPO, ref.substring(1), digest}, {REPO, ref, digest.substring(2)}, {REPO, ref, ""}})
+            fails(new Risky() {
+                @Override
+                public void run() {
+                    new Addons(work, from(work), origin, odd[0], odd[1], odd[2], 1);
+                }
+            }, "not a pinned archive: " + Arrays.toString(odd));
+
+        // 2. a fresh phone: nothing is switched on, and the app's add-ons wait for Ashita's files
+        final File base = new File(work, "addons-phone"), data = new File(base, "data"), ashita = new File(data, "ashita");
+        final File cfg = new File(data, "addons.cfg"), modern = new File(data, "modern.cfg");
+        final Addons a = new Addons(base, from(packed), origin, REPO, ref, digest, 1000);
+        same("http://127.0.0.1:" + port + "/AshitaXI/Ashita-v4beta/zip/" + ref, a.archiveUrl(), "where Ashita's archive is");
+        ok(a.packed() && !a.ready() && !a.playing(), "a fresh phone has no add-ons in play");
+        same("not set up", a.state(), "and says so");
+        said("Ashita's files are not on this phone yet.", new Risky() {
+            @Override
+            public void run() throws Exception {
+                a.sync(2f);
+            }
+        }, "the app's add-ons are not put in before Ashita's files");
+        ok(!data.exists() && a.list().isEmpty() && a.switches().names().isEmpty(), "and nothing is written");
+
+        // 3. Ashita's files, over a line that drops once
+        Watch w = new Watch();
+        a.fetch(w);
+        ok(a.ready() && a.playing(), "Ashita's files are in place");
+        same("on", a.state(), "and add-ons are on");
+        ok(w.said.contains("Connection lost. Trying again..."), "the player was told about the bad line: " + w.said);
+        same(Arrays.asList("Downloading Ashita's files...", "Checking Ashita's files...", "Putting Ashita's files in place..."),
+                Arrays.asList(w.said.get(0), w.said.get(w.said.size() - 2), w.said.get(w.said.size() - 1)), "what the player is told");
+        ok(w.done > 1000 && w.total == w.done, "progress reached the end: " + w.done + " of " + w.total);
+        for (String there : new String[] {"addons/libs/common.lua", "addons/libs/socket/http.lua", "addons/fps/fps.lua",
+                "addons/tParty/tparty.lua", "addons/blucheck/data/spells.json", "addons/broken/readme.txt",
+                "config/ashita/ashita.offsets.ini", "config/boot/example.ini", "LICENSE.md", "LICENSE - GPLv3.md",
+                "LICENSE - LGPLv3.md"})
+            ok(new File(ashita, there).isFile(), there + " is on the phone");
+        for (String left : new String[] {"ssl.dll", "Ashita.dll", "Ashita-cli.exe", "Addons.dll", ".vscode", "plugins",
+                "scripts", "README.md", "ashita.zip", "downloads"})
+            ok(!holds(base, left), left + " is not put on the phone");
+        ok(!cfg.exists(), "fetching Ashita's files alone switches nothing on");
+        same(ref + " " + digest, lines(new File(ashita, "xifo-ashita.txt")).get(0), "what was fetched is written down");
+
+        // 4. before the game starts: the app's own add-ons beside them, and every add-on in the game's own file
+        a.sync(2f);
+        for (Addons.Pack p : packs)
+            for (Addons.Entry e : p.files)
+                same(e.sha256, sha(new File(ashita, "addons/" + p.name + "/" + e.path)), p.name + "/" + e.path + " on the phone");
+        List<String> kept = lines(cfg);
+        ok(kept.get(0).startsWith("# Config > Addons:"), "the file starts as the game writes it");
+        same(Arrays.asList("Gambits = on", "servermenu = on", "XITrove = on", "squadpass = on", "hcicons = on",
+                "squadexp = off", "squadtrade = off", "squadpanel = off", "autobox = off", "autora = off", "weather = off",
+                "craftzilla = off", "blucheck = off", "chatfix = off", "distance = off", "fps = off", "tParty = off"),
+                kept.subList(1, kept.size()), "the app's own in the order they load, then Ashita's, all off");
+        same("addon_scale=2\n", text(modern), "add-on windows start at a size for a phone");
+        // a second time nothing is written again
+        ok(cfg.setLastModified(1700000000000L) && new File(ashita, "addons/Gambits/xifo-packed.txt").setLastModified(1700000000000L)
+                && modern.setLastModified(1700000000000L), "old dates");
+        a.sync(3f);
+        ok(cfg.lastModified() == 1700000000000L && modern.lastModified() == 1700000000000L
+                && new File(ashita, "addons/Gambits/xifo-packed.txt").lastModified() == 1700000000000L,
+                "nothing is written when everything is in place");
+        same("addon_scale=2\n", text(modern), "and a size once set is the player's");
+        // the game's own settings beside it stay as they are
+        put(modern, "fps_divisor=1\nui_aspect=0\n");
+        a.sync(1.75f);
+        same("fps_divisor=1\nui_aspect=0\naddon_scale=1.75\n", text(modern), "the size is added to the game's own settings");
+        put(modern, "fps_divisor=1\naddon_scale=3\nhide=0");
+        a.sync(1f);
+        same("fps_divisor=1\naddon_scale=3\nhide=0", text(modern), "and never changed once it is there");
+
+        // 5. the player's choices stay
+        Addons.Switches s = a.switches();
+        ok(s.on("gambits") && s.on("GAMBITS") && !s.on("fps") && s.knows("FPS") && !s.knows("nothing"), "names in any capitals");
+        s.set("Gambits", false);
+        s.set("fps", true);
+        a.keep(s);
+        a.sync(2f);
+        s = a.switches();
+        ok(!s.on("Gambits") && s.on("fps") && s.on("servermenu"), "a later start keeps what the player switched");
+        same("Gambits", s.names().get(0), "and the order they load in");
+        // the file as a player or the game may leave it: other spacing and capitals, 1 for on, notes, lines that are none
+        put(cfg, "# a note\r\nGambits = OFF\r\nservermenu=1\r\n  XITrove  =  On  \r\nnot a line\r\n = on\r\nhcicons = maybe\r\n#fps = on\r\n");
+        s = a.switches();
+        ok(!s.on("Gambits") && s.on("servermenu") && s.on("xitrove") && !s.on("hcicons") && s.knows("hcicons")
+                && !s.knows("fps") && !s.knows("not a line"), "the game's own file is read as the game reads it");
+        same(Arrays.asList("Gambits", "servermenu", "XITrove", "hcicons"), s.names(), "in its order");
+        a.sync(2f);
+        s = a.switches();
+        ok(s.knows("squadpass") && !s.on("squadpass") && s.knows("fps") && !s.on("fps") && s.on("servermenu"),
+                "an add-on whose line was taken out is known again, and off: it is switched on only once");
+
+        // 6. a later app: its add-ons take the older ones' place, and what an add-on keeps in its folder stays
+        put(new File(ashita, "addons/Gambits/kept-by-the-add-on.txt"), "its own");
+        new Addons(base, from(later), origin, REPO, ref, digest, 1000).sync(2f);
+        ok(text(new File(ashita, "addons/squadpass/squadpass.lua")).endsWith("-- a later version\n"), "a changed add-on is the new one");
+        ok(new File(ashita, "addons/Gambits/later.lua").isFile() && !new File(ashita, "addons/Gambits/README.md").exists(),
+                "a new file is there and one the later app dropped is gone");
+        ok(new File(ashita, "addons/Gambits/kept-by-the-add-on.txt").isFile(), "the add-on's own file stays");
+        ok(!a.switches().on("Gambits") && a.switches().on("servermenu"), "and the switches are the player's");
+        a.sync(2f);                                        // and back
+        ok(!new File(ashita, "addons/Gambits/later.lua").exists() && new File(ashita, "addons/Gambits/README.md").isFile()
+                && !text(new File(ashita, "addons/squadpass/squadpass.lua")).contains("a later version"), "this app's again");
+        // a file changed on the phone is put right; a damaged copy inside the app is not put on the phone
+        File pass = new File(ashita, "addons/squadpass/squadpass.lua");
+        final String good = sha(pass);
+        put(pass, "broken");
+        a.sync(2f);
+        same(good, sha(pass), "a file that is not the packed one is replaced");
+        final File hurt = new File(work, "addon-assets-hurt");
+        for (Addons.Pack p : packs)
+            for (Addons.Entry e : p.files) {
+                File to = new File(hurt, p.name + "/" + e.path);
+                to.getParentFile().mkdirs();
+                Files.copy(new File(packed, p.name + "/" + e.path).toPath(), to.toPath());
+            }
+        Files.copy(new File(packed, Addons.INDEX).toPath(), new File(hurt, Addons.INDEX).toPath());
+        byte[] changed = Files.readAllBytes(new File(hurt, "squadpass/squadpass.lua").toPath());
+        changed[changed.length / 2] ^= 1;
+        Files.write(new File(hurt, "squadpass/squadpass.lua").toPath(), changed);
+        ok(new File(ashita, "addons/squadpass/xifo-packed.txt").delete(), "as if it had never been put in");
+        said("damaged", new Risky() {
+            @Override
+            public void run() throws Exception {
+                new Addons(base, from(hurt), origin, REPO, ref, digest, 1000).sync(2f);
+            }
+        }, "a damaged add-on inside the app is not used");
+        same(good, sha(pass), "and the one on the phone is left as it was");
+        ok(!holds(base, "squadpass.lua.xifo-part"), "with nothing half written beside it");
+        a.sync(2f);
+
+        // 7. what the page lists
+        put(new File(ashita, "addons/mine/Mine.lua"), "addon.name = 'mine'\naddon.version = \"0.1\"\naddon.desc = 'It\\'s mine, \"all\" of it.'\n");
+        put(new File(ashita, "addons/bad name/bad name.lua"), "addon.desc = 'never listed'\n");
+        put(new File(ashita, "addons/empty/readme.txt"), "no main file");
+        List<Addons.Info> all = a.list();
+        Map<String, Addons.Info> by = new HashMap<>();
+        List<String> order = new ArrayList<>();
+        for (Addons.Info i : all) {
+            ok(by.put(i.name, i) == null, i.name + " is listed once");
+            order.add(i.name);
+        }
+        same(Arrays.asList("Gambits", "servermenu", "XITrove", "squadpass", "hcicons", "squadexp", "squadtrade", "squadpanel",
+                "autobox", "autora", "weather", "craftzilla", "blucheck", "chatfix", "distance", "fps", "mine", "tParty"), order,
+                "the app's own first, then the rest by name");
+        for (int i = 0; i < 12; i++) {
+            same(Addons.OWN, all.get(i).origin, order.get(i) + " is XI: Forever Offline's");
+            ok(!all.get(i).version.isEmpty() && all.get(i).about.length() > 20 && all.get(i).warning == null,
+                    order.get(i) + " says what it is: " + all.get(i).version + ", " + all.get(i).about);
+        }
+        ok(by.get("servermenu").about.startsWith("The XI: Forever Offline menu"), "the Squads menu's own words, far into its file");
+        same("Squad mates' names, jobs and EXP bars in a small movable, resizable box.", by.get("squadexp").about,
+                "a description with a quoted mark in it");
+        same(Addons.ASHITA, by.get("fps").origin, "fps is Ashita's");
+        same("1.1", by.get("fps").version, "its version");
+        same("atom0s", by.get("fps").author, "its author");
+        same("Displays the current game FPS on screen.", by.get("fps").about, "what it does");
+        same(Addons.ASHITA, by.get("tParty").origin, "an add-on whose main file is in other capitals");
+        ok(by.get("chatfix").warning != null && by.get("chatfix").warning.startsWith("Do not use here."), "chatfix is warned about");
+        same(Addons.YOURS, by.get("mine").origin, "one the player put there");
+        same("It's mine, \"all\" of it.", by.get("mine").about, "its own words");
+        same("", Addons.field("addon.desc = 'never closed\nnext line'", "desc"), "a description that does not end");
+        same("", Addons.field("addon.name = 'x'", "desc"), "none at all");
+        same("a b", Addons.field("addon.desc=\"a\\tb\"", "desc"), "no tabs or line ends in a line of the page");
+
+        // 8. the one switch for all of them
+        ok(a.off(true) && a.off() && !a.playing() && a.ready(), "all off");
+        same("off", a.state(), "and says so");
+        ok(a.off(true) && a.off(false) && !a.off() && a.playing() && a.off(false), "and on again");
+
+        // 9. the size of add-on windows for a screen
+        same(2f, Addons.scaleFor(1080, 2400, 2.625f), "a Pixel 8");
+        same(2f, Addons.scaleFor(2400, 1080, 2.625f), "held either way");
+        same(1.5f, Addons.scaleFor(720, 1600, 2f), "a smaller phone");
+        same(1.5f, Addons.scaleFor(1600, 2560, 2f), "a tablet");
+        same(2f, Addons.scaleFor(1440, 3200, 3.5f), "a phone with more pixels than the game draws");
+        same(1f, Addons.scaleFor(412, 915, 1f), "never under 1");
+        same(3f, Addons.scaleFor(4000, 2000, 8f), "never over 3");
+        same(1f, Addons.scaleFor(0, 0, 0f), "a screen that says nothing");
+
+        // 10. Ashita's files a second time: the player's own settings stay, an add-on is put right
+        put(new File(ashita, "config/ashita/ashita.offsets.ini"), "the player's own");
+        put(new File(ashita, "addons/fps/fps.lua"), "changed");
+        ok(new File(ashita, "xifo-ashita.txt").delete() && !a.ready(), "as if they had to be fetched again");
+        a.fetch(new Watch());
+        same("the player's own", text(new File(ashita, "config/ashita/ashita.offsets.ini")), "a settings file that is there stays");
+        ok(text(new File(ashita, "addons/fps/fps.lua")).contains("Displays the current game FPS"), "an add-on is Ashita's again");
+        ok(a.ready() && !a.switches().on("Gambits") && a.switches().on("servermenu"), "and the switches are untouched");
+
+        // 11. archives that are not what the app expects: nothing of them reaches the phone
+        final File release = new File(work, "release");
+        final File other = new File(work, "addons-phone-2");
+        final Addons wrong = new Addons(other, from(packed), origin, REPO, ref, ZEROS, 1000);
+        said("not the ones this app was made for", new Risky() {
+            @Override
+            public void run() throws Exception {
+                wrong.fetch(new Watch());
+            }
+        }, "files that add up to something else are not used");
+        ok(!wrong.ready() && !new File(other, "data").exists() && !new File(other, "downloads").exists(),
+                "and nothing of them is kept");
+        String[][] evil = {
+                {"Back", "T/addons/a/a.lua", "x", "T/addons/b\\..\\..\\c.lua", "x"},
+                {"Tops", "T/addons/a/a.lua", "x", "U/addons/b/b.lua", "x"},
+                {"Loose", "loose.lua", "x", "T/addons/a/a.lua", "x"},
+                {"Root", "/T/addons/a/a.lua", "x"},
+                {"Drive", "T/addons/C:/a.lua", "x"},
+                {"Dots", "T/addons/a /a.lua", "x"},
+                {"None", "T/plugins/x.dll", "x", "T/README.md", "x"}};
+        for (final String[] e : evil) {
+            final String commit = ref.substring(0, 39) + "f";
+            final String sum = archive(release, e[0], commit, Arrays.copyOfRange(e, 1, e.length));
+            said("did not arrive as expected", new Risky() {
+                @Override
+                public void run() throws Exception {
+                    new Addons(other, from(packed), origin, "AshitaXI/" + e[0], commit, sum, 1000).fetch(new Watch());
+                }
+            }, "an archive that is not laid out as GitHub's: " + e[0]);
+            ok(!new File(other, "data").exists() && !new File(other, "downloads").exists(), e[0] + " leaves nothing behind");
+        }
+        // names that would climb out of the folder are simply not taken
+        final String climb = archive(release, "Climb", ref, "T/", "", "T/addons/a/a.lua", "addon.desc = 'fine'",
+                "T/addons/../../../../escaped.lua", "x", "T/addons/a/../../../escaped2.lua", "x", "T/config/.ssh/id", "x");
+        Addons climbed = new Addons(other, from(packed), origin, "AshitaXI/Climb", ref, climb, 1000);
+        climbed.fetch(new Watch());
+        ok(new File(other, "data/ashita/addons/a/a.lua").isFile() && !holds(work, "escaped.lua") && !holds(work, "escaped2.lua")
+                && !holds(work, ".ssh"), "only what sits in the archive's own add-on and settings folders is written");
+        ok(!climbed.ready(), "and without Ashita's libraries the add-ons are not ready");
+        // an add-on in Ashita's archive by the name of one the app carries: the app's own is the one on the phone
+        final File third = new File(work, "addons-phone-3");
+        final String same = archive(release, "Same", ref, "T/addons/libs/common.lua", "return {}", "T/addons/fps/fps.lua",
+                "addon.desc = 'fps'", "T/addons/gambits/gambits.lua", "addon.desc = 'another Gambits'", "T/addons/Gambits/extra.lua", "x",
+                "T/addons/XITROVE/XITrove.lua", "addon.desc = 'another Trove'");
+        Addons mixed = new Addons(third, from(packed), origin, "AshitaXI/Same", ref, same, 1000);
+        mixed.fetch(new Watch());
+        ok(mixed.ready() && new File(third, "data/ashita/addons/fps/fps.lua").isFile() && !holds(third, "gambits.lua")
+                && !holds(third, "extra.lua") && !holds(third, "XITROVE"), "Ashita's add-on of the same name is not put on the phone");
+        mixed.sync(2f);
+        for (Addons.Info i : mixed.list())
+            if (i.name.equalsIgnoreCase("Gambits") || i.name.equalsIgnoreCase("XITrove")) {
+                same(Addons.OWN, i.origin, i.name + " on the phone is the app's own");
+                ok(!i.about.startsWith("another"), "with its own words: " + i.about);
+            }
+        ok(mixed.switches().on("Gambits") && mixed.switches().on("XITrove") && !mixed.switches().on("fps"), "and it starts with the game");
+        // something that is no archive at all, after a few tries
+        Files.write(new File(release, "Page-" + ref + ".zip").toPath(), "<html>Not found</html>".getBytes(StandardCharsets.UTF_8));
+        final Watch tries = new Watch();
+        said("could not be downloaded", new Risky() {
+            @Override
+            public void run() throws Exception {
+                new Addons(other, from(packed), origin, "AshitaXI/Page", ref, digest, 1000).fetch(tries);
+            }
+        }, "a web page in the archive's place");
+        same(3, java.util.Collections.frequency(tries.said, "Connection lost. Trying again..."), "tried four times");
+        said("could not be downloaded", new Risky() {
+            @Override
+            public void run() throws Exception {
+                new Addons(other, from(packed), origin, "AshitaXI/Missing", ref, digest, 1000).fetch(new Watch());
+            }
+        }, "an archive that is not there");
+        said("Not a secure address", new Risky() {
+            @Override
+            public void run() throws Exception {
+                new Addons(other, from(packed), "http://codeload.example.com", REPO, ref, digest, 1000).fetch(new Watch());
+            }
+        }, "an address that is not secure is not asked");
+        final Watch halted = new Watch();
+        halted.stopAfter = 0;
+        try {
+            new Addons(other, from(packed), origin, REPO, ref, digest, 1000).fetch(halted);
+            throw new AssertionError("a stopped fetch went through");
+        } catch (GameFiles.Stopped e) {
+            checks++;
+        }
+        ok(!new File(other, "downloads").exists(), "a stopped fetch leaves no download behind");
+    }
+
     private static void real(File list) throws Exception {
         GameFiles.Manifest m;
         try (Reader r = new BufferedReader(new InputStreamReader(Files.newInputStream(list.toPath()), StandardCharsets.UTF_8))) {
@@ -660,8 +1086,9 @@ public final class Tests {
         api();
         door(Integer.parseInt(args[1]), args[2], Integer.parseInt(args[3]));
         files(work, Integer.parseInt(args[4]));
-        if (args.length > 5)
-            real(new File(args[5]));
+        addons(work, Integer.parseInt(args[4]), new File(args[5]), new File(args[6]), args[7], args[8]);
+        if (args.length > 9)
+            real(new File(args[9]));
         System.out.println("android logic: " + checks + " checks pass");
     }
 }

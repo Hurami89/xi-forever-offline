@@ -7,8 +7,8 @@
 version prints the build's name: the release tag, checked, or test-<run> for a review build.
 package takes the app the client's packager made (build/android/xi-native-test.apk), checks the build's own
 records (the overlay's note, the game build that was translated, the library's fingerprint) and looks inside the
-signed APK (the app's pages and what they are drawn with, the game, the licenses, a signature, and no game
-data), then writes into --out:
+signed APK (the app's pages and what they are drawn with, its add-ons as they were packed, the game, the
+licenses, a signature, and no game data), then writes into --out:
   XIFO-Hub-Android-<name>.apk   the app
   XIFO-Hub-Android.apk          the same bytes under a fixed name
   XIFO-Hub-Android.json         what it is and where it came from
@@ -31,6 +31,10 @@ LOOK = ("xifo/hub_banner.jpg", "xifo/backdrop.png", "xifo/backdrop_tall.png", "x
         "xifo/modes/iron.png", "xifo/modes/steel.png", "xifo/modes/silver.png", "xifo/modes/random.png",
         "xifo/modes/random_perma.png", "xifo/modes/era.png", "xifo/modes/era_plus.png",
         "licenses/Cinzel-font.txt", "licenses/Selawik-font.txt")
+# XI: Forever Offline's own add-ons that start with the game (android/game/apply.py ADDONS_ON): an app without
+# them still runs, with nothing in its Add-ons page, so a build that lost one is stopped here too.
+ADDONS_START = ("Gambits", "servermenu", "XITrove", "squadpass", "hcicons")
+ADDONS = "assets/xifo/addons/"
 
 
 def require(condition, message):
@@ -56,6 +60,39 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def check_addons(apk, names):
+    """The add-ons in the APK, against the list of them the app reads (index.json): every listed file is there
+    and is the file that was packed, nothing else sits beside them, the ones that start with the game are the
+    expected ones, and nothing of Ashita's own is carried (the app downloads that from Ashita's page)."""
+    require(ADDONS + "index.json" in names, f"The APK has no {ADDONS}index.json")
+    try:
+        listed = json.loads(apk.read(ADDONS + "index.json").decode("utf-8"))
+        rows = listed["addons"]
+        require(listed["format"] == 1 and isinstance(rows, list), "The APK's list of add-ons is not in order")
+        expected, starting = {ADDONS + "index.json"}, []
+        for row in rows:
+            name, files = row["name"], row["files"]
+            require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,63}", name) and name.lower() != "libs"
+                    and isinstance(files, list) and files, "The APK's list of add-ons is not in order")
+            require(any(f["path"].lower() == name.lower() + ".lua" for f in files), f"The add-on {name} has no main file")
+            if row.get("start") is True:
+                starting.append(name)
+            for entry in files:
+                inside = ADDONS + name + "/" + entry["path"]
+                require(inside in names and inside not in expected, f"The APK has no {inside}")
+                data = apk.read(inside)
+                require(len(data) == entry["size"] and digest(data) == entry["sha256"],
+                        f"{inside} is not the file that was packed")
+                expected.add(inside)
+    except (KeyError, TypeError, AttributeError, UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError("The APK's list of add-ons is not in order")
+    require(tuple(starting) == ADDONS_START, "The add-ons that start with the game are not the expected ones")
+    extra = sorted(n for n in names if n.startswith(ADDONS) and n not in expected)
+    require(not extra, f"{extra[0] if extra else ''} is in the APK and not in its list of add-ons")
+    require(not any(n.lower().startswith(ADDONS + "libs/") or "/addons/libs/" in n.lower() for n in names),
+            "Ashita's libraries do not belong in the app")
+
+
 def check_apk(path, build, library_sha256=None):
     """What the APK holds, checked. The game is either inside libmain.so (then library_sha256, from the
     build's own record, must be that library's) or beside it as libgame_<build>.so. Returns its file names."""
@@ -70,6 +107,7 @@ def check_apk(path, build, library_sha256=None):
                        "assets/licenses/XI-Forever-Offline.txt") + tuple("assets/" + name for name in LOOK):
             require(needed in names, f"The APK has no {needed}")
             require(apk.getinfo(needed).file_size > 0, f"{needed} is empty")
+        check_addons(apk, names)
         for built in ("SDL3-", "glslang-"):                # what the build fetched and compiled: its licenses too
             require(any(n.startswith("assets/licenses/" + built) and apk.getinfo(n).file_size > 0 for n in names),
                     f"The APK has no license for {built[:-1]}")

@@ -76,6 +76,8 @@ jobs:
           python3 android/game/tests/run_tests.py
           python3 android/game/tests/test_apply.py xioa
           CC=clang python3 android/game/tests/test_login_pin.py xioa
+      - name: Check that Ashita's add-on files are still the ones the app expects
+        run: python3 android/release/check_ashita.py
       - name: Android tools
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true

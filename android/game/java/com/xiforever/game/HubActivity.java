@@ -53,7 +53,7 @@ import java.util.concurrent.Executors;
 /*
  * The app's front door: the Hub pages the New 3DS client has (link this
  * device, characters, a visit from a PC by code, backup code), the game's
- * files, and the way into the game itself, which is XI on Anything's
+ * files, its add-ons, and the way into the game itself, which is XI on Anything's
  * GameActivity in a process of its own. This page signs nobody in: it asks
  * the Hub for a one-time game sign-in and hands it to the game as its
  * launcher does on a PC (--server, --user and FFXI_PASSWORD).
@@ -149,10 +149,13 @@ public final class HubActivity extends Activity {
     private View asking;            // a question over the page, or null
     private Vault vault;
     private HubApi hub;
+    private Addons addons;
     private File base;
     private boolean busy, asked, waitingForAccess;
     /* when this page last started the game, to tell on return why it closed at once; 0 otherwise */
     private long gameStarted;
+    /* whether that start had the game's add-on host on */
+    private boolean gameHadAddons;
     private volatile boolean stop;
     private String latest;
     private List<HubApi.Character> roster = new ArrayList<>();
@@ -629,7 +632,8 @@ public final class HubActivity extends Activity {
         return null;
     }
 
-    private String[] gameArgs(String... extra) {
+    /* The game's arguments: the era files beside it, what the page asks for, then what its add-ons need. */
+    private String[] gameArgs(String[] addonArgs, String... extra) {
         List<String> args = new ArrayList<>();
         File dats = new File(base, "dats");
         if (dats.isDirectory()) {
@@ -638,7 +642,32 @@ public final class HubActivity extends Activity {
         }
         for (String a : extra)
             args.add(a);
+        for (String a : addonArgs)
+            args.add(a);
         return args.toArray(new String[0]);
+    }
+
+    /* How large add-on windows are drawn the first time, for this screen. */
+    private float addonScale() {
+        DisplayMetrics screen = getResources().getDisplayMetrics();
+        return Addons.scaleFor(screen.widthPixels, screen.heightPixels, screen.density);
+    }
+
+    /*
+     * What the game is started with for its add-ons: nothing while they are off or Ashita's files are not here,
+     * else its add-on host switched on. Off the main thread: it first puts the app's own add-ons in place.
+     */
+    private String[] addonArgs(float scale) throws IOException {
+        if (!addons.playing())
+            return new String[0];
+        try {
+            addons.sync(scale);
+        } catch (IOException e) {
+            String why = e.getMessage() == null ? "this phone could not write them" : e.getMessage();
+            throw new IOException("The add-ons could not be made ready: " + why.replaceAll("\\.$", "")
+                    + ". Switch Add-ons off under This phone to play without them.", e);
+        }
+        return new String[] {"--android-addons", "1"};
     }
 
     private void startGame(String[] args, String[] env) {
@@ -647,6 +676,7 @@ public final class HubActivity extends Activity {
             say(problem);
             return;
         }
+        gameHadAddons = java.util.Arrays.asList(args).contains("--android-addons");
         gameStarted = System.currentTimeMillis();
         startActivity(new Intent(this, BuildActivity.class).putExtra(GameActivity.EXTRA_ARGS, args)
                 .putExtra(GameActivity.EXTRA_ENV, env).putExtra(GameActivity.EXTRA_BUILD, Config.GAME_BUILD));
@@ -681,11 +711,12 @@ public final class HubActivity extends Activity {
         }
     }
 
-    private void enterHub(HubApi.Ticket t) {
+    private void enterHub(HubApi.Ticket t, String[] addonArgs) {
         // every link the game makes must show the Hub's key (XIFO_LOGIN_PIN), and its lobby must be the TLS one
         // (loader 3). --trust off: no "trust this computer" token is asked for, the sign-in is used once.
-        startGame(gameArgs("--server", Config.HUB_HOST, "--user", t.login, "--loader-version", "3.0.0", "--trust",
-                "off"), new String[] {"FFXI_PASSWORD=" + t.password, "XIFO_LOGIN_PIN=" + Pin.hex(Config.HUB_PIN)});
+        startGame(gameArgs(addonArgs, "--server", Config.HUB_HOST, "--user", t.login, "--loader-version", "3.0.0",
+                "--trust", "off"),
+                new String[] {"FFXI_PASSWORD=" + t.password, "XIFO_LOGIN_PIN=" + Pin.hex(Config.HUB_PIN)});
     }
 
     // ----- pages -----
@@ -733,6 +764,13 @@ public final class HubActivity extends Activity {
                 open(filesPage);
             }
         });
+        if (addons.packed())
+            row("Add-ons  \u00B7  " + addons.state(), new Runnable() {
+                @Override
+                public void run() {
+                    openAddons(true);
+                }
+            });
         row("Play on another world", new Runnable() {
             @Override
             public void run() {
@@ -740,7 +778,23 @@ public final class HubActivity extends Activity {
                         + "You need that world's address, account and password.", "Open", new Runnable() {
                             @Override
                             public void run() {
-                                startGame(gameArgs(), new String[0]);
+                                if (gameProblem() != null) {
+                                    say(gameProblem());
+                                    return;
+                                }
+                                final float scale = addonScale();
+                                work("Starting the game...", new Job() {
+                                    @Override
+                                    public Runnable run() throws Exception {
+                                        final String[] addonArgs = addonArgs(scale);
+                                        return new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                startGame(gameArgs(addonArgs), new String[0]);
+                                            }
+                                        };
+                                    }
+                                });
                             }
                         });
             }
@@ -1003,14 +1057,16 @@ public final class HubActivity extends Activity {
             return;
         }
         final String key = vault.token();
+        final float scale = addonScale();
         work("Asking The Hub for a way in...", new Job() {
             @Override
             public Runnable run() throws Exception {
+                final String[] addonArgs = addonArgs(scale);     // first: a sign-in is not asked for and then left unused
                 final HubApi.Ticket t = hub.play(key, c.id);
                 return new Runnable() {
                     @Override
                     public void run() {
-                        enterHub(t);
+                        enterHub(t, addonArgs);
                     }
                 };
             }
@@ -1236,14 +1292,16 @@ public final class HubActivity extends Activity {
                         }
                         final String key = vault.token();
                         final HubApi.Visit known = visit;
+                        final float scale = addonScale();
                         work("Asking The Hub for a way in...", new Job() {
                             @Override
                             public Runnable run() throws Exception {
+                                final String[] addonArgs = addonArgs(scale);
                                 final HubApi.Ticket t = hub.playVisit(key, known);
                                 return new Runnable() {
                                     @Override
                                     public void run() {
-                                        enterHub(t);
+                                        enterHub(t, addonArgs);
                                     }
                                 };
                             }
@@ -1537,6 +1595,275 @@ public final class HubActivity extends Activity {
         });
     }
 
+    // ----- add-ons -----
+    private List<Addons.Info> addonList = new ArrayList<>();
+    private Addons.Switches addonSwitches;
+
+    /* Opens the add-ons page, with what is on the phone read first, off the main thread. */
+    private void openAddons(final boolean push) {
+        final float scale = addonScale();
+        work("Reading the add-ons...", new Job() {
+            @Override
+            public Runnable run() {
+                String problem = null;
+                try {
+                    if (addons.ready())
+                        addons.sync(scale);
+                } catch (IOException e) {
+                    problem = e.getMessage();
+                }
+                final List<Addons.Info> found = addons.list();
+                final Addons.Switches switches = addons.switches();
+                final String said = problem;
+                return new Runnable() {
+                    @Override
+                    public void run() {
+                        addonList = found;
+                        addonSwitches = switches;
+                        if (push)
+                            open(addonsPage);
+                        else
+                            show(addonsPage);
+                        if (said != null)
+                            say(said);
+                    }
+                };
+            }
+        });
+    }
+
+    /* One add-on: its name, what it does, and whether it starts with the game. A press on the line switches it. */
+    private void flag(final Addons.Info info) {
+        LinearLayout r = line();
+        r.setBackground(look.pressed(look.pane(info.warning != null ? 0xFF8A4038 : Look.EDGE)));
+        r.setPadding(dp(11), dp(8), dp(9), dp(8));
+        r.setMinimumHeight(dp(58));
+        LinearLayout said = new LinearLayout(this);
+        said.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout top = line();
+        top.addView(words(info.name, 16, Look.INK, look.bold), new LinearLayout.LayoutParams(WRAP, WRAP));
+        if (!info.version.isEmpty()) {
+            TextView version = words(info.version, 12.5f, Look.DIM, look.text);
+            version.setPadding(dp(8), dp(2), 0, 0);
+            top.addView(version, new LinearLayout.LayoutParams(WRAP, WRAP));
+        }
+        said.addView(top, new LinearLayout.LayoutParams(MATCH, WRAP));
+        String about = info.warning != null ? info.warning : info.about;
+        if (!about.isEmpty()) {
+            TextView what = words(about, 13.5f, info.warning != null ? Look.RED : Look.DIM, look.text);
+            what.setLineSpacing(0, 1.1f);
+            said.addView(what, new LinearLayout.LayoutParams(MATCH, WRAP));
+        }
+        r.addView(said, new LinearLayout.LayoutParams(0, WRAP, 1));
+        if (info.warning == null) {
+            final TextView chip = words("", 13.5f, Look.INK, look.semi);
+            chip.setTextColor(look.chipInk());
+            chip.setGravity(Gravity.CENTER);
+            chip.setMinimumWidth(dp(50));
+            chip.setBackground(look.chip());
+            chip.setPadding(dp(8), dp(6), dp(8), dp(6));
+            boolean on = addonSwitches.on(info.name);
+            chip.setSelected(on);
+            chip.setText(on ? "On" : "Off");
+            LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(WRAP, WRAP);
+            at.leftMargin = dp(10);
+            r.addView(chip, at);
+            r.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (!idle())
+                        return;
+                    boolean next = !chip.isSelected();
+                    try {
+                        addonSwitches.set(info.name, next);
+                        addons.keep(addonSwitches);
+                    } catch (IOException e) {
+                        addonSwitches = addons.switches();
+                        say("This phone could not keep that. Free some space and try again.");
+                        return;
+                    }
+                    chip.setSelected(next);
+                    chip.setText(next ? "On" : "Off");
+                }
+            });
+        }
+        page.addView(r, wide(6));
+    }
+
+    private final Runnable addonsPage = new Runnable() {
+        @Override
+        public void run() {
+            header("Add-ons");
+            card("In the game");
+            text("Squads, Gambits, the Trove and other windows over the game, as on a PC.", 16, Look.INK);
+            boxed("New on phones and still being tried. A quick tap presses a button in a window. A window cannot "
+                    + "be dragged or scrolled with a finger yet, and typing into one needs a keyboard plugged in.", 14,
+                    Look.NOTE_INK, true);
+            if (!addons.ready()) {
+                text("Every add-on needs Ashita's own libraries. They are Ashita's, so the app does not carry them: "
+                        + "it gets them from Ashita's page on GitHub, about 10 MB, and uses them only when every "
+                        + "file is the expected one.", 14, Look.DIM);
+                primary("Get the add-on files", new Runnable() {
+                    @Override
+                    public void run() {
+                        fetchAddons();
+                    }
+                });
+                return;
+            }
+            final boolean on = !addons.off();
+            final TextView[] all = new TextView[1];
+            all[0] = toggle(new Runnable() {
+                @Override
+                public void run() {
+                    if (!addons.off(!all[0].isSelected()))
+                        say("This phone could not keep that. Free some space and try again.");
+                    show(addonsPage);
+                }
+            });
+            all[0].setSelected(on);
+            all[0].setText(on ? "Add-ons: on" : "Add-ons: off");
+            if (!on) {
+                text("Off: the game starts without any of them.", 14, Look.DIM);
+                return;
+            }
+            card("XI: Forever Offline");
+            text("The ones that are On start with the game. Press one to switch it.", 14, Look.DIM);
+            int others = 0;
+            for (Addons.Info info : addonList)
+                if (info.origin == Addons.OWN)
+                    flag(info);
+                else
+                    others++;
+            if (others > 0) {
+                card("More add-ons");
+                text("Ashita's own, and any you put on the phone yourself. They start switched off.", 14, Look.DIM);
+                row("Choose from " + others + " more", new Runnable() {
+                    @Override
+                    public void run() {
+                        open(morePage);
+                    }
+                });
+            }
+            card("How to use them");
+            text("In the game, tap the Squads button, or type in the chat line: /menu for Squads and its Orders "
+                    + "bar, /gambits for Gambits, /trove for the Trove.", 15, Look.INK);
+            text("Windows too small or too large? In the game: Config, Interface, Addon Scale. The game's own "
+                    + "Config, Addons page has the same switches as this one.", 14, Look.DIM);
+        }
+    };
+
+    private final Runnable morePage = new Runnable() {
+        @Override
+        public void run() {
+            header("More add-ons");
+            card("");
+            text("Made for a PC and not tried on a phone. Some will do nothing here, and one may stop the game "
+                    + "from starting: switch on one at a time, and switch it off again here if that happens.", 14,
+                    Look.DIM);
+            page = root;
+            String[] titles = {"", "Ashita's own", "Added by you"};
+            for (int origin = Addons.ASHITA; origin <= Addons.YOURS; origin++) {
+                boolean any = false;
+                for (Addons.Info info : addonList)
+                    if (info.origin == origin) {
+                        if (!any)
+                            card(titles[origin]);
+                        any = true;
+                        flag(info);
+                    }
+            }
+        }
+    };
+
+    /* Gets Ashita's files, then puts the app's own add-ons beside them. The page says how far it is. */
+    private void fetchAddons() {
+        if (busy)
+            return;
+        busy = true;
+        stop = false;
+        say("Getting Ashita's files...");
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        final float scale = addonScale();
+        final GameFiles.Watcher watcher = new GameFiles.Watcher() {
+            private long shown;
+            private String doing = "";
+
+            private void tell(final String line) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (busy)
+                            HubActivity.this.say(line);
+                    }
+                });
+            }
+
+            @Override
+            public void say(String s) {
+                doing = s;
+                tell(s);
+            }
+
+            @Override
+            public void progress(long done, long total) {
+                long now = System.currentTimeMillis();
+                if (now - shown < 250 && done < total)
+                    return;
+                shown = now;
+                tell(String.format(Locale.ROOT, "%s  %.1f of %.1f MB", doing, done / 1e6, total / 1e6));
+            }
+
+            @Override
+            public boolean stop() {
+                return stop;
+            }
+        };
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                String result = null;
+                List<Addons.Info> found = null;
+                Addons.Switches switches = null;
+                try {
+                    synchronized (DOWNLOAD) {
+                        addons.fetch(watcher);
+                    }
+                    addons.sync(scale);
+                } catch (GameFiles.Stopped e) {
+                    result = "Stopped.";
+                } catch (IOException e) {
+                    result = e.getMessage() == null ? "That did not work. Try again." : e.getMessage();
+                } catch (RuntimeException e) {
+                    result = "That did not work (" + e + "). Try again.";
+                }
+                if (result == null || addons.ready()) {
+                    found = addons.list();
+                    switches = addons.switches();
+                }
+                final String said = result;
+                final List<Addons.Info> list = found;
+                final Addons.Switches kept = switches;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        busy = false;
+                        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                        if (isFinishing() || isDestroyed())
+                            return;
+                        if (list != null) {
+                            addonList = list;
+                            addonSwitches = kept;
+                        }
+                        if (current == addonsPage)
+                            show(addonsPage);
+                        say(said == null ? "The add-ons are ready. The ones that are On start with the game." : said);
+                    }
+                });
+            }
+        });
+    }
+
     private final Runnable copyPage = new Runnable() {
         @Override
         public void run() {
@@ -1638,6 +1965,10 @@ public final class HubActivity extends Activity {
             text("The game runs on XI on Anything by its contributors (github.com/ff-on-anything/"
                     + "xi-on-anything), with XI: Forever Offline's Hub pages in front. Thank you to them, and to "
                     + "Inamul_Hasan, whose New 3DS client the Hub's handheld door was made for.", 15, Look.INK);
+            text("Add-ons run on XI on Anything's own add-on host, with Ashita's libraries (github.com/AshitaXI/"
+                    + "Ashita-v4beta, by atom0s and the Ashita team, GPL v3), which the app gets from Ashita's own "
+                    + "page and does not carry. Their licenses are beside them on the phone, in data/ashita.", 15,
+                    Look.INK);
             text("The source of this app's own pages is in the XI: Forever Offline kit, in its android folder "
                     + "(github.com/Hurami89/xi-forever-offline).", 15, Look.INK);
             card("Licenses");
@@ -1749,6 +2080,12 @@ public final class HubActivity extends Activity {
         }
         vault = new Vault(this);
         hub = new HubApi(new HubHttp(Config.HUB_HOST, Config.HUB_PORT, Config.HUB_PIN));
+        addons = new Addons(base, new Addons.Source() {
+            @Override
+            public InputStream open(String name) throws IOException {
+                return getAssets().open("xifo/addons/" + name);
+            }
+        }, Config.ASHITA_ORIGIN, Config.ASHITA_REPO, Config.ASHITA_REF, Config.ASHITA_DIGEST, Config.ASHITA_BYTES);
         home();
     }
 
@@ -1771,10 +2108,16 @@ public final class HubActivity extends Activity {
             return;
         }
         String why = gameStarted == 0 ? null : signInProblem(gameStarted);
+        // an add-on that stops the game does it as the game starts: say where the switch is
+        if (why == null && gameStarted != 0 && gameHadAddons && System.currentTimeMillis() - gameStarted < 25000)
+            why = "The game closed soon after it started. If it keeps doing that, switch Add-ons off under This "
+                    + "phone, and tell us.";
         gameStarted = 0;
-        // the game may have changed things: a visit's state, the log, the files' line
-        if (asking == null
-                && (current == homePage || current == welcomePage || current == lockedPage || current == logPage))
+        // the game may have changed things: a visit's state, the log, the files' line, which add-ons are on
+        if (asking == null && (current == addonsPage || current == morePage) && addonSwitches != null)
+            addonSwitches = addons.switches();
+        if (asking == null && (current == homePage || current == welcomePage || current == lockedPage
+                || current == logPage || current == addonsPage || current == morePage))
             show(current);
         if (why != null)
             say(why);

@@ -146,7 +146,8 @@ class Packaging(unittest.TestCase):
         self.assertEqual(self.seen["min_api"], "29")
         assets = self.seen["assets"]
         self.assertEqual([a for a in assets if not a.startswith("licenses/")],
-                         ["ffxi.reg"] + sorted(name for name in apply.LOOK if name.startswith("xifo/")))
+                         ["ffxi.reg"] + sorted([name for name in apply.LOOK if name.startswith("xifo/")]
+                                               + list(apply.addons())))
         for name in ("XI-on-Anything", "XI-Forever-Offline", "mbedtls", "luajit", "imgui", "SDL3-test", "glslang-test",
                      "glslang-test-External-spirv-tools", "glslang-test-External-spirv-tools-external-spirv-headers",
                      "Cinzel-font", "Selawik-font"):

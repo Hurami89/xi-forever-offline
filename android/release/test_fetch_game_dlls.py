@@ -91,6 +91,7 @@ class FetchTest(unittest.TestCase):
                                    {"path": "ffxi/FFXi.dll", "size": len(SMALL), "sha256": sha(SMALL),
                                     "bundle": "gamefiles-01.zip"}]}
         self.release = Release({"gamefiles-01.zip": self.zip})
+        self.addCleanup(self.release.server.server_close)       # (run after shutdown: the last added runs first)
         self.addCleanup(self.release.server.shutdown)
         self.publish()
 

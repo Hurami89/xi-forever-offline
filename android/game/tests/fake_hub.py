@@ -1,5 +1,6 @@
 """Stand-ins for the tests: a Hub door that answers the handheld routes, and a file host that behaves
-like a GitHub release (a redirect, then a file that answers ranges). Loopback only, nothing real is contacted.
+like a GitHub release (a redirect, then a file that answers ranges) and like GitHub's archive of a repository at
+one commit. Loopback only, nothing real is contacted.
 
 The door follows what the New 3DS client expects (3ds/game/fox_core.c). It is not the Hub's own code.
 """
@@ -153,7 +154,8 @@ def serve_door(door, cert, key):
 
 
 class Release:
-    """A folder of files served the way a GitHub release serves them."""
+    """A folder of files served the way a GitHub release serves them. <repository>-<commit>.zip in it is also
+    served as that repository's archive at that commit, the way codeload.github.com sends one."""
 
     def __init__(self, root):
         self.root = root
@@ -177,9 +179,12 @@ class Release:
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
-                name = parts[-1]
+                # /<owner>/<repo>/zip/<commit>: the repository's archive at that commit, sent at once
+                archive = len(parts) == 5 and parts[3] == "zip"
+                name = f"{parts[2]}-{parts[4]}.zip" if archive else parts[-1]
                 path = os.path.join(release.root, name)
-                if len(parts) != 3 or parts[1] != "assets" or not os.path.isfile(path):
+                if not (archive or (len(parts) == 3 and parts[1] == "assets")) or os.sep in name \
+                        or not os.path.isfile(path):
                     self.send_response(404)
                     self.send_header("Content-Length", "0")
                     self.end_headers()

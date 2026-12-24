@@ -5,7 +5,9 @@
 The checkout is ff-on-anything/xi-on-anything at REVISION, untouched. The overlay
   - adds the app's own pages (java/), its icon (res/), what the pages are drawn with (LOOK: the fonts, the
     Hub's banner, the mode shields and the backdrop) and the licenses the app shows;
-  - writes Config.java: the Hub's address and key, the app's version and the game build it carries;
+  - adds XI: Forever Offline's own add-ons from the kit's addons-src (ADDONS_ON, ADDONS_OFF) with a list of them;
+  - writes Config.java: the Hub's address and key, the app's version, the game build it carries, and where
+    Ashita's add-on files come from and what they must add up to (ASHITA);
   - replaces the manifest: the app's own name and id, the Hub page as the entry, the game in its own process;
   - lets the packager take the app's version and assets;
   - makes the game check the server's key when the Hub page asks it to (XIFO_LOGIN_PIN).
@@ -18,6 +20,7 @@ FOXI_3DS_OLD_HOSTS). XIFO_ANDROID_VERSION names the build (a release tag, or tes
 """
 import argparse
 import base64
+import fnmatch
 import hashlib
 import ipaddress
 import json
@@ -25,6 +28,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import zipfile
 
 UPSTREAM = "ff-on-anything/xi-on-anything"
 REVISION = "600c9d85b3e7a5c07e7c5de888d909f205f2ee1c"  # Release 0.4.31, client 0.2.80
@@ -49,7 +53,7 @@ BLOBS = {
     LOGIN: "cdbc278c4f342afbff7bbf2d8474ff3a100bd3f4",
 }
 JAVA = ("Json.java", "Pin.java", "HubException.java", "HubHttp.java", "HubApi.java", "BackupCode.java",
-        "GameFiles.java", "Vault.java", "Look.java", "HubActivity.java")
+        "Fetch.java", "GameFiles.java", "Addons.java", "Vault.java", "Look.java", "HubActivity.java")
 # What the Hub pages are drawn with, the XIFO app's Dark Fantasy look: {name in the app's assets: file in the
 # kit}. The fonts are the launcher's (SIL Open Font License, shown in the app with the other licenses), the
 # shields and the banner are the launcher's own, the backdrop is the XIFO app's moonlit vista (art/).
@@ -71,6 +75,24 @@ LOOK = {
     "licenses/Cinzel-font.txt": "art-src/fonts/OFL-cinzel.txt",
     "licenses/Selawik-font.txt": "art-src/fonts/OFL-selawik.txt",
 }
+# XI: Forever Offline's own add-ons that go into the app, from the kit's addons-src. The game has an add-on host
+# of its own (XI on Anything's docs/addons.md) that runs Ashita v4 Lua add-ons as they are. ADDONS_ON start with
+# the game the first time, as the launcher starts them on a PC (launcher_setup.py: START_ADDONS, ONCE_ADDONS,
+# hcicons, and XITrove at PLAY); ADDONS_OFF are there for the player to switch on. Left out: the ones that need
+# the launcher or a PC program beside the game (autologin, discordpresence, dlss5, followme, stinkshell,
+# vanasync, venture, worldmonitor) and journal-era, which changes someone else's add-on.
+ADDONS_ON = ("Gambits", "servermenu", "XITrove", "squadpass", "hcicons")
+ADDONS_OFF = ("squadexp", "squadtrade", "squadpanel", "autobox", "autora", "weather", "craftzilla")
+ADDON_SKIP = ("*.before-*", "*.bak")        # as launcher_setup.install_own_addons leaves them out
+# Ashita's own libraries and add-ons, which every add-on needs. They are Ashita's (GPL v3): like the launcher on
+# a PC, the app downloads them from Ashita's own page and never carries them. ref: the version the launcher
+# installs (thirdparty.json), which XI: Forever Offline's add-ons are written against. digest: what the files
+# the app takes from that archive add up to (ashita_digest; android/release/check_ashita.py says when it must
+# change). bytes: the archive's size, roughly, for a line of progress.
+ASHITA = {"origin": "https://codeload.github.com", "repo": "AshitaXI/Ashita-v4beta",
+          "ref": "a8074265f9be39474d9a5a65c4994a3170b830cb",
+          "digest": "092c827de8bcf7f9af2303aa133c82b0ec2ce00321341a150c7a33838dd8d4bf", "bytes": 10502784}
+ASHITA_NOTICES = ("LICENSE.md", "LICENSE - GPLv3.md", "LICENSE - LGPLv3.md")
 ICONS = ("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi")
 NOTICES = ("LICENSE", "LICENSE.txt", "LICENSE.md", "COPYRIGHT", "license.txt")
 MARK = "xifo-overlay.json"
@@ -125,8 +147,14 @@ def settings(env, kit=KIT):
         raise ValueError("Invalid public key pin")
     if not re.fullmatch(r"[A-Za-z0-9._+-]{1,28}", name):
         raise ValueError("Invalid version")
+    ashita = dict(ASHITA)
+    if not (ashita["origin"].startswith("https://") and re.fullmatch(r"[A-Za-z0-9._-]{1,64}/[A-Za-z0-9._-]{1,64}",
+                                                                      ashita["repo"])
+            and re.fullmatch(r"[0-9a-f]{40}", ashita["ref"]) and re.fullmatch(r"[0-9a-f]{64}", ashita["digest"])
+            and isinstance(ashita["bytes"], int) and 0 < ashita["bytes"] < 64 * 1024**2):
+        raise ValueError("Expected Ashita's archive by its commit, with what its files add up to")
     return {"host": host, "port": port, "pin": pin, "old": old, "version": name, "code": version_code(name),
-            "build": GAME_BUILD, "gamefiles": GAMEFILES, "origin": "https://github.com"}
+            "build": GAME_BUILD, "gamefiles": GAMEFILES, "origin": "https://github.com", "ashita": ashita}
 
 
 def config(cfg):
@@ -146,6 +174,12 @@ final class Config {{
     /* where the game's files come from: the project's own release of them */
     static final String GAMEFILES_ORIGIN = "{cfg["origin"]}";
     static final String GAMEFILES_REPO = "{cfg["gamefiles"]}";
+    /* Ashita's own libraries and add-ons: downloaded from Ashita's page, used only when they add up to this */
+    static final String ASHITA_ORIGIN = "{cfg["ashita"]["origin"]}";
+    static final String ASHITA_REPO = "{cfg["ashita"]["repo"]}";
+    static final String ASHITA_REF = "{cfg["ashita"]["ref"]}";
+    static final String ASHITA_DIGEST = "{cfg["ashita"]["digest"]}";
+    static final long ASHITA_BYTES = {cfg["ashita"]["bytes"]}L;
 
     private Config() {{
     }}
@@ -279,6 +313,77 @@ def look(kit=KIT):
     return out
 
 
+def safe_path(rel):
+    """A path that is safe to write under a folder on any phone or PC (Addons.java: safe)."""
+    if not rel or len(rel) > 512 or rel.startswith("/") or "\\" in rel or ":" in rel:
+        return False
+    if any(ord(c) < 0x20 or ord(c) > 0x7e for c in rel):
+        return False
+    return all(part and not part.startswith(".") and not part.endswith((" ", ".")) for part in rel.split("/"))
+
+
+def addons(kit=KIT):
+    """{name in the app's assets: bytes} of the add-ons the app carries, and the list of them (index.json) that
+    the app reads: each add-on, whether it starts with the game the first time, and its files with their sizes
+    and SHA-256, so the app can tell that what it unpacks on the phone is what was packed."""
+    out, rows, seen = {}, [], set()
+    for start, names in ((True, ADDONS_ON), (False, ADDONS_OFF)):
+        for name in names:
+            folder = Path(kit) / "addons-src" / name
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,63}", name) or name.lower() in seen or name.lower() == "libs":
+                raise ValueError(f"{name} cannot be an add-on's name in the app")
+            seen.add(name.lower())
+            files = []
+            for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+                rel = path.relative_to(folder).as_posix()
+                if any(part.startswith(".") for part in rel.split("/")) or \
+                        any(fnmatch.fnmatch(path.name, pattern) for pattern in ADDON_SKIP):
+                    continue
+                if not safe_path(rel) or rel.lower().endswith((".dll", ".exe")) or path.is_symlink():
+                    raise ValueError(f"addons-src/{name}/{rel} cannot go into the app")
+                data = path.read_bytes()
+                files.append({"path": rel, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+                out[f"xifo/addons/{name}/{rel}"] = data
+            if not any(f["path"].lower() == name.lower() + ".lua" for f in files):
+                raise ValueError(f"Expected addons-src/{name}/{name}.lua in the kit")
+            if len({f["path"].lower() for f in files}) != len(files):
+                raise ValueError(f"addons-src/{name} holds two files whose names differ only in their capitals")
+            rows.append({"name": name, "start": start, "files": files})
+    out["xifo/addons/index.json"] = (json.dumps({"format": 1, "addons": rows}, indent=1) + "\n").encode("utf-8")
+    return out
+
+
+def ashita_takes(rel):
+    """Whether the app takes this file of Ashita's archive (Addons.java: taken): its add-ons and libraries, its
+    settings files and its licenses. Nothing made for Windows alone, and nothing hidden."""
+    if rel.lower().endswith((".dll", ".exe")) or any(part.startswith(".") for part in rel.split("/")):
+        return False
+    return rel.startswith(("addons/", "config/")) or rel in ASHITA_NOTICES
+
+
+def ashita_digest(archive):
+    """(what the files the app takes from Ashita's archive add up to, how many they are), as the app works it
+    out on the phone (Addons.java: total): one SHA-256 over "path<tab>its SHA-256<newline>" in the paths'
+    order. It does not change when GitHub packs the same files into the archive another way."""
+    sums = {}
+    with zipfile.ZipFile(archive) as packed:
+        names = [info.filename for info in packed.infolist()]
+        if not names or len(names) > 4000 or len({name.split("/", 1)[0] for name in names}) != 1 or \
+                any("/" not in name for name in names):
+            raise ValueError("Expected an archive of one folder")
+        for info in packed.infolist():
+            rel = info.filename.split("/", 1)[1]
+            if info.is_dir() or not rel or not ashita_takes(rel):
+                continue
+            if not safe_path(rel) or rel in sums or info.file_size > 16 * 1024**2:
+                raise ValueError(f"{rel} in Ashita's archive is not a file the app can take")
+            sums[rel] = hashlib.sha256(packed.read(info)).hexdigest()
+    if not sums:
+        raise ValueError("Ashita's archive holds nothing the app takes")
+    lines = "".join(f"{rel}\t{sums[rel]}\n" for rel in sorted(sums))
+    return hashlib.sha256(lines.encode("ascii")).hexdigest(), len(sums)
+
+
 def notices(root):
     """{name in the app: file} of the licenses that travel with the app."""
     out = {"XI-on-Anything.txt": root / "LICENSE", "XI-Forever-Offline.txt": KIT / "LICENSE"}
@@ -374,6 +479,8 @@ def plan(root, cfg):
         out[MAIN + rel] = (HERE / rel).read_bytes()
     for name, path in look().items():
         out[MAIN + "assets/" + name] = path.read_bytes()
+    for name, data in addons().items():
+        out[MAIN + "assets/" + name] = data
     for name, path in notices(root).items():
         if MAIN + "assets/licenses/" + name in out:
             raise ValueError(f"Two licenses named {name}")

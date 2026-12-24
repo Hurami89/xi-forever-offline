@@ -11,11 +11,11 @@ The artifact holds `XIFO-Hub-Android-<version>.apk`, the same bytes as `XIFO-Hub
 
 ## What the build does
 
-1. Runs the release tools' tests and the app's own tests ([run_tests.py](../game/tests/run_tests.py): the Hub requests over TLS, backup codes against the New 3DS client's source, the game-files download, and a walk through every Hub page with stand-ins for Android).
+1. Runs the release tools' tests and the app's own tests ([run_tests.py](../game/tests/run_tests.py): the Hub requests over TLS, backup codes against the New 3DS client's source, the game-files download, the add-ons, and a walk through every Hub page with stand-ins for Android). Then downloads Ashita's archive as a phone would and stops if its files are not the ones the app expects ([check_ashita.py](check_ashita.py)).
 2. Checks out [XI on Anything](https://github.com/ff-on-anything/xi-on-anything/tree/600c9d85b3e7a5c07e7c5de888d909f205f2ee1c) at the reviewed commit and applies the overlay ([apply.py](../game/apply.py)). The overlay checks every file it changes against that commit and stops on anything else.
 3. Compiles all of the app's Java against the real Android classes, and the app's own pages against Android 10's, so a call that only a newer Android has stops the build.
 4. Fetches the game's two programs (`FFXiMain.dll`, `FFXi.dll`) from the project's own game-files release ([fetch_game_dlls.py](fetch_game_dlls.py)), checks them against that release's list and against the client's record of the game build, translates them and builds the app with the Android NDK.
-5. Signs the APK, looks inside it ([package_android.py](package_android.py): the pages, the game, the licenses, a signature, no game data, no keys) and writes the checksums.
+5. Signs the APK, looks inside it ([package_android.py](package_android.py): the pages, the add-ons as they were packed, the game, the licenses, a signature, no game data, no keys) and writes the checksums.
 
 The APK carries program code translated from the game's own two programs. That is the same kind of distribution as the game-files release itself. The game's data is never in the APK or in this repository.
 
@@ -43,9 +43,21 @@ A changed Hub address or key needs a new build. These settings are public. Never
 
 The upload job runs only for a new version tag in the official repository, with `XIFO_ANDROID_RELEASES` on. It checks the artifact against its checksums, waits up to 90 minutes for the published release and its `xi-forever-offline-<tag>-win64.zip`, checks the tag's commit, then uploads the two APKs, the checksums and last the manifest. It never creates a release and never replaces a file. If the regular release takes longer, rerun the failed job on the same workflow run within the artifact's 14 days.
 
+## Add-ons
+
+`apply.py` packs XI: Forever Offline's own add-ons from `addons-src` into the app (`ADDONS_ON` start with the game the first time, `ADDONS_OFF` wait for the player), with a list of every file and its SHA-256 (`assets/xifo/addons/index.json`). The app unpacks them into the game's data folder, laid out as Ashita's install is, and starts the game with XI on Anything's add-on host on (`--android-addons 1`). An add-on that needs the launcher or a PC program beside the game does not belong in those lists.
+
+Ashita's own libraries and add-ons are never in the app or in this repository. The app downloads Ashita's archive from `codeload.github.com` at the commit in `ASHITA`, and uses it only when the files it takes (its `addons` and `config` folders and its licenses, without Windows programs) add up to `ASHITA`'s `digest`: one SHA-256 over each file's path and SHA-256, so it does not matter how GitHub packs the archive. An add-on of Ashita's that has the name of one the app packs is not put on the phone: the app's own stays. To move to another Ashita commit:
+
+```bash
+python3 android/release/check_ashita.py --print     # after changing "ref": prints the new digest and size
+```
+
+Put the printed `digest` and `bytes` into `ASHITA`. Do that only after the add-ons have been tried against that commit's files: with XI on Anything built for a PC, `tools/addons/addon_survey.py` loads each add-on in its add-on test host.
+
 ## A newer client or game
 
-- **A newer XI on Anything**: change `REVISION` and the blob ids in `apply.py`, the `ref` in the workflow and the links in the two guides together, then read every hunk the overlay's checks complain about. `test_apply.py`, `test_login_pin.py` and `test_package_flow.py` take the new checkout as their argument.
+- **A newer XI on Anything**: change `REVISION` and the blob ids in `apply.py`, the `ref` in the workflow and the links in the two guides together, then read every hunk the overlay's checks complain about. `test_apply.py`, `test_login_pin.py` and `test_package_flow.py` take the new checkout as their argument. Its add-on host may have changed too: try the add-ons in it again.
 - **A newer game**: the app plays exactly one game build (`GAME_BUILD` in `apply.py`), which must be one the pinned client knows (`recomp/meta/builds.json`) and the one the game-files release holds. `fetch_game_dlls.py` stops when they disagree.
 
 ## Tests

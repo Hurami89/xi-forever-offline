@@ -5,7 +5,8 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from package_android import LOOK, PREFIX, SUMS, check_apk, checked_tag, digest, package, records, version
+from package_android import (ADDONS, ADDONS_START, LOOK, PREFIX, SUMS, check_apk, checked_tag, digest, package,
+                             records, version)
 
 BUILD = "2026-12-03"
 NOTE = {"upstream": "ff-on-anything/xi-on-anything", "revision": "6" * 40, "app": "com.xiforever.game",
@@ -15,13 +16,32 @@ NOTE = {"upstream": "ff-on-anything/xi-on-anything", "revision": "6" * 40, "app"
 LIBRARY = bytes(range(256)) * 9000                # stands in for the stripped libmain.so with the game in it
 
 
-def stand_in(path, leave_out=(), extra=(), signed=True):
+def addons(change=None):
+    """The add-ons as the overlay packs them, as far as the release step looks: the list and its files. change
+    takes the list (as read) and the files, to make them something else."""
+    files = {ADDONS + f"{name}/{name}.lua": f"-- {name}".encode() for name in ADDONS_START + ("squadexp",)}
+    files[ADDONS + "servermenu/icons/squad.png"] = b"png"
+    rows = []
+    for name in ADDONS_START + ("squadexp",):
+        mine = sorted(n for n in files if n.startswith(ADDONS + name + "/"))
+        rows.append({"name": name, "start": name in ADDONS_START,
+                     "files": [{"path": n[len(ADDONS + name) + 1:], "size": len(files[n]), "sha256": digest(files[n])}
+                               for n in mine]})
+    listed = {"format": 1, "addons": rows}
+    if change:
+        change(listed, files)
+    files[ADDONS + "index.json"] = json.dumps(listed).encode()
+    return files
+
+
+def stand_in(path, leave_out=(), extra=(), signed=True, change=None):
     entries = {"AndroidManifest.xml": b"manifest", "classes.dex": b"dex", "resources.arsc": b"resources",
                "lib/arm64-v8a/libmain.so": LIBRARY, "lib/arm64-v8a/libSDL3.so": b"sdl", "assets/ffxi.reg": b"reg",
                "assets/licenses/XI-on-Anything.txt": b"MIT",
                "assets/licenses/XI-Forever-Offline.txt": b"GPL", "assets/licenses/SDL3-3.4.16.txt": b"zlib",
                "assets/licenses/glslang-16.5.0.txt": b"BSD", "res/mipmap-xxxhdpi-v4/ic_launcher.png": b"png"}
     entries.update({"assets/" + name: b"look" for name in LOOK})
+    entries.update(addons(change))
     for name in leave_out:
         del entries[name]
     entries.update({name: b"extra" for name in extra})
@@ -122,6 +142,9 @@ class PackageTest(unittest.TestCase):
                  dict(leave_out=["assets/xifo/hub_banner.jpg"]), dict(leave_out=["assets/xifo/fonts/Selawik.ttf"]),
                  dict(leave_out=["assets/xifo/backdrop_tall.png"]), dict(leave_out=["assets/xifo/modes/era_plus.png"]),
                  dict(leave_out=["assets/licenses/Cinzel-font.txt"]),
+                 dict(leave_out=[ADDONS + "index.json"]), dict(leave_out=[ADDONS + "Gambits/Gambits.lua"]),
+                 dict(leave_out=[ADDONS + "servermenu/icons/squad.png"]), dict(extra=[ADDONS + "Gambits/unlisted.lua"]),
+                 dict(extra=[ADDONS + "libs/common.lua"]), dict(extra=["assets/xifo/ashita/addons/libs/common.lua"]),
                  dict(extra=["lib/arm64-v8a/libgame_2026_11_02.so"]), dict(extra=["lib/x86_64/libmain.so"]),
                  dict(extra=["assets/ROM/0/0.DAT"]), dict(extra=["assets/FFXiMain.dll"]),
                  dict(extra=["assets/xifo-release.jks"]), dict(extra=["assets/other.reg"])]
@@ -138,6 +161,50 @@ class PackageTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_apk(self.root / "small.apk", BUILD)
 
+    def test_addons_are_as_packed(self):
+        """The add-ons in the app are the ones its own list names, byte for byte, and the list is in order."""
+        def changed(how):
+            return stand_in(self.root / "addons.apk", change=how)
+
+        def other_file(listed, files):
+            files[ADDONS + "Gambits/Gambits.lua"] = b"-- something else"
+
+        def no_main(listed, files):
+            listed["addons"][0]["files"][0]["path"] = "other.lua"
+            files[ADDONS + "Gambits/other.lua"] = files.pop(ADDONS + "Gambits/Gambits.lua")
+
+        def none_start(listed, files):
+            for row in listed["addons"]:
+                row["start"] = False
+
+        def another_starts(listed, files):
+            listed["addons"][-1]["start"] = True
+
+        def wrong_order(listed, files):
+            listed["addons"][0], listed["addons"][1] = listed["addons"][1], listed["addons"][0]
+
+        def twice(listed, files):
+            listed["addons"][1]["files"].append(dict(listed["addons"][1]["files"][0]))
+
+        cases = [other_file, no_main, none_start, another_starts, wrong_order, twice,
+                 lambda listed, files: listed.update(format=2),
+                 lambda listed, files: listed.update(addons={}),
+                 lambda listed, files: listed["addons"][0].update(name="../Gambits"),
+                 lambda listed, files: listed["addons"][0].update(files=[]),
+                 lambda listed, files: listed["addons"][0]["files"][0].update(size=1),
+                 lambda listed, files: listed["addons"][0]["files"][0].pop("sha256"),
+                 lambda listed, files: listed["addons"].pop(2)]
+        for number, how in enumerate(cases):
+            with self.subTest(case=number):
+                with self.assertRaises(ValueError):
+                    check_apk(changed(how), BUILD, digest(LIBRARY))
+        check_apk(changed(None), BUILD, digest(LIBRARY))
+        (self.root / "addons.apk").unlink()
+        with zipfile.ZipFile(stand_in(self.root / "addons.apk", leave_out=[ADDONS + "index.json"]), "a") as apk:
+            apk.writestr(ADDONS + "index.json", b"not a list")
+        with self.assertRaises(ValueError):
+            check_apk(self.root / "addons.apk", BUILD, digest(LIBRARY))
+
     def test_the_look_is_the_overlays(self):
         """The list checked here is the list the overlay packs (android/game/apply.py), name for name."""
         import importlib.util
@@ -145,6 +212,8 @@ class PackageTest(unittest.TestCase):
         overlay = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(overlay)
         self.assertEqual(sorted(LOOK), sorted(overlay.LOOK))
+        self.assertEqual(ADDONS_START, overlay.ADDONS_ON)
+        self.assertTrue(all(name.startswith(ADDONS[len("assets/"):]) for name in overlay.addons()))
         for name in LOOK:
             with self.subTest(name=name):
                 with self.assertRaises(ValueError):

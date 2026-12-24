@@ -8,6 +8,9 @@ Needs a JDK (javac, java), a C compiler and openssl on PATH. It checks, against 
   - that backup codes are the New 3DS client's own (3ds/game/fox_core.c is compiled and asked);
   - the game files: a release made by the launcher's own builder (launcher_gamefiles.build) is fetched over a
     line that drops and damages downloads, stopped half way and carried on;
+  - the add-ons: the kit's own add-ons as apply.py packs them, put on a stand-in phone, kept across a later app
+    and the player's own switches; and a stand-in for Ashita's archive, fetched over a line that drops, taken
+    only when its files add up to what apply.py worked out, and refused when it is anything else;
   - the Hub page itself (HubActivity): every page opened and every button pressed, as a player would, with
     stand-ins for Android (tests/shim). That finds a page that breaks or says the wrong thing. It does not show
     what a real phone does differently.
@@ -27,12 +30,15 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 GAME = HERE.parent
 KIT = GAME.parents[1]
-LOGIC = ["Json", "Pin", "HubException", "HubHttp", "HubApi", "BackupCode", "GameFiles"]
+LOGIC = ["Json", "Pin", "HubException", "HubHttp", "HubApi", "BackupCode", "Fetch", "GameFiles", "Addons"]
+
+ASHITA_REF = "0123456789abcdef0123456789abcdef01234567"      # the stand-in archive's commit
 
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(GAME))
@@ -131,6 +137,68 @@ def small_release(work):
     return out, [b["name"] for b in manifest["bundles"]]
 
 
+def write_assets(to, packed):
+    for name, data in packed.items():
+        path = to / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+
+def addon_assets(work):
+    """The add-ons the app carries, as apply.py packs them from the kit, and a later app's: one add-on changed,
+    one file gone and one new. Returns (this app's folder of them, the later app's)."""
+    now, later, kit = work / "addon-assets", work / "addon-assets-later", work / "kit-later"
+    write_assets(now, apply.addons())
+    for name in apply.ADDONS_ON + apply.ADDONS_OFF:
+        shutil.copytree(KIT / "addons-src" / name, kit / "addons-src" / name)
+    with open(kit / "addons-src/squadpass/squadpass.lua", "ab") as handle:
+        handle.write(b"\n-- a later version\n")
+    (kit / "addons-src/Gambits/README.md").unlink()
+    (kit / "addons-src/Gambits/later.lua").write_text("return 'new in a later app'\n")
+    write_assets(later, apply.addons(kit))
+    return now / "xifo/addons", later / "xifo/addons"
+
+
+def ashita_archive(folder):
+    """A stand-in for Ashita's archive as GitHub sends it: one folder holding add-ons, libraries, settings and
+    licenses, and beside them what the app must leave alone (Windows programs, a hidden folder, plugins, a start
+    script). Returns (its file's name, what the files the app takes add up to, by apply.py's own count)."""
+    rng = random.Random(11)
+    library = "".join(f"-- line {n} of a library, {rng.random()}\n" for n in range(900)).encode()
+
+    def addon(name, about):
+        return (f"addon.name    = '{name}';\naddon.author  = 'atom0s';\naddon.version = '1.1';\n"
+                f"addon.desc    = '{about}';\n").encode()
+
+    files = {
+        "Ashita.dll": b"MZ, a Windows program", "Ashita-cli.exe": b"MZ", "README.md": b"Ashita\n",
+        "LICENSE.md": b"# Licenses\nAshita is released under the GNU GPL v3 license.\n",
+        "LICENSE - GPLv3.md": b"GNU GENERAL PUBLIC LICENSE\n", "LICENSE - LGPLv3.md": b"GNU LESSER GENERAL PUBLIC LICENSE\n",
+        "plugins/Addons.dll": b"MZ", "scripts/default.txt": b"/load addons\n/addon load fps\n",
+        "config/ashita/ashita.offsets.ini": b"[target.target]\noffset1 = 0x02F0\n",
+        "config/boot/example.ini": b"[ashita.boot]\n",
+        "addons/.vscode/settings.json": b"{}",
+        "addons/libs/common.lua": library, "addons/libs/imgui.lua": b"return {}\n",
+        "addons/libs/socket/ssl.dll": b"MZ", "addons/libs/socket/http.lua": b"return {}\n",
+        "addons/fps/fps.lua": addon("fps", "Displays the current game FPS on screen."),
+        "addons/distance/distance.lua": addon("distance", "Displays the distance between you and your target."),
+        "addons/chatfix/chatfix.lua": addon("chatfix", "Fixes private server chat issues related to a client update."),
+        "addons/tParty/tparty.lua": addon("tparty", "Displays party member TP and target health."),
+        "addons/blucheck/blucheck.lua": addon("blucheck", "Tracks the blue magic you still have to learn."),
+        "addons/blucheck/data/spells.json": b"[]",
+        "addons/broken/readme.txt": b"no main file here",
+    }
+    path = folder / f"Ashita-v4beta-{ASHITA_REF}.zip"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as packed:
+        packed.writestr(f"Ashita-v4beta-{ASHITA_REF}/", b"")
+        for rel, data in files.items():
+            packed.writestr(f"Ashita-v4beta-{ASHITA_REF}/{rel}", data)
+    digest, count = apply.ashita_digest(path)
+    if count != 15 or path.stat().st_size < 4000:
+        raise SystemExit("The stand-in for Ashita's archive did not come out as planned.")
+    return path.name, digest
+
+
 def kit_door(work, door, cert, key, kit):
     """The stand-in Hub behind the kit's own door: launcher_coop.Host, the code a world answers the handheld
     routes with (its TLS, its request handling, its own answer to "which release"). Only the Hub's private
@@ -159,7 +227,7 @@ def kit_door(work, door, cert, key, kit):
     return port
 
 
-def pages(work, folder, cert, key, pin, pin_hex, pictures=None):
+def pages(work, folder, cert, key, pin, pin_hex, archive, ashita, pictures=None):
     """Walks the Hub page through, against a Hub and a file host of its own. Returns what they saw."""
     kit, code = "v0.5.7", "AB12CD34EF56"
     door = fake_hub.Door("127.0.0.1", pin, kit=kit)
@@ -172,12 +240,14 @@ def pages(work, folder, cert, key, pin, pin_hex, pictures=None):
         _server, port = fake_hub.serve_door(door, cert, key)
     release = fake_hub.Release(str(folder))
     release.pause = 0.3                    # a download that takes a moment, so the page is seen while it runs
+    release.cut[archive] = [100, 100, 100, 100]     # Ashita's archive: the line drops on every try of the first press
     files_port = release.start()
-    # the app's own files as apply.py puts them in: the fonts, pictures and their licenses
+    # the app's own files as apply.py puts them in: the fonts, pictures and their licenses, and its add-ons
     assets = work / "pages-assets"
     for name, path in apply.look().items():
         (assets / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, assets / name)
+    write_assets(assets, apply.addons())
     shutil.copyfile(KIT / "LICENSE", assets / "licenses" / "XI-Forever-Offline.txt")
     (assets / "licenses" / "XI-on-Anything.txt").write_text("A stand-in for a license.\n")
     # the app as apply.py writes its settings: an older release than the Hub's kit, here
@@ -185,7 +255,8 @@ def pages(work, folder, cert, key, pin, pin_hex, pictures=None):
     generated.mkdir(parents=True)
     (generated / "Config.java").write_text(apply.config({
         "host": "127.0.0.1", "port": port, "pin": pin, "old": ["127.0.0.9"], "version": "v0.5.6", "code": 5006,
-        "build": apply.GAME_BUILD, "gamefiles": apply.GAMEFILES, "origin": f"http://127.0.0.1:{files_port}"}))
+        "build": apply.GAME_BUILD, "gamefiles": apply.GAMEFILES, "origin": f"http://127.0.0.1:{files_port}",
+        "ashita": dict(apply.ASHITA, origin=f"http://127.0.0.1:{files_port}", ref=ASHITA_REF, digest=ashita)}))
     classes = work / "pages-classes"
     sources = sorted((HERE / "shim").rglob("*.java"))
     sources += [GAME / "java" / "com" / "xiforever" / "game" / name for name in apply.JAVA]
@@ -234,6 +305,9 @@ def main():
         damaged[len(damaged) // 2] ^= 0x55
         release.swap[bundles[0]] = bytes(damaged)          # arrives damaged once
         release.cut[bundles[1]] = [1000, 30000]            # the line drops twice
+        addon_now, addon_later = addon_assets(work)
+        archive, ashita = ashita_archive(folder)
+        release.cut[archive] = [300]                       # and once while Ashita's archive comes down
         files_port = release.start()
 
         classes = work / "classes"
@@ -242,7 +316,7 @@ def main():
         run([tool("javac"), "-encoding", "UTF-8", "-Xlint:-options", "-nowarn", "-source", "8", "-target", "8",
              "-d", classes, *sources])
         command = [tool("java"), "-ea", "-cp", classes, "com.xiforever.game.Tests", work, port, pin, other_port,
-                   files_port]
+                   files_port, addon_now, addon_later, ASHITA_REF, ashita]
         if args.real_list:
             command.append(args.real_list.resolve())
         run(command)
@@ -263,6 +337,8 @@ def main():
         name, length = (work / "resume.txt").read_text().split()
         if (name, int(length)) not in release.requests:
             problems.append(f"the stopped download did not carry on at byte {length} of {name}")
+        if [name for name, _s in release.requests].count(archive) < 2:
+            problems.append("Ashita's archive was not fetched again after the line dropped")
         if problems:
             raise SystemExit("FAILED: " + "; ".join(problems))
         print(f"stand-ins: {len(door.log)} door requests, {len(release.requests)} file requests, "
@@ -272,7 +348,7 @@ def main():
         if args.pictures:
             pictures = args.pictures.resolve()
             pictures.mkdir(parents=True, exist_ok=True)
-        walked, fetched = pages(work, folder, cert, key, pin, pin_hex, pictures)
+        walked, fetched = pages(work, folder, cert, key, pin, pin_hex, archive, ashita, pictures)
         sent = {}
         for path, _token, body in walked.log:
             sent.setdefault(path.rsplit("/v1/", 1)[-1], []).append(body)
@@ -297,6 +373,8 @@ def main():
             problems.append("the kit's door did not answer the release question itself")
         if not any(name == "gamefiles.json" for name, _start in fetched.requests):
             problems.append("the pages never fetched the list of game files")
+        if [name for name, _start in fetched.requests].count(archive) != 5:
+            problems.append("the pages did not fetch Ashita's archive four times in vain and then once whole")
         if problems:
             raise SystemExit("FAILED: " + "; ".join(problems))
         print(f"stand-ins for the pages: {len(walked.log)} door requests"

@@ -69,6 +69,16 @@ public final class Pages {
         }
     }
 
+    private static void set(String name, Object value) {
+        try {
+            Field f = HubActivity.class.getDeclaredField(name);
+            f.setAccessible(true);
+            f.set(app, value);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
     /* The question over the page, or null. */
     private static View asking() {
         return (View) get("asking");
@@ -192,6 +202,13 @@ public final class Pages {
             if (pressable(v) && label(v).equals(label))
                 return true;
         return false;
+    }
+
+    /* A whole line to press, as the page shows it: [its name | the rest of its lettering]. */
+    private static String line(String name) {
+        StringBuilder all = new StringBuilder();
+        describe(button(name), all);
+        return all.toString().trim();
     }
 
     private static EditText field(String hint) {
@@ -923,6 +940,7 @@ public final class Pages {
         sees("not affiliated with or endorsed by Square Enix");
         sees("github.com/ff-on-anything/xi-on-anything");
         sees("github.com/Hurami89/xi-forever-offline");
+        sees("github.com/AshitaXI/Ashita-v4beta");
         ok(hasButton("Cinzel-font") && hasButton("Selawik-font"), "the fonts' licenses are listed with the others");
         snap("about");
         tap("XI-Forever-Offline");
@@ -935,6 +953,184 @@ public final class Pages {
         tap("Selawik-font");
         sees("SIL OPEN FONT LICENSE");
         back();
+        back();
+        sees("[Play]");
+
+        // --- add-ons: nothing to switch before Ashita's files are on the phone ---
+        Addons.retryPause = 10;
+        File cfg = new File(phone, "data/addons.cfg"), ashita = new File(phone, "data/ashita");
+        sees("[Add-ons  \u00B7  not set up]");
+        tap("Add-ons");
+        sees("Squads, Gambits, the Trove and other windows over the game, as on a PC.");
+        sees("New on phones and still being tried.");
+        sees("it gets them from Ashita's page on GitHub");
+        ok(hasButton("Get the add-on files") && !hasButton("Add-ons: on") && !hasButton("Gambits"),
+                "before Ashita's files are here there is one thing to press");
+        snap("addons-first", true);
+        // a line that drops on every try: the page says so, keeps nothing half done, and offers it again
+        tap("Get the add-on files");
+        told("Ashita's files could not be downloaded");
+        told("Check your connection and try again.");
+        ok(hasButton("Get the add-on files") && !ashita.exists() && !new File(phone, "downloads").exists() && !cfg.exists(),
+                "nothing of a download that failed is kept");
+        same(0, app.window.flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON, "the screen may sleep again");
+        // one thing at a time while it comes down
+        ok(button("Get the add-on files").performClick(), "it takes a press");
+        ok((Boolean) get("busy") && ((View) get("spinner")).isShown(), "the download runs, and the page shows it");
+        told("Getting Ashita's files...");
+        ok((app.window.flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0, "the screen stays on meanwhile");
+        button("Get the add-on files").performClick();
+        app.onBackPressed();
+        settle();
+        told("The add-ons are ready. The ones that are On start with the game.");
+        ok(!app.finished && !hasButton("Get the add-on files"), "a second press and Back wait for it");
+        same(0, app.window.flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON, "and the screen may sleep again");
+        // --- the add-ons: XI: Forever Offline's own first, the ones a PC starts switched on ---
+        ok(chosen("Add-ons: on"), "the one switch for all of them is on");
+        for (String on : new String[] {"Gambits", "servermenu", "XITrove", "squadpass", "hcicons"})
+            ok(line(on).startsWith("[" + on + " | ") && line(on).endsWith(" | On]"), on + " starts with the game: " + line(on));
+        for (String off : new String[] {"squadexp", "squadtrade", "squadpanel", "autobox", "autora", "weather", "craftzilla"})
+            ok(line(off).endsWith(" | Off]"), off + " is there, switched off: " + line(off));
+        ok(line("servermenu").contains("The XI: Forever Offline menu") && line("XITrove").contains("account-wide item storage"),
+                "each says what it is, in its own words");
+        sees("[Choose from 5 more]");
+        sees("/menu for Squads and its Orders bar, /gambits for Gambits, /trove for the Trove.");
+        sees("Config, Interface, Addon Scale");
+        snap("addons");
+        snap("addons-screen", true);
+        ok(new File(ashita, "addons/libs/common.lua").isFile() && new File(ashita, "addons/Gambits/Gambits.lua").isFile()
+                && new File(ashita, "addons/servermenu/squadplan_orders.lua").isFile() && new File(ashita, "LICENSE.md").isFile()
+                && !new File(phone, "downloads").exists(), "Ashita's files and the app's own add-ons are on the phone");
+        List<String> kept = Files.readAllLines(cfg.toPath(), StandardCharsets.UTF_8);
+        same(Arrays.asList("Gambits = on", "servermenu = on", "XITrove = on", "squadpass = on", "hcicons = on", "squadexp = off"),
+                kept.subList(1, 7), "the game's own file names them in the order they load");
+        ok(kept.contains("fps = off") && kept.contains("chatfix = off"), "and knows Ashita's own, off");
+        same("addon_scale=1\n", new String(Files.readAllBytes(new File(phone, "data/modern.cfg").toPath()), StandardCharsets.UTF_8),
+                "add-on windows get a size for this screen, once");
+        // a press on a line switches it, in the game's own file
+        tap("squadpass");
+        tap("squadexp");
+        ok(line("squadpass").endsWith(" | Off]") && line("squadexp").endsWith(" | On]"), "a press switches a line");
+        kept = Files.readAllLines(cfg.toPath(), StandardCharsets.UTF_8);
+        ok(kept.contains("squadpass = off") && kept.contains("squadexp = on") && kept.contains("Gambits = on"),
+                "and the game's file says the same");
+        tap("squadpass");
+        tap("squadexp");
+        ok(line("squadpass").endsWith(" | On]") && line("squadexp").endsWith(" | Off]"), "and back");
+        // --- more add-ons: Ashita's own, off until the player says so; one that does harm here cannot be pressed ---
+        tap("Choose from 5 more");
+        sees("More add-ons");
+        sees("Made for a PC and not tried on a phone.");
+        sees("Ashita's own");
+        seesNot("Added by you");
+        same("[fps | 1.1 | Displays the current game FPS on screen. | Off]", line("fps"), "one of Ashita's own");
+        ok(hasButton("tParty") && hasButton("blucheck") && hasButton("distance") && !hasButton("chatfix") && !hasButton("Gambits"),
+                "Ashita's own are listed, and chatfix cannot be pressed");
+        sees("Do not use here. It is for servers with the old chat layout");
+        snap("addons-more");
+        tap("fps");
+        ok(line("fps").endsWith(" | On]") && Files.readAllLines(cfg.toPath(), StandardCharsets.UTF_8).contains("fps = on"),
+                "one of Ashita's own is switched on");
+        tap("fps");
+        back();
+        ok(chosen("Add-ons: on"), "Back returns to the add-ons");
+        back();
+        sees("[Add-ons  \u00B7  on]");
+        // an add-on the player put on the phone is listed too, as theirs, and off
+        write(new File(ashita, "addons/mine/mine.lua"),
+                "addon.name = 'mine';\naddon.version = '0.1';\naddon.desc = 'My own add-on.';\n".getBytes(StandardCharsets.UTF_8));
+        tap("Add-ons");
+        tap("Choose from 6 more");
+        sees("Added by you");
+        same("[mine | 0.1 | My own add-on. | Off]", line("mine"), "the player's own add-on");
+        ok(Files.readAllLines(cfg.toPath(), StandardCharsets.UTF_8).contains("mine = off"), "known to the game, and off");
+        back();
+        back();
+
+        // --- into the game with add-ons: its add-on host is switched on, after everything the Hub page asks for ---
+        int from = app.started.size();
+        tap("Play");
+        tap("Testera");
+        answer("Enter the Hub as Testera?", true);
+        gameArgs = (String[]) gameStart(from).extras.get(GameActivity.EXTRA_ARGS);
+        same(10, gameArgs.length, "the game's arguments with add-ons: " + Arrays.toString(gameArgs));
+        same(Arrays.asList("--server", Config.HUB_HOST, "--user"), Arrays.asList(gameArgs).subList(0, 3), "the server first");
+        same(Arrays.asList("--trust", "off", "--android-addons", "1"), Arrays.asList(gameArgs).subList(6, 10),
+                "the add-on host is switched on");
+        same(2, ((String[]) app.started.get(from).extras.get(GameActivity.EXTRA_ENV)).length, "the same environment");
+        // the game closed at once: the page says where the switch is
+        app.onResume();
+        settle();
+        told("The game closed soon after it started. If it keeps doing that, switch Add-ons off under This phone, and tell us.");
+        // a game that ran for a while says nothing on return
+        tap("Testera");
+        answer("Enter the Hub as Testera?", true);
+        set("gameStarted", System.currentTimeMillis() - 120000);
+        app.onResume();
+        settle();
+        same("", note(), "a game that ran with add-ons says nothing on return");
+        back();
+        // the game's own Config > Addons, or an add-on that did not load, changed the file: the page follows it
+        write(cfg, ("# Config > Addons: the addons that load with the game (on) and the ones known but left off.\n"
+                + "Gambits = on\nservermenu = on\nXITrove = off\n").getBytes(StandardCharsets.UTF_8));
+        tap("Add-ons");
+        ok(line("XITrove").endsWith(" | Off]") && line("Gambits").endsWith(" | On]"), "what the game wrote is what the page shows");
+        ok(line("squadpass").endsWith(" | Off]"), "an add-on whose line is gone is off, and is not switched on a second time");
+        write(cfg, "Gambits = off\nservermenu = on\n".getBytes(StandardCharsets.UTF_8));
+        app.onResume();                                // back from the game with the page open
+        settle();
+        ok(line("Gambits").endsWith(" | Off]"), "the page reads the game's file again on return");
+        tap("Gambits");
+        ok(line("Gambits").endsWith(" | On]") && Files.readAllLines(cfg.toPath(), StandardCharsets.UTF_8).contains("Gambits = on"),
+                "and switches it from there");
+        // --- all of them off: the game starts as it did before ---
+        tap("Add-ons: on");
+        ok(hasButton("Add-ons: off") && !chosen("Add-ons: off") && !hasButton("Gambits") && !hasButton("Choose from 6 more"),
+                "the one switch is off, and nothing else is offered");
+        sees("Off: the game starts without any of them.");
+        snap("addons-off", true);
+        back();
+        sees("[Add-ons  \u00B7  off]");
+        from = app.started.size();
+        tap("Play");
+        tap("Testera");
+        answer("Enter the Hub as Testera?", true);
+        same(8, ((String[]) gameStart(from).extras.get(GameActivity.EXTRA_ARGS)).length, "no add-on host when they are off");
+        app.onResume();
+        settle();
+        same("", note(), "and nothing is said about add-ons");
+        back();
+        tap("Add-ons");
+        tap("Add-ons: off");
+        ok(chosen("Add-ons: on") && line("Gambits").endsWith(" | On]"), "on again, with the switches as they were");
+        back();
+        // another world gets them too
+        from = app.started.size();
+        tap("Play on another world");
+        answer("the game's own sign-in screen", true);
+        same(Arrays.asList("--android-addons", "1"), Arrays.asList((String[]) gameStart(from).extras.get(GameActivity.EXTRA_ARGS)),
+                "another world: the add-on host, and still no server");
+        same(0, ((String[]) app.started.get(from).extras.get(GameActivity.EXTRA_ENV)).length, "and no key or password");
+        set("gameStarted", 0L);
+        // add-ons that cannot be made ready stop the start: the page says why, and how to play without them
+        ok(cfg.delete() && new File(cfg, "in the way").mkdirs(), "the game's file cannot be written");
+        from = app.started.size();
+        tap("Play");
+        tap("Testera");
+        answer("Enter the Hub as Testera?", true);
+        told("The add-ons could not be made ready: Cannot replace");
+        told("Switch Add-ons off under This phone to play without them.");
+        same(from, app.started.size(), "the game is not started with half its add-ons");
+        back();
+        tap("Add-ons");
+        told("Cannot replace");
+        ok(chosen("Add-ons: on"), "the add-ons page still opens, and says what is wrong");
+        back();
+        ok(new File(cfg, "in the way").delete() && cfg.delete(), "tidy");
+        tap("Add-ons");
+        ok(line("Gambits").endsWith(" | Off]") && line("squadpass").endsWith(" | Off]"),
+                "after the game's file is lost every add-on is off until the player says otherwise");
+        same("", note(), "and nothing is wrong any more");
         back();
         sees("[Play]");
 
@@ -1003,6 +1199,7 @@ public final class Pages {
         ok(!shows("hub_banner.jpg") && !((View) get("backdrop")).isShown(), "no pictures");
         sees("XI: Forever Offline");                   // the name, where the banner would be
         sees("[Play]");
+        seesNot("Add-ons");                            // a build that carries no add-ons offers none
         tap("Play");
         sees("[Testera | RDM  \u00B7  Era+]");
         same(null, shield("Testera"), "no shield without its picture");
