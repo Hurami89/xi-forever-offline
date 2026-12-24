@@ -23,6 +23,9 @@ PlayOnline Tetra Master game, (c) SQUARE ENIX CO., LTD. They are used in tribute
 ## Launcher
 - [LocalXI](https://github.com/seamuswilkie31-dev/LocalXI) by seamuswilkie31-dev: the controller setup (OPTIONS > Controller, launcher_gamepad.py) is ported from its Gamepad.cs (GPL v3).
 
+## Android app
+- [XI on Anything](https://github.com/ff-on-anything/xi-on-anything) by its contributors (MIT): the game itself on Android. The Android TEST app (XIFO Hub, `android/`) is built on GitHub from its source at a pinned commit, with our Hub pages in front. None of its code is copied into this repository. Its license and those of the libraries it builds (SDL, Mbed TLS, LuaJIT, Dear ImGui, glslang and others) travel with the app, under About and licenses.
+
 ## Squad chat
 - [Squad Chatter](https://github.com/35MillInteractive/squad-chatter) by Eric Tapia / 35 Mill Interactive (MIT): the squad chat's topic order (your own story, your mission, the zone, a mate's interests), the rule that mates never talk about a mission you have not reached, the present-or-away rule, and the 75-era mission names (squad-chat/talekeeper.py, squad-chat/data/story_names.json) come from it.
 

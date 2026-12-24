@@ -1,0 +1,237 @@
+"""The overlay installer, against a clean XI on Anything checkout at the pinned revision.
+
+  python3 android/game/tests/test_apply.py <checkout> [--android-jar android.jar --sdl-java <SDL's java folder>
+                                                         [--oldest-jar <Android 10's android.jar>]]
+
+Works on copies of the few files the overlay touches: the checkout is not changed. With --android-jar and
+--sdl-java it also compiles all of the app's Java (SDL's, upstream's and ours) the way the packager does.
+With --oldest-jar it then compiles the app's own pages against the oldest Android the app installs on, so a
+call that only a newer Android has cannot slip in unnoticed (the few that are there on purpose are NEWER).
+"""
+import argparse
+import base64
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import apply  # noqa: E402
+
+CHECKOUT = None
+ANDROID_JAR = None
+SDL_JAVA = None
+OLDEST_JAR = None
+# What the app's own pages use that Android 10 (API 29) does not have. Each is used behind a check of the
+# Android version (HubActivity: canReadAnywhere, useCopy). Anything else newer fails the test.
+NEWER = {"method isExternalStorageManager()": 1, "variable ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION": 1,
+         "variable ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION": 1}
+NS = "{http://schemas.android.com/apk/res/android}"
+HUB = {"FOXI_3DS_HOST": "", "FOXI_3DS_PIN": ""}
+
+
+def clean_copy(to):
+    """The files the overlay reads, copied out of the checkout."""
+    for name in apply.BLOBS:
+        (to / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(CHECKOUT / name, to / name)
+    shutil.copytree(CHECKOUT / apply.MAIN / "res", to / apply.MAIN / "res")
+    shutil.copyfile(CHECKOUT / "LICENSE", to / "LICENSE")
+    for folder in sorted((CHECKOUT / "third_party").iterdir()):
+        (to / "third_party" / folder.name).mkdir(parents=True)
+        for name in apply.NOTICES:
+            if (folder / name).is_file():
+                shutil.copyfile(folder / name, to / "third_party" / folder.name / name)
+    return to
+
+
+class Overlay(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(tempfile.mkdtemp(prefix="xifo-apply-"))
+        self.addCleanup(shutil.rmtree, self.work, True)
+        self.root = clean_copy(self.work / "client")
+
+    def test_writes_the_app(self):
+        cfg, names = apply.apply(self.root, dict(HUB, XIFO_ANDROID_VERSION="v0.5.8"))
+        self.assertEqual((cfg["version"], cfg["code"], cfg["build"]), ("v0.5.8", 5008, "2026-12-03"))
+        package = self.root / apply.MAIN / "java/com/xiforever/game"
+        for name in apply.JAVA + ("Config.java",):
+            self.assertTrue((package / name).is_file(), name)
+        # the Hub in the app is the one official Hub of the kit's own worlds.json
+        import launcher_coop
+        hub = [w["invite"] for w in launcher_coop.read_worlds((apply.KIT / "worlds.json").read_text("utf-8-sig"))
+               if w["official"]][0]
+        config = (package / "Config.java").read_text()
+        self.assertIn(f'HUB_HOST = "{hub["address"]}"', config)
+        self.assertIn(f"HUB_PORT = {hub['port']};", config)
+        self.assertIn(f'HUB_PIN = "{hub["pin"]}"', config)
+        self.assertIn('VERSION = "v0.5.8"', config)
+        self.assertIn('GAME_BUILD = "2026-12-03"', config)
+        self.assertIn("OLD_HOSTS = {};", config)
+        # the game's files come from the project's own release, over a secure address
+        self.assertIn('GAMEFILES_ORIGIN = "https://github.com";', config)
+        self.assertIn('GAMEFILES_REPO = "Hurami89/xi-forever-gamefiles";', config)
+        # nothing of the tests goes into the app
+        self.assertEqual(sorted(p.name for p in package.iterdir()), sorted(apply.JAVA + ("Config.java",)))
+        self.assertFalse((self.root / apply.MAIN / "java/android").exists())
+        # the icon is the kit's, the banner the Hub's own
+        for density in apply.ICONS:
+            self.assertEqual((self.root / apply.MAIN / f"res/mipmap-{density}/ic_launcher.png").read_bytes(),
+                             (apply.HERE / f"res/mipmap-{density}/ic_launcher.png").read_bytes())
+        self.assertEqual((self.root / apply.MAIN / "assets/xifo/hub_banner.jpg").read_bytes(),
+                         (apply.KIT / "assets/worlds/hub_banner.jpg").read_bytes())
+        self.assertIn("XIFO Hub can read", (self.root / apply.ACTIVITY).read_text())
+        # the licenses the app shows: the client's, ours, and the libraries'
+        licenses = self.root / apply.MAIN / "assets/licenses"
+        self.assertEqual((licenses / "XI-on-Anything.txt").read_bytes(), (CHECKOUT / "LICENSE").read_bytes())
+        self.assertEqual((licenses / "XI-Forever-Offline.txt").read_bytes(), (apply.KIT / "LICENSE").read_bytes())
+        for library in ("mbedtls", "luajit", "imgui", "luasocket", "lfs", "sqlite", "sdl3", "vma"):
+            self.assertGreater((licenses / f"{library}.txt").stat().st_size, 20, library)
+        self.assertTrue((self.root / apply.MARK).is_file())
+        self.assertEqual(len(names), len(set(names)))
+
+    def test_manifest(self):
+        apply.apply(self.root, HUB)
+        text = (self.root / apply.MANIFEST).read_text()
+        self.assertEqual(text.count('android:minSdkVersion="28"'), 1)        # the packager rewrites exactly this
+        tree = ET.fromstring(text)
+        self.assertEqual(tree.get("package"), "com.xiforever.game")
+        app = tree.find("application")
+        self.assertEqual(app.get(NS + "label"), "XIFO Hub")
+        self.assertIsNone(app.get(NS + "debuggable"))
+        self.assertEqual(app.get(NS + "allowBackup"), "false")
+        self.assertEqual(app.get(NS + "extractNativeLibs"), "true")
+        activities = {a.get(NS + "name"): a for a in app.findall("activity")}
+        self.assertEqual(sorted(activities), ["com.rubymatrix.xionanything.BuildActivity",
+                                              "com.rubymatrix.xionanything.GameActivity",
+                                              "com.xiforever.game.HubActivity"])
+        entry = activities["com.xiforever.game.HubActivity"]
+        self.assertEqual(entry.get(NS + "exported"), "true")
+        self.assertIsNone(entry.get(NS + "launchMode"))       # a single-task entry would end the game on return
+        launchers = [a.get(NS + "name") for a in app.findall("activity")
+                     if a.find("intent-filter/category[@" + NS + "name='android.intent.category.LAUNCHER']") is not None]
+        self.assertEqual(launchers, ["com.xiforever.game.HubActivity"])
+        for name in ("com.rubymatrix.xionanything.BuildActivity", "com.rubymatrix.xionanything.GameActivity"):
+            self.assertEqual(activities[name].get(NS + "exported"), "false")
+            self.assertEqual(activities[name].get(NS + "process"), ":game")
+            self.assertEqual(activities[name].get(NS + "screenOrientation"), "landscape")
+        permissions = sorted(p.get(NS + "name") for p in tree.findall("uses-permission"))
+        self.assertEqual(permissions, ["android.permission.ACCESS_NETWORK_STATE", "android.permission.INTERNET",
+                                       "android.permission.MANAGE_EXTERNAL_STORAGE",
+                                       "android.permission.READ_EXTERNAL_STORAGE",
+                                       "android.permission.WRITE_EXTERNAL_STORAGE"])
+        self.assertEqual(tree.find("uses-sdk").get(NS + "targetSdkVersion"), "35")
+        # every Java class the manifest names exists after the overlay
+        for name in activities:
+            self.assertTrue((self.root / apply.MAIN / "java" / (name.replace(".", "/") + ".java")).is_file(), name)
+
+    def test_packager(self):
+        apply.apply(self.root, dict(HUB, XIFO_ANDROID_VERSION="v1.12.3"))
+        text = (self.root / apply.PACKAGER).read_text()
+        compile(text, apply.PACKAGER, "exec")
+        start = text.index("def version():")
+        scope = {"buildinfo": types.SimpleNamespace(runtime=lambda: {"build": "2026-12-03", "version": "0.2.80"})}
+        exec(text[start:text.index("\n\n\n", start)], scope)
+        self.assertEqual(scope["version"](), (1012003, "v1.12.3"))
+        self.assertIn("shutil.copytree(ROOT / 'platforms/android/app/src/main/assets', assets,", text)
+        self.assertIn("for found in sorted(CACHE.glob(pattern)):", text)
+
+    def test_versions(self):
+        self.assertEqual(apply.version_code("v0.5.8"), 5008)
+        self.assertEqual(apply.version_code("v0.5.8-rc.1"), 5008)
+        self.assertEqual(apply.version_code("v12.0.1"), 12000001)
+        for test in ("dev", "test-41", "v1.2", "0.5.8", "v0.5.8+x"):
+            self.assertEqual(apply.version_code(test), 1, test)
+        self.assertLess(apply.version_code("test-9"), apply.version_code("v0.0.2"))
+        self.assertLess(apply.version_code("v0.5.999"), apply.version_code("v0.6.0"))
+
+    def test_settings(self):
+        pin = "SHA256:" + base64.b64encode(bytes(range(32))).decode()[:-1]
+        cfg = apply.settings({"FOXI_3DS_HOST": "10.1.2.3", "FOXI_3DS_PIN": pin, "FOXI_3DS_PORT": "5555",
+                              "FOXI_3DS_OLD_HOSTS": "10.1.2.1 10.1.2.2"})
+        self.assertEqual((cfg["host"], cfg["port"], cfg["pin"], cfg["old"]), ("10.1.2.3", 5555, pin, ["10.1.2.1", "10.1.2.2"]))
+        self.assertIn('OLD_HOSTS = {"10.1.2.1", "10.1.2.2"};', apply.config(cfg))
+        bad = [{"FOXI_3DS_HOST": "10.1.2.3"}, {"FOXI_3DS_PIN": pin}, {"FOXI_3DS_HOST": "hub.example", "FOXI_3DS_PIN": pin},
+               {"FOXI_3DS_HOST": "10.1.2.3", "FOXI_3DS_PIN": pin[:-1]}, {"FOXI_3DS_HOST": "10.1.2.3", "FOXI_3DS_PIN": pin + "="},
+               {"FOXI_3DS_HOST": "10.1.2.3", "FOXI_3DS_PIN": pin, "FOXI_3DS_PORT": "70000"},
+               {"FOXI_3DS_OLD_HOSTS": "not-an-address"}, {"XIFO_ANDROID_VERSION": 'v1"; evil'},
+               {"XIFO_ANDROID_VERSION": "x" * 29}]
+        for env in bad:
+            with self.assertRaises(ValueError, msg=str(env)):
+                apply.settings(env)
+
+    def test_refuses_what_it_does_not_know(self):
+        apply.apply(self.root, HUB, check=True)
+        self.assertFalse((self.root / apply.MARK).exists())          # --check writes nothing
+        self.assertFalse((self.root / apply.MAIN / "java/com/xiforever").exists())
+        for name in apply.BLOBS:
+            other = clean_copy(self.work / ("changed-" + Path(name).name))
+            with open(other / name, "ab") as handle:
+                handle.write(b"\n")
+            with self.assertRaises(ValueError, msg=name):
+                apply.apply(other, HUB)
+            self.assertFalse((other / apply.MARK).exists(), name)       # all or nothing
+        apply.apply(self.root, HUB)
+        with self.assertRaises(ValueError):
+            apply.apply(self.root, HUB)                               # never twice
+
+    def test_login_check_is_in_place(self):
+        apply.apply(self.root, HUB)
+        text = (self.root / apply.LOGIN).read_text()
+        check = text.index("static int xifo_pin_ok(")
+        opener = text.index("static int mb_open(")
+        guard = text.index("if (!xifo_pin_ok(&t->ssl))")
+        ready = text.index("\tt->ready = 1;\n\treturn 1;\nfail:")
+        self.assertLess(check, opener)
+        self.assertLess(opener, guard)
+        self.assertLess(guard, ready)                # the link is not ready before the key is checked
+        self.assertEqual(text.count("XIFO_LOGIN_PIN"), 4)
+
+    def test_java_compiles(self):
+        if not (ANDROID_JAR and SDL_JAVA):
+            self.skipTest("needs --android-jar and --sdl-java")
+        apply.apply(self.root, dict(HUB, XIFO_ANDROID_VERSION="test-1"))
+        sources = sorted(Path(SDL_JAVA).rglob("*.java")) + sorted((self.root / apply.MAIN / "java").rglob("*.java"))
+        javac = shutil.which("javac") if not os.environ.get("JAVA_HOME") else str(Path(os.environ["JAVA_HOME"]) / "bin/javac")
+        done = subprocess.run([javac, "-encoding", "UTF-8", "-Xlint:-options", "-source", "8", "-target", "8",
+                               "-bootclasspath", str(ANDROID_JAR), "-d", str(self.work / "classes"),
+                               *map(str, sources)], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr[-4000:])
+        made = {p.name for p in (self.work / "classes/com/xiforever/game").glob("*.class")}
+        for name in apply.JAVA + ("Config.java",):
+            self.assertIn(name.replace(".java", ".class"), made)
+        if not OLDEST_JAR:
+            return
+        ours = sorted((self.root / apply.MAIN / "java/com/xiforever/game").glob("*.java"))
+        old = subprocess.run([javac, "-encoding", "UTF-8", "-Xlint:-options", "-Xmaxerrs", "1000", "-source", "8",
+                              "-target", "8", "-bootclasspath", str(OLDEST_JAR), "-cp", str(self.work / "classes"),
+                              "-d", str(self.work / "old-classes"), *map(str, ours)], capture_output=True, text=True)
+        found = {}
+        for line in old.stderr.splitlines():
+            if line.strip().startswith("symbol:"):
+                symbol = " ".join(line.split()[1:])
+                found[symbol] = found.get(symbol, 0) + 1
+        self.assertEqual(found, NEWER, "The app's pages use something Android 10 does not have:\n" + old.stderr[-4000:])
+        self.assertEqual(old.stderr.count(": error:"), sum(NEWER.values()), old.stderr[-4000:])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("checkout", type=Path)
+    parser.add_argument("--android-jar", type=Path)
+    parser.add_argument("--sdl-java", type=Path)
+    parser.add_argument("--oldest-jar", type=Path)
+    options, rest = parser.parse_known_args()
+    CHECKOUT, ANDROID_JAR, SDL_JAVA = options.checkout.resolve(), options.android_jar, options.sdl_java
+    OLDEST_JAR = options.oldest_jar
+    for given in (ANDROID_JAR, SDL_JAVA, OLDEST_JAR):
+        if given and not given.exists():
+            raise SystemExit(f"Not found: {given}")
+    sys.path.insert(0, str(apply.KIT))
+    unittest.main(argv=[sys.argv[0]] + rest)

@@ -1,0 +1,371 @@
+"""Install the XIFO Hub overlay on a clean, pinned XI on Anything checkout.
+
+  python3 android/game/apply.py <checkout> [--check]
+
+The checkout is ff-on-anything/xi-on-anything at REVISION, untouched. The overlay
+  - adds the app's own pages (java/), its icon (res/), the Hub's banner and the licenses the app shows;
+  - writes Config.java: the Hub's address and key, the app's version and the game build it carries;
+  - replaces the manifest: the app's own name and id, the Hub page as the entry, the game in its own process;
+  - lets the packager take the app's version and assets;
+  - makes the game check the server's key when the Hub page asks it to (XIFO_LOGIN_PIN).
+Every changed file is checked against the version this overlay was written for, and every edit must match
+exactly once, so a newer client stops here until someone has looked at it. --check does everything but write.
+
+Only public settings go into the app. The Hub's address and key come from the kit's worlds.json, or from the
+same variables the New 3DS build uses (FOXI_3DS_HOST and FOXI_3DS_PIN together, FOXI_3DS_PORT,
+FOXI_3DS_OLD_HOSTS). XIFO_ANDROID_VERSION names the build (a release tag, or test-N).
+"""
+import argparse
+import base64
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+UPSTREAM = "ff-on-anything/xi-on-anything"
+REVISION = "600c9d85b3e7a5c07e7c5de888d909f205f2ee1c"  # Release 0.4.31, client 0.2.80
+GAME_BUILD = "2026-12-03"  # the December 2026 game, client version 30261204_0
+GAMEFILES = "Hurami89/xi-forever-gamefiles"
+APP_ID = "com.xiforever.game"
+LABEL = "XIFO Hub"
+HERE = Path(__file__).resolve().parent
+KIT = HERE.parents[1]
+MAIN = "platforms/android/app/src/main/"
+MANIFEST = MAIN + "AndroidManifest.xml"
+ACTIVITY = MAIN + "java/com/rubymatrix/xionanything/GameActivity.java"
+STARTER = MAIN + "java/com/rubymatrix/xionanything/BuildActivity.java"
+PACKAGER = "tools/build_android_apk.py"
+LOGIN = "host/signin/lsb_login.c"
+# git blob ids at REVISION
+BLOBS = {
+    MANIFEST: "ffd33426bec13b72f9a1ab5a4996bedfaf86f46e",
+    ACTIVITY: "6a045914e7bd1cb370e69b8c9355c57773c4abd8",
+    STARTER: "faa91224b42f13687ae6254ba42b26a27388dd63",
+    PACKAGER: "935b1608aa19d7e5f7a44368e22a2df11decca0b",
+    LOGIN: "cdbc278c4f342afbff7bbf2d8474ff3a100bd3f4",
+}
+JAVA = ("Json.java", "Pin.java", "HubException.java", "HubHttp.java", "HubApi.java", "BackupCode.java",
+        "GameFiles.java", "Vault.java", "HubActivity.java")
+ICONS = ("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi")
+NOTICES = ("LICENSE", "LICENSE.txt", "LICENSE.md", "COPYRIGHT", "license.txt")
+MARK = "xifo-overlay.json"
+
+
+def blob(data):
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def replace(s, old, new):
+    if s.count(old) != 1:
+        raise ValueError(f"Source changed near {old[:50]!r}")
+    return s.replace(old, new)
+
+
+def official_hub(kit):
+    """(address, port, pin) of the one official Hub in the kit's worlds.json."""
+    worlds = json.loads((kit / "worlds.json").read_text(encoding="utf-8-sig"))["worlds"]
+    links = [w["link"] for w in worlds if w.get("official") is True]
+    if len(links) != 1 or not links[0].startswith("XIFO2-"):
+        raise ValueError("Expected one official Hub in worlds.json")
+    raw = links[0][len("XIFO2-"):]
+    data = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8"))
+    return str(data["a"]), int(data["p"]), str(data["f"])
+
+
+def version_code(name):
+    """A release tag's number for Android, which only takes an update with the same or a higher one.
+    v0.5.8 is 5008. A test build is 1, so any release installs over it."""
+    found = re.fullmatch(r"v([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(?:-[0-9A-Za-z.-]+)?", name)
+    if not found:
+        return 1
+    major, minor, patch = (int(n) for n in found.groups())
+    return major * 1_000_000 + minor * 1_000 + patch
+
+
+def settings(env, kit=KIT):
+    """The public settings that go into the app, checked."""
+    host, pin = env.get("FOXI_3DS_HOST") or "", env.get("FOXI_3DS_PIN") or ""
+    if bool(host) != bool(pin):
+        raise ValueError("Override FOXI_3DS_HOST and FOXI_3DS_PIN together")
+    port = int(env.get("FOXI_3DS_PORT") or 54100)
+    if not host:
+        host, port, pin = official_hub(kit)
+    host = str(ipaddress.IPv4Address(host))
+    old = [str(ipaddress.IPv4Address(h)) for h in (env.get("FOXI_3DS_OLD_HOSTS") or "").split()]
+    name = env.get("XIFO_ANDROID_VERSION") or "dev"
+    if not 1 <= port <= 65535 or not re.fullmatch(r"SHA256:[A-Za-z0-9+/]{43}", pin):
+        raise ValueError("Expected a port and unpadded SHA256 SPKI pin")
+    raw = base64.b64decode(pin[7:] + "=", validate=True)
+    if len(raw) != 32 or base64.b64encode(raw).decode()[:-1] != pin[7:]:
+        raise ValueError("Invalid public key pin")
+    if not re.fullmatch(r"[A-Za-z0-9._+-]{1,28}", name):
+        raise ValueError("Invalid version")
+    return {"host": host, "port": port, "pin": pin, "old": old, "version": name, "code": version_code(name),
+            "build": GAME_BUILD, "gamefiles": GAMEFILES, "origin": "https://github.com"}
+
+
+def config(cfg):
+    old = ", ".join(f'"{h}"' for h in cfg["old"])
+    return f'''package com.xiforever.game;
+
+/* Written by android/game/apply.py. Public settings only. */
+final class Config {{
+    static final String HUB_HOST = "{cfg["host"]}";
+    static final int HUB_PORT = {cfg["port"]};
+    static final String HUB_PIN = "{cfg["pin"]}";
+    /* addresses the same Hub had before, so phones linked there still open */
+    static final String[] OLD_HOSTS = {{{old}}};
+    static final String VERSION = "{cfg["version"]}";
+    /* the game build this app carries, translated: the game's files on the phone must be the same build */
+    static final String GAME_BUILD = "{cfg["build"]}";
+    /* where the game's files come from: the project's own release of them */
+    static final String GAMEFILES_ORIGIN = "{cfg["origin"]}";
+    static final String GAMEFILES_REPO = "{cfg["gamefiles"]}";
+
+    private Config() {{
+    }}
+}}
+'''
+
+
+CHANGES = "keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|uiMode|navigation|density|fontScale"
+
+
+def manifest(original):
+    """The app's own manifest. The parts the game needs are upstream's, checked to still be there."""
+    for needed in ('android:minSdkVersion="28" android:targetSdkVersion="35"', 'android.hardware.vulkan.level',
+                   'android.permission.MANAGE_EXTERNAL_STORAGE', 'android:extractNativeLibs="true"',
+                   'android:windowSoftInputMode="adjustPan|stateAlwaysHidden"', f'android:configChanges="{CHANGES}"'):
+        if needed not in original:
+            raise ValueError(f"Manifest changed near {needed[:40]!r}")
+    return f'''<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="{APP_ID}"
+    android:versionCode="1"
+    android:versionName="0.1-local">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- to warn before the game's files come down over mobile data -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- a copy of the game the player put on the phone's storage (game-dir.txt), read with plain paths:
+         All files access on Android 11+, the storage permissions before it -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-feature android:name="android.hardware.vulkan.level" android:version="1" android:required="true" />
+    <application
+        android:label="{LABEL}"
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:requestLegacyExternalStorage="true"
+        android:extractNativeLibs="true"
+        android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+        <!-- the entry: the Hub's pages and the game's files -->
+        <activity
+            android:name="com.xiforever.game.HubActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:configChanges="{CHANGES}"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- the game, in a process of its own: when it ends, the Hub page is as it was -->
+        <activity
+            android:name="com.rubymatrix.xionanything.BuildActivity"
+            android:process=":game"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="{CHANGES}" />
+        <activity
+            android:name="com.rubymatrix.xionanything.GameActivity"
+            android:process=":game"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="{CHANGES}"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustPan|stateAlwaysHidden" />
+    </application>
+</manifest>
+'''
+
+
+def activity(s):
+    """The one line a player sees that names the app. The Hub page hands the game its sign-in with these names."""
+    for needed in ('public static final String EXTRA_BUILD = "com.rubymatrix.xionanything.BUILD";',
+                   'public static final String EXTRA_ARGS = "com.rubymatrix.xionanything.ARGS";',
+                   'public static final String EXTRA_ENV = "com.rubymatrix.xionanything.ENV";',
+                   'android.system.Os.setenv(pair.substring(0, eq), pair.substring(eq + 1), true);',
+                   'File base = getExternalFilesDir(null);', 'File game = new File(base, "FINAL FANTASY XI");',
+                   'File note = new File(base, "game-dir.txt");', 'File plan = new File(base, "run.args");',
+                   'new File(data, "USER").getPath(), "--aspect", "off"));'):
+        if needed not in s:
+            raise ValueError(f"Game activity changed near {needed[:44]!r}")
+    return replace(s, 'Toast.makeText(GameActivity.this, "Allow All files access so XI on Anything can read',
+                   f'Toast.makeText(GameActivity.this, "Allow All files access so {LABEL} can read')
+
+
+def starter(s):
+    """Only checked: the Hub page starts the game through it, with these extras."""
+    for needed in ("public class BuildActivity extends Activity",
+                   "startActivity(new Intent(this, GameActivity.class).putExtras(getIntent()));"):
+        if needed not in s:
+            raise ValueError(f"Starter changed near {needed[:40]!r}")
+    return s
+
+
+def packager(s, cfg):
+    """The app's own version, and its assets beside the base registry."""
+    s = replace(s, "    return (int(digits) if digits.isdigit() else 1), info['version']\n",
+                f"    return {cfg['code']}, {cfg['version']!r}  # XIFO: the kit's release, not the game build\n")
+    s = replace(s, "            shutil.copyfile(ROOT / 'assets' / 'ffxi.reg', assets / 'ffxi.reg')\n",
+                "            shutil.copyfile(ROOT / 'assets' / 'ffxi.reg', assets / 'ffxi.reg')\n"
+                "        # XIFO: the Hub page's pictures and the licenses it shows, then the licenses of\n"
+                "        # what android_deps.py built (SDL, glslang and what glslang brings)\n"
+                "        if (ROOT / 'platforms/android/app/src/main/assets').is_dir():\n"
+                "            shutil.copytree(ROOT / 'platforms/android/app/src/main/assets', assets,\n"
+                "                            dirs_exist_ok=True)\n"
+                "        (assets / 'licenses').mkdir(exist_ok=True)\n"
+                "        for pattern in ('*/LICENSE*', '*/External/*/LICENSE*', '*/External/*/external/*/LICENSE*'):\n"
+                "            for found in sorted(CACHE.glob(pattern)):\n"
+                "                if found.is_file():\n"
+                "                    label = '-'.join(found.relative_to(CACHE).parts[:-1])\n"
+                "                    shutil.copyfile(found, assets / 'licenses' / (label + '.txt'))\n")
+    return s
+
+
+def notices(root):
+    """{name in the app: file} of the licenses that travel with the app."""
+    out = {"XI-on-Anything.txt": root / "LICENSE", "XI-Forever-Offline.txt": KIT / "LICENSE"}
+    for folder in sorted((root / "third_party").iterdir()):
+        for name in NOTICES:
+            if (folder / name).is_file():
+                out[folder.name + ".txt"] = folder / name
+                break
+    for needed in ("XI-on-Anything.txt", "XI-Forever-Offline.txt", "mbedtls.txt", "luajit.txt", "imgui.txt"):
+        if needed not in out or not out[needed].is_file():
+            raise ValueError(f"Expected a license for {needed[:-4]}")
+    return out
+
+
+PIN_CHECK = '''/*
+ * XIFO_LOGIN_PIN: 64 hex digits, the SHA-256 of a server's public key (its
+ * SubjectPublicKeyInfo, as in its certificate). When it is set, every TLS
+ * link made here must show that key: the sign-in, the data connection and
+ * the lobby view. The Hub page sets it to the Hub's key. Other worlds leave
+ * it unset and are not checked, as before.
+ */
+static int xifo_pin_ok(const mbedtls_ssl_context *ssl)
+{
+	const char *want = getenv("XIFO_LOGIN_PIN");
+	const mbedtls_x509_crt *peer;
+	unsigned char pin[32], hash[32];
+	size_t length = 0;
+
+	if (!want || !*want)
+		return 1;
+	if (strlen(want) != 64)
+		return 0;
+	for (int i = 0; i < 64; i++) {
+		char c = want[i];
+		int v = c >= '0' && c <= '9' ? c - '0' :
+			c >= 'a' && c <= 'f' ? c - 'a' + 10 :
+					       -1;
+
+		if (v < 0)
+			return 0;
+		pin[i / 2] = (unsigned char)(i % 2 ? pin[i / 2] | v : v << 4);
+	}
+	peer = mbedtls_ssl_get_peer_cert(ssl);
+	if (!peer || !peer->pk_raw.p || !peer->pk_raw.len ||
+	    psa_hash_compute(PSA_ALG_SHA_256, peer->pk_raw.p, peer->pk_raw.len,
+			     hash, sizeof hash, &length) != PSA_SUCCESS ||
+	    length != sizeof hash)
+		return 0;
+	return !memcmp(hash, pin, sizeof hash);
+}
+
+'''
+
+
+def login(s):
+    """No credential is written before the key is checked: the check is the last step of the handshake."""
+    opener = "static int mb_open(TlsConn *t, uint32_t server, uint16_t port, char *err,\n\t\t   size_t errn)\n{\n"
+    s = replace(s, opener, PIN_CHECK + opener)
+    done = "\ttls_unlock();\n\tt->ready = 1;\n\treturn 1;\nfail:"
+    s = replace(s, done, '''	if (!xifo_pin_ok(&t->ssl)) {
+		snprintf(err, errn,
+			 "this is not The Hub's server key: look for a newer app");
+		goto fail;
+	}
+''' + done)
+    lobby = "\tint lobby_tls = version[0] >= 3;\n"
+    s = replace(s, lobby, lobby + '''	if (!lobby_tls && getenv("XIFO_LOGIN_PIN") && *getenv("XIFO_LOGIN_PIN")) {
+		snprintf(err, errn, "The Hub needs the TLS lobby (loader 3)");
+		return 0;
+	}
+''')
+    return s
+
+
+def plan(root, cfg):
+    """{path under root: bytes} for everything the overlay writes."""
+    out = {}
+    edits = {MANIFEST: manifest, ACTIVITY: activity, STARTER: starter, PACKAGER: lambda s: packager(s, cfg),
+             LOGIN: login}
+    for name, edit in edits.items():
+        data = (root / name).read_bytes()
+        if blob(data) != BLOBS[name]:
+            raise ValueError(f"Expected {name} from {UPSTREAM} at {REVISION[:12]}. Review a different client first.")
+        out[name] = edit(data.decode("utf-8")).encode("utf-8")
+    package = MAIN + "java/com/xiforever/game/"
+    for name in JAVA:
+        out[package + name] = (HERE / "java/com/xiforever/game" / name).read_bytes()
+    out[package + "Config.java"] = config(cfg).encode("utf-8")
+    for density in ICONS:
+        rel = f"res/mipmap-{density}/ic_launcher.png"
+        if not (root / MAIN / rel).is_file():
+            raise ValueError(f"Expected upstream's {rel}")
+        out[MAIN + rel] = (HERE / rel).read_bytes()
+    out[MAIN + "assets/xifo/hub_banner.jpg"] = (KIT / "assets/worlds/hub_banner.jpg").read_bytes()
+    for name, path in notices(root).items():
+        out[MAIN + "assets/licenses/" + name] = path.read_bytes()
+    note = {"upstream": UPSTREAM, "revision": REVISION, "app": APP_ID, "version": cfg["version"],
+            "version_code": cfg["code"], "game_build": cfg["build"], "hub": f'{cfg["host"]}:{cfg["port"]}'}
+    out[MARK] = (json.dumps(note, indent=1) + "\n").encode("utf-8")
+    return out
+
+
+def apply(root, env, check=False):
+    root = Path(root).resolve()
+    if (root / MARK).exists():
+        raise ValueError("This checkout already has the overlay. Start from a clean one.")
+    cfg = settings(env)
+    files = plan(root, cfg)
+    if not check:
+        for name, data in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+    return cfg, sorted(files)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("checkout", type=Path)
+    parser.add_argument("--check", action="store_true", help="say what would be written, and write nothing")
+    args = parser.parse_args()
+    try:
+        cfg, names = apply(args.checkout, os.environ, args.check)
+    except (OSError, ValueError, KeyError) as problem:
+        raise SystemExit(f"Not applied: {problem}")
+    print(("Would write" if args.check else "Wrote") + f" {len(names)} files for {LABEL} {cfg['version']} "
+          f"(code {cfg['code']}), game {cfg['build']}, Hub {cfg['host']}:{cfg['port']}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
