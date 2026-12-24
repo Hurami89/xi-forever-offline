@@ -1,14 +1,14 @@
 package com.xiforever.game;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
+import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
 import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.Build;
@@ -17,21 +17,19 @@ import android.os.Environment;
 import android.provider.Settings;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
-import android.widget.Button;
-import android.widget.CheckBox;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
-import android.widget.Spinner;
 import android.widget.TextView;
 
 import com.rubymatrix.xionanything.BuildActivity;
@@ -59,26 +57,96 @@ import java.util.concurrent.Executors;
  * GameActivity in a process of its own. This page signs nobody in: it asks
  * the Hub for a one-time game sign-in and hands it to the game as its
  * launcher does on a PC (--server, --user and FFXI_PASSWORD).
+ *
+ * What the pages look like is Look's: the XIFO app's Dark Fantasy look.
  */
 public final class HubActivity extends Activity {
-    private static final int NAVY = 0xFF0B1741, PANEL = 0xFF13275B, GOLD = 0xFFFFE0A3, LIGHT = 0xFFBDD9FA,
-            WHITE = 0xFFFFFFFF, RED = 0xFFFF9A8A;
+    private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT, WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
     /* where a copy from a PC goes, on the phone's own storage */
     private static final String SHARED = "XIFO";
+    /* one download at a time in this app, whichever page started it */
+    private static final Object DOWNLOAD = new Object();
 
     private interface Job {
         /* off the main thread; returns what to do with the result on it */
         Runnable run() throws Exception;
     }
 
-    /* one download at a time in this app, whichever page started it */
-    private static final Object DOWNLOAD = new Object();
+    /* One of a few choices, side by side: the chosen one is gold. */
+    private final class Choice {
+        private final TextView[] chips;
+        private int picked;
+        private Runnable changed;
+
+        Choice(int count) {
+            chips = new TextView[count];
+        }
+
+        /* The picture over an option. null leaves what is there. */
+        void picture(int index, Bitmap picture) {
+            if (picture == null)
+                return;
+            BitmapDrawable d = new BitmapDrawable(getResources(), picture);
+            d.setBounds(0, 0, dp(40), dp(40));
+            chips[index].setCompoundDrawables(null, d, null, null);
+        }
+
+        private void show(int index) {
+            picked = index;
+            for (int i = 0; i < chips.length; i++)
+                chips[i].setSelected(i == index);
+        }
+
+        void pick(int index) {
+            show(index);
+            if (changed != null)
+                changed.run();
+        }
+    }
+
+    /* How far a download is: a gold bar in a dark track. */
+    private final class Meter {
+        private final LinearLayout track;
+        private final View done, left;
+
+        Meter() {
+            track = new LinearLayout(HubActivity.this);
+            track.setOrientation(LinearLayout.HORIZONTAL);
+            track.setBackground(look.fill(0x99000000, Look.EDGE, 6));
+            track.setPadding(dp(2), dp(2), dp(2), dp(2));
+            track.setVisibility(View.GONE);
+            done = new View(HubActivity.this);
+            done.setBackground(look.fill(Look.AMBER, 0, 4));
+            left = new View(HubActivity.this);
+            track.addView(done, new LinearLayout.LayoutParams(0, MATCH, 0));
+            track.addView(left, new LinearLayout.LayoutParams(0, MATCH, 1000));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH, dp(14));
+            lp.topMargin = dp(10);
+            page.addView(track, lp);
+        }
+
+        void set(int thousandths) {
+            int p = Math.max(0, Math.min(1000, thousandths));
+            ((LinearLayout.LayoutParams) done.getLayoutParams()).weight = p;
+            ((LinearLayout.LayoutParams) left.getLayoutParams()).weight = 1000 - p;
+            track.requestLayout();
+        }
+    }
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ArrayDeque<Runnable> back = new ArrayDeque<>();
     private final SecureRandom random = new SecureRandom();
-    private LinearLayout page;
+    private Look look;
+    private FrameLayout frame;      // everything: the backdrop, the page, a question over it
+    private ImageView backdrop;
+    private ScrollView scroll;
+    private LinearLayout column;    // the page's width: a column in the middle of a wide screen
+    private LinearLayout root;      // the page
+    private LinearLayout page;      // where the page is being drawn: the page itself, or the section last started
+    private LinearLayout noteBar;
+    private ProgressBar spinner;
     private TextView note;
+    private View asking;            // a question over the page, or null
     private Vault vault;
     private HubApi hub;
     private File base;
@@ -91,47 +159,190 @@ public final class HubActivity extends Activity {
     private HubApi.Visit visit;
     private Runnable current;
 
-    // ----- small view helpers -----
+    // ----- what the pages are built from -----
     private int dp(float v) {
-        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+        return look.dp(v);
     }
 
-    private TextView text(String s, float sp, int colour) {
+    /* Whether the page takes a press: not while the Hub is being asked, and not under a question. */
+    private boolean idle() {
+        return !busy && asking == null;
+    }
+
+    private LinearLayout.LayoutParams wide(float top) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        lp.topMargin = dp(top);
+        return lp;
+    }
+
+    private TextView words(String s, float sp, int colour, Typeface face) {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         t.setTextColor(colour);
-        t.setPadding(0, dp(4), 0, dp(4));
-        page.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+        t.setTypeface(face);
         return t;
     }
 
-    private TextView title(String s) {
-        TextView t = text(s, 22, GOLD);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
+    /* Things side by side. Each keeps its own height: their lettering is not lined up, which would add space. */
+    private LinearLayout line() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.HORIZONTAL);
+        l.setBaselineAligned(false);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        return l;
+    }
+
+    /* Lettering that sits on the backdrop itself: a soft dark edge keeps it readable over the picture. */
+    private TextView onBackdrop(TextView t) {
+        t.setShadowLayer(dp(3), 0, dp(1), 0xE6000000);
         return t;
     }
 
-    private Button button(String label, final Runnable action) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        b.setTextColor(WHITE);
-        b.setBackgroundTintList(ColorStateList.valueOf(PANEL));
+    private TextView text(String s, float sp, int colour) {
+        TextView t = words(s, sp, colour, look.text);
+        t.setLineSpacing(0, 1.12f);
+        t.setPadding(0, dp(3), 0, dp(3));
+        page.addView(t, wide(0));
+        return t;
+    }
+
+    /* A small heading over a choice. */
+    private void label(String s) {
+        TextView t = words(s, 11.5f, Look.DIM, look.bold);
+        t.setAllCaps(true);
+        t.setLetterSpacing(0.08f);
+        t.setPadding(dp(3), dp(8), 0, dp(3));
+        page.addView(t, wide(0));
+    }
+
+    /* Text in a box of its own: a code, a log, a rule. */
+    private TextView boxed(String s, float sp, int colour, boolean note) {
+        TextView t = words(s, sp, colour, look.text);
+        t.setLineSpacing(0, 1.12f);
+        t.setBackground(note ? look.note() : look.pane(Look.EDGE));
+        t.setPadding(dp(11), dp(9), dp(11), dp(9));
+        page.addView(t, wide(8));
+        return t;
+    }
+
+    /* The top of every page but the first: Back, and what the page is. */
+    private void header(String title) {
+        LinearLayout bar = line();
+        TextView arrow = onBackdrop(words("\u2190", 24, Look.GOLD, Typeface.DEFAULT));
+        arrow.setGravity(Gravity.CENTER);
+        arrow.setMinimumWidth(dp(46));
+        arrow.setMinimumHeight(dp(46));
+        arrow.setBackground(look.pressed(null));
+        arrow.setContentDescription("Back");
+        arrow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (asking == null)
+                    onBackPressed();
+            }
+        });
+        bar.addView(arrow, new LinearLayout.LayoutParams(WRAP, WRAP));
+        TextView t = onBackdrop(words(title, 20, Look.GOLD, look.title));
+        t.setLetterSpacing(0.03f);
+        t.setPadding(dp(6), 0, 0, 0);
+        bar.addView(t, new LinearLayout.LayoutParams(0, WRAP, 1));
+        root.addView(bar, wide(0));
+        page = root;
+    }
+
+    /* Starts a section in the page: what is drawn next goes into it. An empty title leaves its title line out. */
+    private LinearLayout card(String title) {
+        return card(title, root);
+    }
+
+    private LinearLayout card(String title, LinearLayout into) {
+        LinearLayout win = new LinearLayout(this);
+        win.setOrientation(LinearLayout.VERTICAL);
+        win.setBackground(look.section());
+        win.setPadding(dp(1), dp(1), dp(1), dp(1));
+        if (!title.isEmpty()) {
+            LinearLayout top = line();
+            top.setBackground(look.sectionTitle());
+            top.setPadding(dp(16), 0, dp(12), 0);
+            top.setMinimumHeight(dp(42));
+            View jewel = new View(this);
+            jewel.setBackground(look.jewel());
+            jewel.setRotation(45);
+            LinearLayout.LayoutParams jp = new LinearLayout.LayoutParams(dp(7), dp(7));
+            jp.rightMargin = dp(11);
+            top.addView(jewel, jp);
+            TextView t = words(title, 15, Look.GOLD, look.title);
+            t.setLetterSpacing(0.04f);
+            t.setPadding(0, dp(9), 0, dp(9));
+            top.addView(t, new LinearLayout.LayoutParams(0, WRAP, 1));
+            win.addView(top, new LinearLayout.LayoutParams(MATCH, WRAP));
+            View rule = new View(this);
+            rule.setBackgroundColor(Look.LINE);
+            win.addView(rule, new LinearLayout.LayoutParams(MATCH, dp(1)));
+        }
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(12), dp(8), dp(12), dp(12));
+        win.addView(body, new LinearLayout.LayoutParams(MATCH, WRAP));
+        into.addView(win, wide(12));
+        page = body;
+        return win;
+    }
+
+    /* A button. answer: it answers the question over the page, so that question does not hold it. */
+    private TextView make(String label, boolean main, final boolean answer, final Runnable action) {
+        TextView b = words(label, main ? 17 : 16, main ? Look.DARK_INK : Look.GOLD, main ? look.bold : look.semi);
+        b.setGravity(Gravity.CENTER);
+        b.setMinimumHeight(dp(main ? 52 : 48));
+        b.setBackground(look.button(main));
+        b.setPadding(dp(14), dp(10), dp(14), dp(10));
         b.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (!busy)
+                if (answer ? !busy : idle())
                     action.run();
             }
         });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(6);
-        page.addView(b, lp);
         return b;
+    }
+
+    /* The one thing a page is for: gold. */
+    private TextView primary(String label, Runnable action) {
+        TextView b = make(label, true, false, action);
+        page.addView(b, wide(8));
+        return b;
+    }
+
+    private TextView button(String label, Runnable action) {
+        TextView b = make(label, false, false, action);
+        page.addView(b, wide(8));
+        return b;
+    }
+
+    /* A quiet line to somewhere else, under a hairline unless it is the first thing in its section. */
+    private void row(String label, final Runnable action) {
+        if (page.getChildCount() > 0) {
+            View rule = new View(this);
+            rule.setBackgroundColor(Look.LINE);
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(MATCH, dp(1));
+            rp.topMargin = dp(6);
+            page.addView(rule, rp);
+        }
+        LinearLayout r = line();
+        r.setMinimumHeight(dp(46));
+        r.setBackground(look.pressed(null));
+        r.setPadding(dp(4), 0, dp(2), 0);
+        r.addView(words(label, 15.5f, Look.INK, look.text), new LinearLayout.LayoutParams(0, WRAP, 1));
+        r.addView(words("\u203A", 22, Look.DIM, Typeface.DEFAULT), new LinearLayout.LayoutParams(WRAP, WRAP));
+        r.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (idle())
+                    action.run();
+            }
+        });
+        page.addView(r, wide(0));
     }
 
     private EditText field(String hint, int most, int type) {
@@ -139,39 +350,180 @@ public final class HubActivity extends Activity {
         e.setHint(hint);
         e.setSingleLine(true);
         e.setInputType(type);
-        e.setTextColor(WHITE);
-        e.setHintTextColor(LIGHT);
+        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        e.setTypeface(look.text);
+        e.setTextColor(Look.INK);
+        e.setHintTextColor(Look.HINT);
         e.setFilters(new InputFilter[] {new InputFilter.LengthFilter(most)});
-        page.addView(e, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+        e.setBackground(look.field());
+        e.setPadding(dp(12), dp(11), dp(12), dp(11));
+        e.setTextCursorDrawable(look.caret());
+        e.setHighlightColor(0x66F6D499);
+        page.addView(e, wide(6));
         return e;
     }
 
-    private Spinner choice(String label, String[] options, int picked) {
-        text(label, 14, LIGHT);
-        Spinner s = new Spinner(this);
-        ArrayAdapter<String> a = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, options);
-        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        s.setAdapter(a);
-        s.setSelection(picked);
-        page.addView(s, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-        return s;
+    /* How far the page's sections are from the screen's sides: a column in the middle of a wide screen. */
+    private int side() {
+        return Math.max(dp(14), (getResources().getDisplayMetrics().widthPixels - dp(600)) / 2);
     }
 
+    /*
+     * The size of lettering, in sp, at which the longest single word of these choices still fits its place
+     * with `across` of them to a line. A word that does not fit is cut in two by the phone ("Randomize / d"),
+     * which a narrow screen or large lettering in the phone's settings would do at the usual size.
+     */
+    private float fitted(String[] options, float sp, Typeface face, int across) {
+        DisplayMetrics screen = getResources().getDisplayMetrics();
+        // a section's inside (its edge and padding, 13dp a side), shared by the choices (3dp around, 4dp inside)
+        float room = (screen.widthPixels - 2 * side() - dp(26)) / (float) across - dp(14);
+        Paint paint = new Paint();
+        paint.setTypeface(face);
+        paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, screen));
+        float widest = 0;
+        for (String option : options)
+            for (String word : option.split(" "))
+                widest = Math.max(widest, paint.measureText(word));
+        // a little under an exact fit: lettering is laid out in whole pixels
+        return widest <= room || widest <= 0 ? sp : Math.max(10, sp * room / widest * 0.96f);
+    }
+
+    /* A few choices side by side, `across` to a line, the picked one gold. icons: a picture over each, or null. */
+    private Choice choice(String heading, String[] options, int picked, int across, Bitmap[] icons) {
+        if (!heading.isEmpty())
+            label(heading);
+        final Choice c = new Choice(options.length);
+        float size = fitted(options, 14.5f, look.semi, across);
+        LinearLayout l = null;
+        for (int i = 0; i < options.length; i++) {
+            if (i % across == 0) {
+                l = new LinearLayout(this);
+                l.setOrientation(LinearLayout.HORIZONTAL);
+                l.setBaselineAligned(false);
+                page.addView(l, wide(0));
+            }
+            final int index = i;
+            TextView chip = words(options[i], size, Look.INK, look.semi);
+            chip.setTextColor(look.chipInk());
+            chip.setGravity(Gravity.CENTER);
+            chip.setMinimumHeight(dp(44));
+            chip.setBackground(look.chip());
+            chip.setPadding(dp(4), dp(6), dp(4), dp(6));
+            if (icons != null) {
+                chip.setCompoundDrawablePadding(dp(2));
+                chip.setMinimumHeight(dp(82));
+            }
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (idle())
+                        c.pick(index);
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, MATCH, 1);
+            lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+            l.addView(chip, lp);
+            c.chips[i] = chip;
+            if (icons != null)
+                c.picture(i, icons[i]);
+        }
+        // a short last line keeps the width of the others
+        for (int i = options.length; i % across != 0; i++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 1, 1);
+            lp.setMargins(dp(3), 0, dp(3), 0);
+            l.addView(new View(this), lp);
+        }
+        c.show(picked);
+        return c;
+    }
+
+    /* Something to switch on or off: gold when it is on. */
+    private TextView toggle(final Runnable changed) {
+        final TextView t = words("", 15, Look.INK, look.semi);
+        t.setTextColor(look.chipInk());
+        t.setGravity(Gravity.CENTER);
+        t.setMinimumHeight(dp(44));
+        t.setBackground(look.chip());
+        t.setPadding(dp(8), dp(6), dp(8), dp(6));
+        t.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!idle())
+                    return;
+                t.setSelected(!t.isSelected());
+                changed.run();
+            }
+        });
+        LinearLayout.LayoutParams lp = wide(5);
+        lp.leftMargin = dp(3);
+        lp.rightMargin = dp(3);
+        page.addView(t, lp);
+        return t;
+    }
+
+    /* What the page has to say, over the bottom of the screen, with a wheel while the Hub is being asked. */
     private void say(String s) {
-        note.setText(s == null ? "" : s);
-        note.setVisibility(s == null || s.isEmpty() ? View.GONE : View.VISIBLE);
+        boolean some = s != null && !s.isEmpty();
+        note.setText(some ? s : "");
+        spinner.setVisibility(busy ? View.VISIBLE : View.GONE);
+        noteBar.setVisibility(some || busy ? View.VISIBLE : View.GONE);
     }
 
+    /* A question over the page: `yes` does it, Go back (or Back) leaves it. */
     private void confirm(String question, String yes, final Runnable action) {
-        new AlertDialog.Builder(this).setMessage(question)
-                .setPositiveButton(yes, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        action.run();
-                    }
-                }).setNegativeButton("Go back", null).show();
+        if (asking != null)
+            return;
+        InputMethodManager keys = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (keys != null)
+            keys.hideSoftInputFromWindow(frame.getWindowToken(), 0); // the question sits where the keyboard was
+        FrameLayout veil = new FrameLayout(this);
+        veil.setBackgroundColor(Look.VEIL);
+        veil.setClickable(true); // nothing under it can be pressed
+        veil.setPadding(dp(18), dp(40), dp(18), dp(40)); // clear of the screen's edges and the system's bars
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(look.fill(Look.WIN, Look.STEEL, 13));
+        box.setPadding(dp(18), dp(16), dp(18), dp(16));
+        TextView q = words(question, 16, Look.INK, look.text);
+        q.setLineSpacing(0, 1.15f);
+        // on a screen too small for the whole question its words scroll and the answers stay in sight
+        ScrollView lines = new ScrollView(this);
+        lines.addView(q, new ScrollView.LayoutParams(MATCH, WRAP));
+        box.addView(lines, new LinearLayout.LayoutParams(MATCH, WRAP, 1));
+        LinearLayout answers = new LinearLayout(this);
+        answers.setOrientation(LinearLayout.HORIZONTAL);
+        answers.setBaselineAligned(false);
+        TextView no = make("Go back", false, true, new Runnable() {
+            @Override
+            public void run() {
+                answered();
+            }
+        });
+        TextView go = make(yes, true, true, new Runnable() {
+            @Override
+            public void run() {
+                answered();
+                action.run();
+            }
+        });
+        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, MATCH, 1);
+        left.rightMargin = dp(10);
+        answers.addView(no, left);
+        answers.addView(go, new LinearLayout.LayoutParams(0, MATCH, 1));
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(MATCH, WRAP);
+        ap.topMargin = dp(16);
+        box.addView(answers, ap);
+        int width = Math.min(dp(400), getResources().getDisplayMetrics().widthPixels - dp(36));
+        veil.addView(box, new FrameLayout.LayoutParams(width, WRAP, Gravity.CENTER));
+        frame.addView(veil, new FrameLayout.LayoutParams(MATCH, MATCH));
+        asking = veil;
+        no.requestFocus(); // for a controller or a keyboard; a finger needs no focus and this does nothing then
+    }
+
+    private void answered() {
+        if (asking != null)
+            frame.removeView(asking);
+        asking = null;
     }
 
     /* Shows a page. `again` draws it; Back returns to the page shown before. */
@@ -183,9 +535,13 @@ public final class HubActivity extends Activity {
 
     private void show(Runnable again) {
         current = again;
-        page.removeAllViews();
+        answered();
+        root.removeAllViews();
+        page = root;
         say("");
         again.run();
+        page = root;
+        scroll.scrollTo(0, 0);
     }
 
     private void home() {
@@ -334,36 +690,50 @@ public final class HubActivity extends Activity {
 
     // ----- pages -----
     private void banner() {
-        try (InputStream in = getAssets().open("xifo/hub_banner.jpg")) {
-            Bitmap picture = BitmapFactory.decodeStream(in);
-            if (picture != null) {
-                ImageView v = new ImageView(this);
-                v.setImageBitmap(picture);
-                v.setAdjustViewBounds(true);
-                v.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-                lp.bottomMargin = dp(8);
-                page.addView(v, lp);
-                return;
-            }
-        } catch (IOException e) {
-            // a build without the picture
+        Bitmap picture = look.picture("xifo/hub_banner.jpg");
+        if (picture == null) { // a build without the picture
+            TextView t = onBackdrop(words("XI: Forever Offline", 22, Look.GOLD, look.title));
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, dp(18), 0, dp(8));
+            root.addView(t, wide(0));
+            return;
         }
-        title("XI: Forever Offline");
+        FrameLayout rim = new FrameLayout(this);
+        rim.setBackground(look.fill(Look.STEEL, 0, 13));
+        rim.setPadding(dp(1), dp(1), dp(1), dp(1));
+        ImageView v = new ImageView(this);
+        v.setImageBitmap(picture);
+        v.setAdjustViewBounds(true);
+        v.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        v.setBackground(look.fill(Look.NIGHT, 0, 12));
+        v.setClipToOutline(true);
+        rim.addView(v, new FrameLayout.LayoutParams(MATCH, WRAP));
+        root.addView(rim, wide(4));
     }
 
+    /* This phone: whether the game's files are here, and the ways out of the Hub's pages. */
     private void footer() {
+        card("This phone");
         String problem = gameProblem();
-        text(problem == null ? "Game files: ready (" + Config.GAME_BUILD + ")" : problem, 14,
-                problem == null ? LIGHT : RED);
+        LinearLayout status = line();
+        View dot = new View(this);
+        dot.setBackground(look.dot(problem == null ? Look.GREEN : Look.AMBER));
+        LinearLayout.LayoutParams dotAt = new LinearLayout.LayoutParams(dp(10), dp(10));
+        dotAt.leftMargin = dp(3);
+        dotAt.rightMargin = dp(10);
+        status.addView(dot, dotAt);
+        TextView said = words(problem == null ? "Game files: ready (" + Config.GAME_BUILD + ")" : problem, 14.5f,
+                problem == null ? Look.INK : Look.NOTE_INK, look.text);
+        said.setLineSpacing(0, 1.12f);
+        status.addView(said, new LinearLayout.LayoutParams(0, WRAP, 1));
+        page.addView(status, wide(5));
         button("Game files", new Runnable() {
             @Override
             public void run() {
                 open(filesPage);
             }
         });
-        button("Play on another world", new Runnable() {
+        row("Play on another world", new Runnable() {
             @Override
             public void run() {
                 confirm("This opens the game's own sign-in screen, for a world on your PC or another server. "
@@ -375,32 +745,36 @@ public final class HubActivity extends Activity {
                         });
             }
         });
-        button("Game log", new Runnable() {
+        row("Game log", new Runnable() {
             @Override
             public void run() {
                 open(logPage);
             }
         });
-        button("About and licenses", new Runnable() {
+        row("About and licenses", new Runnable() {
             @Override
             public void run() {
                 open(aboutPage);
             }
         });
-        String line = "TEST build " + Config.VERSION;
-        if (HubApi.newer(latest, Config.VERSION))
-            line += "   -   The Hub runs " + latest + ": get the newer app from xiforever.com.";
-        text(line, 12, HubApi.newer(latest, Config.VERSION) ? GOLD : LIGHT);
+        page = root;
+        boolean newer = HubApi.newer(latest, Config.VERSION);
+        String version = "TEST build " + Config.VERSION;
+        if (newer)
+            version += "   -   The Hub runs " + latest + ": get the newer app from xiforever.com.";
+        TextView v = onBackdrop(text(version, 12, newer ? Look.GOLD : Look.DIM));
+        v.setGravity(Gravity.CENTER);
+        v.setPadding(0, dp(14), 0, dp(2));
     }
 
     private final Runnable welcomePage = new Runnable() {
         @Override
         public void run() {
             banner();
-            title("Welcome");
+            card("Welcome");
             text("Play XI: Forever Offline on The Hub from this phone. Make characters here, or bring one over "
-                    + "from your PC.", 16, WHITE);
-            button("Link this phone to The Hub", new Runnable() {
+                    + "from your PC.", 16, Look.INK);
+            primary("Link this phone to The Hub", new Runnable() {
                 @Override
                 public void run() {
                     confirm("This makes a private profile for this phone on The Hub. New here? Start with this.",
@@ -426,10 +800,10 @@ public final class HubActivity extends Activity {
         @Override
         public void run() {
             banner();
-            title("This phone's profile can't be read");
+            card("This phone's profile can't be read");
             text("It was made on another phone, or it is damaged. Nothing is lost on The Hub: bring your "
-                    + "characters back with the backup code you saved.", 16, WHITE);
-            button("Restore characters with a backup code", new Runnable() {
+                    + "characters back with the backup code you saved.", 16, Look.INK);
+            primary("Restore characters with a backup code", new Runnable() {
                 @Override
                 public void run() {
                     open(restorePage);
@@ -443,8 +817,8 @@ public final class HubActivity extends Activity {
         @Override
         public void run() {
             banner();
-            title("The Hub");
-            button("Play", new Runnable() {
+            card("The Hub");
+            primary("Play", new Runnable() {
                 @Override
                 public void run() {
                     loadRoster(true);
@@ -485,7 +859,8 @@ public final class HubActivity extends Activity {
                                 latest = found;
                                 if (isFinishing() || isDestroyed())
                                     return;
-                                if (HubApi.newer(latest, Config.VERSION) && current == homePage && !busy) {
+                                if (HubApi.newer(latest, Config.VERSION) && current == homePage && !busy
+                                        && asking == null) {
                                     String said = note.getText().toString();   // what the page just told them
                                     show(homePage);
                                     say(said);
@@ -546,41 +921,79 @@ public final class HubActivity extends Activity {
         });
     }
 
+    /* One character: the mode's shield, the name, the job and mode. A fallen one is red and cannot be entered. */
+    private void person(final HubApi.Character c) {
+        LinearLayout r = line();
+        r.setBackground(look.pressed(look.pane(c.dead ? 0xFF8A4038 : Look.EDGE)));
+        r.setPadding(dp(11), dp(9), dp(8), dp(9));
+        r.setMinimumHeight(dp(66));
+        Bitmap shield = look.shield(c.mode, c.option);
+        if (shield != null) {
+            ImageView v = new ImageView(this);
+            v.setImageBitmap(shield);
+            v.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            if (c.dead)
+                v.setAlpha(0.45f);
+            r.addView(v, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        } else {
+            FrameLayout seat = new FrameLayout(this);
+            View jewel = new View(this);
+            jewel.setBackground(look.jewel());
+            jewel.setRotation(45);
+            seat.addView(jewel, new FrameLayout.LayoutParams(dp(12), dp(12), Gravity.CENTER));
+            r.addView(seat, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        }
+        LinearLayout names = new LinearLayout(this);
+        names.setOrientation(LinearLayout.VERTICAL);
+        names.addView(words(c.name, 17.5f, c.dead ? Look.RED : Look.INK, look.bold), new LinearLayout.LayoutParams(MATCH, WRAP));
+        names.addView(words(c.jobName() + "  \u00B7  " + (c.dead ? "Fallen" : c.modeName()), 13.5f, Look.DIM, look.text),
+                new LinearLayout.LayoutParams(MATCH, WRAP));
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(0, WRAP, 1);
+        np.leftMargin = dp(12);
+        r.addView(names, np);
+        r.addView(words("\u203A", 24, Look.DIM, Typeface.DEFAULT), new LinearLayout.LayoutParams(WRAP, WRAP));
+        r.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!idle())
+                    return;
+                if (c.dead) {
+                    say(c.name + " has fallen. Entry is disabled.");
+                    return;
+                }
+                confirm("Enter the Hub as " + c.name + "? Choose " + c.name + " on the game's character list.",
+                        "Enter the Hub", new Runnable() {
+                            @Override
+                            public void run() {
+                                play(c);
+                            }
+                        });
+            }
+        });
+        root.addView(r, wide(8));
+    }
+
     private final Runnable rosterPage = new Runnable() {
         @Override
         public void run() {
-            title("Characters");
-            if (roster.isEmpty())
+            header("Characters");
+            if (roster.isEmpty()) {
+                card("");
                 text("Your first adventure starts here. Create a character: no PC or account is needed.", 16,
-                        WHITE);
-            for (final HubApi.Character c : roster) {
-                String label = c.name + "   -   " + c.jobName() + "   -   " + (c.dead ? "Fallen" : c.modeName());
-                Button b = button(label, new Runnable() {
-                    @Override
-                    public void run() {
-                        if (c.dead) {
-                            say(c.name + " has fallen. Entry is disabled.");
-                            return;
-                        }
-                        confirm("Enter the Hub as " + c.name + "? Choose " + c.name
-                                + " on the game's character list.", "Enter the Hub", new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        play(c);
-                                    }
-                                });
-                    }
-                });
-                if (c.dead)
-                    b.setTextColor(RED);
+                        Look.INK);
+                page = root;
             }
-            if (roster.size() < 16)
-                button("Create character", new Runnable() {
+            for (HubApi.Character c : roster)
+                person(c);
+            if (roster.size() < 16) {
+                TextView more = button("Create character", new Runnable() {
                     @Override
                     public void run() {
                         open(createPage);
                     }
-                }).setTextColor(GOLD);
+                });
+                ((LinearLayout.LayoutParams) more.getLayoutParams()).topMargin = dp(14);
+            }
         }
     };
 
@@ -610,69 +1023,67 @@ public final class HubActivity extends Activity {
     private final Runnable createPage = new Runnable() {
         @Override
         public void run() {
-            title("Create character");
+            header("Create character");
+            card("Name");
             final EditText name = field("Name: 3 to 15 letters", 15,
                     InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                             | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+            card("Mode");
             String[] modes = new String[HubApi.MODES.length];
-            for (int i = 0; i < modes.length; i++)
+            Bitmap[] shields = new Bitmap[HubApi.MODES.length];
+            for (int i = 0; i < modes.length; i++) {
                 modes[i] = HubApi.modeName(HubApi.MODES[i]);
-            final Spinner mode = choice("Mode", modes, 0);
-            final TextView rules = text("", 14, GOLD);
-            final CheckBox option = new CheckBox(HubActivity.this);
-            option.setTextColor(WHITE);
-            page.addView(option);
-            final LinearLayout outer = page, looks = new LinearLayout(HubActivity.this);
+                shields[i] = look.shield(HubApi.MODES[i], false);
+            }
+            final Choice mode = choice("", modes, 0, 3, shields);
+            final TextView[] option = new TextView[1];
+            final TextView[] rules = new TextView[1];
+            final LinearLayout looks = new LinearLayout(HubActivity.this);
             looks.setOrientation(LinearLayout.VERTICAL);
-            outer.addView(looks);
-            page = looks;
-            final Spinner race = choice("Race", HubApi.RACES, 0);
-            final Spinner face = choice("Face", new String[] {"1", "2", "3", "4", "5", "6", "7", "8"}, 0);
-            final Spinner hair = choice("Hair", new String[] {"A", "B"}, 0);
-            final Spinner size = choice("Size", HubApi.SIZES, 1);
-            final Spinner job = choice("Job", HubApi.JOBS, 0);
-            final Spinner nation = choice("Home nation", HubApi.NATIONS, 0);
-            page = outer;
             final Runnable follow = new Runnable() {
                 @Override
                 public void run() {
-                    int m = HubApi.MODES[mode.getSelectedItemPosition()];
-                    option.setVisibility(m == 4 || m == 6 ? View.VISIBLE : View.GONE);
-                    option.setText(m == 4 ? "Permadeath" : "Era+");
+                    int m = HubApi.MODES[mode.picked];
+                    option[0].setVisibility(m == 4 || m == 6 ? View.VISIBLE : View.GONE);
+                    option[0].setText((m == 4 ? "Permadeath" : "Era+") + (option[0].isSelected() ? ": on" : ": off"));
                     looks.setVisibility(m == 4 ? View.GONE : View.VISIBLE);
-                    rules.setText(HubApi.modeRules(m, option.isChecked()));
+                    rules[0].setText(HubApi.modeRules(m, option[0].isSelected()));
+                    for (int i = 0; i < HubApi.MODES.length; i++)   // Era+ and permadeath have shields of their own
+                        mode.picture(i, look.shield(HubApi.MODES[i], i == mode.picked && option[0].isSelected()));
                 }
             };
-            mode.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            option[0] = toggle(follow);
+            rules[0] = boxed("", 14, Look.NOTE_INK, true);
+            mode.changed = new Runnable() {
                 @Override
-                public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                    option.setChecked(false);
+                public void run() {
+                    option[0].setSelected(false);
                     follow.run();
                 }
-
-                @Override
-                public void onNothingSelected(AdapterView<?> parent) {
-                }
-            });
-            option.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    follow.run();
-                }
-            });
+            };
+            root.addView(looks, wide(0));
+            card("Looks", looks);
+            final Choice race = choice("Race", HubApi.RACES, 0, 2, null);
+            final Choice face = choice("Face", new String[] {"1", "2", "3", "4", "5", "6", "7", "8"}, 0, 4, null);
+            final Choice hair = choice("Hair", new String[] {"A", "B"}, 0, 2, null);
+            final Choice size = choice("Size", HubApi.SIZES, 1, 3, null);
+            card("Job and home", looks);
+            final Choice job = choice("Job", HubApi.JOBS, 0, 3, null);
+            final Choice nation = choice("Home nation", HubApi.NATIONS, 0, 3, null);
+            page = root;
             follow.run();
-            button("Review", new Runnable() {
+            TextView review = primary("Review", new Runnable() {
                 @Override
                 public void run() {
                     final HubApi.Character c = new HubApi.Character();
                     c.name = name.getText().toString().trim();
-                    c.mode = HubApi.MODES[mode.getSelectedItemPosition()];
-                    c.option = (c.mode == 4 || c.mode == 6) && option.isChecked();
-                    c.race = race.getSelectedItemPosition() + 1;
-                    c.face = 2 * face.getSelectedItemPosition() + hair.getSelectedItemPosition();
-                    c.size = size.getSelectedItemPosition();
-                    c.job = job.getSelectedItemPosition() + 1;
-                    c.nation = nation.getSelectedItemPosition();
+                    c.mode = HubApi.MODES[mode.picked];
+                    c.option = (c.mode == 4 || c.mode == 6) && option[0].isSelected();
+                    c.race = race.picked + 1;
+                    c.face = 2 * face.picked + hair.picked;
+                    c.size = size.picked;
+                    c.job = job.picked + 1;
+                    c.nation = nation.picked;
                     if (!HubApi.validName(c.name)) {
                         say("Use 3 to 15 letters for the name.");
                         return;
@@ -688,7 +1099,8 @@ public final class HubActivity extends Activity {
                                 }
                             });
                 }
-            }).setTextColor(GOLD);
+            });
+            ((LinearLayout.LayoutParams) review.getLayoutParams()).topMargin = dp(14);
         }
     };
 
@@ -729,15 +1141,20 @@ public final class HubActivity extends Activity {
     private final Runnable linkPage = new Runnable() {
         @Override
         public void run() {
-            title("Bring a character from your PC");
-            text("On your PC, stop the game. In the launcher open Characters with Co-op on, pick the character "
-                    + "and press Play on 3DS... (the same code works here). Type the 12-character code within "
-                    + "five minutes.", 16, WHITE);
-            text("Your save at home stays locked during the visit. Keep the launcher open.", 14, LIGHT);
+            header("Bring a character from your PC");
+            card("On your PC");
+            text("Stop the game. In the launcher open Characters with Co-op on, pick the character and press "
+                    + "Play on 3DS... (the same code works here).", 16, Look.INK);
+            text("Your save at home stays locked during the visit. Keep the launcher open.", 14, Look.DIM);
+            card("On this phone");
+            text("Type the 12-character code within five minutes.", 16, Look.INK);
             final EditText code = field("Visit code", 16,
                     InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
                             | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-            button("Link", new Runnable() {
+            code.setTypeface(Typeface.MONOSPACE);
+            code.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+            code.setGravity(Gravity.CENTER);
+            primary("Link", new Runnable() {
                 @Override
                 public void run() {
                     final String typed = HubApi.cleanCode(code.getText().toString());
@@ -797,25 +1214,20 @@ public final class HubActivity extends Activity {
     private final Runnable visitPage = new Runnable() {
         @Override
         public void run() {
-            title("Hub visit");
+            header("Hub visit");
             final boolean active = visit != null && "active".equals(visit.state);
+            card(visit != null && visit.name != null && !visit.name.isEmpty() ? visit.name : "Your visit");
             if (visit == null)
-                text("Press Refresh to check your visit.", 16, WHITE);
+                text("Press Refresh to check your visit.", 16, Look.INK);
             else if (active)
                 text(visit.name + " from your PC is visiting The Hub" + (visit.online ? " and is in the game now."
-                        : "."), 16, WHITE);
+                        : "."), 16, Look.INK);
             else if ("left".equals(visit.state))
-                text("The visit is over. Pick your character up on your home PC.", 16, WHITE);
+                text("The visit is over. Pick your character up on your home PC.", 16, Look.INK);
             else
-                text("This visit has ended.", 16, WHITE);
-            button("Refresh", new Runnable() {
-                @Override
-                public void run() {
-                    refreshVisit(false, false);
-                }
-            });
-            if (active) {
-                button("Enter the Hub", new Runnable() {
+                text("This visit has ended.", 16, Look.INK);
+            if (active)
+                primary("Enter the Hub", new Runnable() {
                     @Override
                     public void run() {
                         if (gameProblem() != null) {
@@ -838,6 +1250,13 @@ public final class HubActivity extends Activity {
                         });
                     }
                 });
+            button("Refresh", new Runnable() {
+                @Override
+                public void run() {
+                    refreshVisit(false, false);
+                }
+            });
+            if (active) {
                 button("Send home", new Runnable() {
                     @Override
                     public void run() {
@@ -873,15 +1292,14 @@ public final class HubActivity extends Activity {
     private final Runnable backupPage = new Runnable() {
         @Override
         public void run() {
-            title("Back up characters");
+            header("Back up characters");
+            card("Your backup code");
             text("Your characters open only with this phone's private key. If the phone is lost, reset or the "
-                    + "app is removed, this code is the only way to get them back.", 16, WHITE);
-            text("Anyone with the code can play your characters. Never post it. Write it down, or keep a "
-                    + "screenshot somewhere private.", 14, GOLD);
-            final TextView code = text("", 20, WHITE);
-            code.setTypeface(Typeface.MONOSPACE);
-            code.setTextIsSelectable(true);
-            button("Show my backup code", new Runnable() {
+                    + "app is removed, this code is the only way to get them back.", 16, Look.INK);
+            boxed("Anyone with the code can play your characters. Never post it. Write it down, or keep a "
+                    + "screenshot somewhere private.", 14, Look.NOTE_INK, true);
+            final TextView[] parts = new TextView[2];   // the button, and the code that takes its place
+            parts[0] = primary("Show my backup code", new Runnable() {
                 @Override
                 public void run() {
                     String shown = BackupCode.show(vault.token());
@@ -894,22 +1312,36 @@ public final class HubActivity extends Activity {
                     String[] groups = shown.split("-");
                     for (int i = 0; i < groups.length; i++)
                         lines.append(groups[i]).append(i % 4 == 3 || i + 1 == groups.length ? "\n" : "-");
-                    code.setText(lines.toString().trim());
+                    parts[1].setText(lines.toString().trim());
+                    parts[1].setVisibility(View.VISIBLE);
+                    parts[0].setVisibility(View.GONE);
                 }
             });
+            parts[1] = boxed("", 19, Look.INK, false);
+            parts[1].setTypeface(Typeface.MONOSPACE);
+            parts[1].setGravity(Gravity.CENTER);
+            parts[1].setTextIsSelectable(true);
+            parts[1].setVisibility(View.GONE);
         }
     };
 
     private final Runnable restorePage = new Runnable() {
         @Override
         public void run() {
-            title("Restore characters");
+            header("Restore characters");
+            card("Your backup code");
             text("Type the backup code you saved, from this app or from a New 3DS. Dashes, spaces and small "
-                    + "letters are fine.", 16, WHITE);
-            final EditText code = field("Backup code", 120,
-                    InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
-                            | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-            button("Restore", new Runnable() {
+                    + "letters are fine.", 16, Look.INK);
+            final EditText code = field("Backup code", 120, InputType.TYPE_CLASS_TEXT);
+            // several lines, so the whole code can be read over before it is sent; no word suggestions
+            code.setSingleLine(false);
+            code.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+            code.setMinLines(3);
+            code.setGravity(Gravity.TOP | Gravity.START);
+            code.setTypeface(Typeface.MONOSPACE);
+            primary("Restore", new Runnable() {
                 @Override
                 public void run() {
                     final String key = BackupCode.read(code.getText().toString());
@@ -941,34 +1373,36 @@ public final class HubActivity extends Activity {
         }
     };
 
-    private ProgressBar bar;
-    private TextView barLine;
+    private Meter meter;
+    private TextView meterLine;
+    private LinearLayout filesBox;
+    private final List<View> filesButtons = new ArrayList<>();
 
     private final Runnable filesPage = new Runnable() {
         @Override
         public void run() {
-            title("Game files");
+            header("Game files");
+            card("On this phone");
+            filesBox = page;
             String problem = gameProblem();
             File chosen = chosenFolder();
             String tag = GameFiles.installedTag(base);
             if (problem == null)
                 text(chosen != null ? "Ready: your own copy in " + chosen.getPath() + "."
-                        : "Ready: " + tag + " (game version " + Config.GAME_BUILD + ").", 16, WHITE);
+                        : "Ready: " + tag + " (game version " + Config.GAME_BUILD + ").", 16, Look.INK);
             else
-                text(problem, 16, RED);
+                text(problem, 16, Look.NOTE_INK);
             text("The game is about 8 GB to download and 15 GB on the phone. Use Wi-Fi and keep the app open: "
-                    + "a download that stops carries on where it was.", 14, LIGHT);
+                    + "a download that stops carries on where it was.", 14, Look.DIM);
             long free = base.getUsableSpace();
             if (free > 0)
-                text(String.format(Locale.ROOT, "Free space on this phone: %.1f GB", free / 1e9), 14, LIGHT);
-            bar = new ProgressBar(HubActivity.this, null, android.R.attr.progressBarStyleHorizontal);
-            bar.setMax(1000);
-            bar.setVisibility(View.GONE);
-            page.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT));
-            barLine = text("", 14, WHITE);
-            if (chosen == null)
-                button(tag == null ? "Download the game files" : "Check for missing files", new Runnable() {
+                text(String.format(Locale.ROOT, "Free space on this phone: %.1f GB", free / 1e9), 14, Look.DIM);
+            meter = new Meter();
+            meterLine = text("", 14, Look.INK);
+            meterLine.setVisibility(View.GONE);
+            filesButtons.clear();
+            if (chosen == null) {
+                Runnable fetch = new Runnable() {
                     @Override
                     public void run() {
                         ConnectivityManager net = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -983,15 +1417,19 @@ public final class HubActivity extends Activity {
                         else
                             download();
                     }
-                }).setTextColor(GOLD);
-            button(chosen == null ? "Use a copy from my PC instead" : "Check my copy again", new Runnable() {
-                @Override
-                public void run() {
-                    open(copyPage);
-                }
-            });
+                };
+                filesButtons.add(tag == null ? primary("Download the game files", fetch)
+                        : button("Check for missing files", fetch));
+            }
+            filesButtons.add(button(chosen == null ? "Use a copy from my PC instead" : "Check my copy again",
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            open(copyPage);
+                        }
+                    }));
             if (chosen != null)
-                button("Use the app's own download instead", new Runnable() {
+                filesButtons.add(button("Use the app's own download instead", new Runnable() {
                     @Override
                     public void run() {
                         if (!new File(base, "game-dir.txt").delete())
@@ -999,7 +1437,7 @@ public final class HubActivity extends Activity {
                         else
                             show(filesPage);
                     }
-                });
+                }));
         }
     };
 
@@ -1008,15 +1446,21 @@ public final class HubActivity extends Activity {
             return;
         busy = true;
         stop = false;
+        say("Keep the app open while the game's files come down.");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        final ProgressBar progress = bar;
-        final TextView line = barLine;
-        progress.setVisibility(View.VISIBLE);
-        final Button halt = button("Stop", new Runnable() {
+        final Meter progress = meter;
+        final TextView line = meterLine;
+        progress.track.setVisibility(View.VISIBLE);
+        line.setVisibility(View.VISIBLE);
+        for (View b : filesButtons)   // only Stop can be pressed meanwhile
+            b.setVisibility(View.GONE);
+        page = filesBox;
+        final TextView halt = button("Stop", new Runnable() {
             @Override
             public void run() {
             }
         });
+        page = root;
         halt.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1049,7 +1493,7 @@ public final class HubActivity extends Activity {
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
-                        progress.setProgress(total > 0 ? (int) (done * 1000 / total) : 0);
+                        progress.set(total > 0 ? (int) (done * 1000 / total) : 0);
                         line.setText(String.format(Locale.ROOT, "%s  %.2f of %.2f GB", what, done / 1e9, total / 1e9));
                     }
                 });
@@ -1097,20 +1541,23 @@ public final class HubActivity extends Activity {
         @Override
         public void run() {
             final File shared = new File(Environment.getExternalStorageDirectory(), SHARED);
-            title("Use a copy from my PC");
-            text("1. Connect the phone to your PC with a USB cable and choose File transfer on the phone.", 16, WHITE);
+            header("Use a copy from my PC");
+            card("Three steps");
+            text("1. Connect the phone to your PC with a USB cable and choose File transfer on the phone.", 16,
+                    Look.INK);
             text("2. On the phone's storage make a folder named " + SHARED + ". Copy into it the FINAL FANTASY XI "
                     + "folder your launcher plays, and the PlayOnlineViewer folder beside it if there is one.", 16,
-                    WHITE);
-            text("3. Press the button below and allow All files access, so the app can read that folder.", 16, WHITE);
-            text("A copy from your PC already has the era files your launcher put in. It stays on the phone "
-                    + "when the app is removed. Never share it.", 14, LIGHT);
-            button("Use the copy in " + SHARED, new Runnable() {
+                    Look.INK);
+            text("3. Press the button below and allow All files access, so the app can read that folder.", 16,
+                    Look.INK);
+            boxed("A copy from your PC already has the era files your launcher put in. It stays on the phone "
+                    + "when the app is removed. Never share it.", 14, Look.NOTE_INK, true);
+            primary("Use the copy in " + SHARED, new Runnable() {
                 @Override
                 public void run() {
                     useCopy(shared);
                 }
-            }).setTextColor(GOLD);
+            });
         }
     };
 
@@ -1154,10 +1601,13 @@ public final class HubActivity extends Activity {
     private final Runnable logPage = new Runnable() {
         @Override
         public void run() {
-            title("Game log");
-            text("The end of the game's own log from its last run. Check it for names before you share it.", 14,
-                    LIGHT);
+            header("Game log");
             File log = new File(new File(base, "data"), "host64.log");
+            card("");
+            text("The end of the game's own log from its last run. Check it for names before you share it.", 14,
+                    Look.DIM);
+            text(log.getPath(), 11, Look.DIM);
+            page = root;
             String tail = "No log yet. It is written when the game starts.";
             try (RandomAccessFile f = new RandomAccessFile(log, "r")) {
                 long from = Math.max(0, f.length() - 12000);
@@ -1170,10 +1620,9 @@ public final class HubActivity extends Activity {
             } catch (IOException e) {
                 // no log yet
             }
-            TextView body = text(tail, 11, WHITE);
+            TextView body = boxed(tail, 11, Look.INK, false);
             body.setTypeface(Typeface.MONOSPACE);
             body.setTextIsSelectable(true);
-            text(log.getPath(), 11, LIGHT);
         }
     };
 
@@ -1182,16 +1631,16 @@ public final class HubActivity extends Activity {
     private final Runnable aboutPage = new Runnable() {
         @Override
         public void run() {
-            title("About");
-            text("XIFO Hub " + Config.VERSION + ", a test build. XI: Forever Offline is an unofficial, "
-                    + "non-commercial fan project, not affiliated with or endorsed by Square Enix. FINAL FANTASY XI "
-                    + "is Square Enix's.", 15, WHITE);
+            header("About");
+            card("XIFO Hub " + Config.VERSION);
+            text("A test build. XI: Forever Offline is an unofficial, non-commercial fan project, not affiliated "
+                    + "with or endorsed by Square Enix. FINAL FANTASY XI is Square Enix's.", 15, Look.INK);
             text("The game runs on XI on Anything by its contributors (github.com/ff-on-anything/"
                     + "xi-on-anything), with XI: Forever Offline's Hub pages in front. Thank you to them, and to "
-                    + "Inamul_Hasan, whose New 3DS client the Hub's handheld door was made for.", 15, WHITE);
+                    + "Inamul_Hasan, whose New 3DS client the Hub's handheld door was made for.", 15, Look.INK);
             text("The source of this app's own pages is in the XI: Forever Offline kit, in its android folder "
-                    + "(github.com/Hurami89/xi-forever-offline).", 15, WHITE);
-            text("Licenses", 18, GOLD);
+                    + "(github.com/Hurami89/xi-forever-offline).", 15, Look.INK);
+            card("Licenses");
             String[] names;
             try {
                 names = getAssets().list("licenses");
@@ -1199,10 +1648,10 @@ public final class HubActivity extends Activity {
                 names = null;
             }
             if (names == null || names.length == 0)
-                text("This build carries no license files.", 14, RED);
+                text("This build carries no license files.", 14, Look.RED);
             else
                 for (final String name : names)
-                    button(name.replace(".txt", ""), new Runnable() {
+                    row(name.replace(".txt", ""), new Runnable() {
                         @Override
                         public void run() {
                             licence = name;
@@ -1215,7 +1664,7 @@ public final class HubActivity extends Activity {
     private final Runnable licencePage = new Runnable() {
         @Override
         public void run() {
-            title(licence.replace(".txt", ""));
+            header(licence.replace(".txt", ""));
             String body = "This license could not be read.";
             try (InputStream in = getAssets().open("licenses/" + licence)) {
                 java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
@@ -1226,48 +1675,88 @@ public final class HubActivity extends Activity {
             } catch (IOException e) {
                 // the line above is shown
             }
-            text(body, 11, WHITE).setTypeface(Typeface.MONOSPACE);
+            boxed(body, 11, Look.INK, false).setTypeface(Typeface.MONOSPACE);
         }
     };
 
     // ----- the activity -----
+    /* The page's width (a column in the middle of a wide screen) and the backdrop for the way the phone is held. */
+    private void fit() {
+        DisplayMetrics screen = getResources().getDisplayMetrics();
+        int side = side();
+        column.setPadding(side, dp(10), side, dp(18));
+        noteBar.setPadding(dp(13), dp(10), dp(13), dp(10));
+        ((LinearLayout.LayoutParams) noteBar.getLayoutParams()).setMargins(side, dp(4), side, dp(10));
+        noteBar.requestLayout();
+        Bitmap picture = look.picture(screen.heightPixels >= screen.widthPixels ? "xifo/backdrop_tall.png"
+                : "xifo/backdrop.png");
+        if (picture == null)
+            picture = look.picture("xifo/backdrop.png");
+        backdrop.setImageBitmap(picture);
+        backdrop.setVisibility(picture == null ? View.GONE : View.VISIBLE);
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         base = getExternalFilesDir(null);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(NAVY);
+        look = new Look(this);
+        // the system's own bars in the page's night blue; from Android 15 on they are see-through and this does nothing
+        getWindow().setStatusBarColor(Look.NIGHT);
+        getWindow().setNavigationBarColor(Look.NIGHT);
+        frame = new FrameLayout(this);
+        frame.setBackground(look.sky());
+        backdrop = new ImageView(this);
+        backdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        frame.addView(backdrop, new FrameLayout.LayoutParams(MATCH, MATCH));
+        View scrim = new View(this);
+        scrim.setBackgroundColor(Look.SCRIM);
+        frame.addView(scrim, new FrameLayout.LayoutParams(MATCH, MATCH));
+        // the page scrolls; what it has to say stays in sight under it, clear of the system's bars and the keyboard
+        LinearLayout shell = new LinearLayout(this);
+        shell.setOrientation(LinearLayout.VERTICAL);
+        shell.setFitsSystemWindows(true);
+        scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        scroll.setFitsSystemWindows(true);
-        LinearLayout column = new LinearLayout(this);
+        column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
-        column.setPadding(dp(18), dp(14), dp(18), dp(18));
-        page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        column.addView(page, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-        note = new TextView(this);
-        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        note.setTextColor(GOLD);
-        note.setGravity(Gravity.START);
-        note.setPadding(dp(10), dp(8), dp(10), dp(8));
-        note.setBackgroundColor(0xFF06112C);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(12);
-        column.addView(note, lp);
-        scroll.addView(column, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-        setContentView(scroll);
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        column.addView(root, new LinearLayout.LayoutParams(MATCH, WRAP));
+        scroll.addView(column, new ScrollView.LayoutParams(MATCH, WRAP));
+        shell.addView(scroll, new LinearLayout.LayoutParams(MATCH, 0, 1));
+        noteBar = line();
+        noteBar.setBackground(look.fill(Look.BAR, Look.STEEL, 10));
+        spinner = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(Look.GOLD));
+        LinearLayout.LayoutParams wheel = new LinearLayout.LayoutParams(dp(20), dp(20));
+        wheel.rightMargin = dp(10);
+        noteBar.addView(spinner, wheel);
+        note = words("", 15, Look.NOTE_INK, look.text);
+        note.setLineSpacing(0, 1.12f);
+        noteBar.addView(note, new LinearLayout.LayoutParams(0, WRAP, 1));
+        shell.addView(noteBar, new LinearLayout.LayoutParams(MATCH, WRAP));
+        frame.addView(shell, new FrameLayout.LayoutParams(MATCH, MATCH));
+        setContentView(frame);
+        page = root;
+        fit();
+        say("");
         if (base == null) {
-            title("Storage is not available");
-            text("This phone's storage cannot be reached right now. Close the app and try again.", 16, WHITE);
-            say("");
+            card("Storage is not available");
+            text("This phone's storage cannot be reached right now. Close the app and try again.", 16, Look.INK);
+            page = root;
             return;
         }
         vault = new Vault(this);
         hub = new HubApi(new HubHttp(Config.HUB_HOST, Config.HUB_PORT, Config.HUB_PIN));
         home();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        if (frame != null)
+            fit();
     }
 
     @Override
@@ -1284,7 +1773,8 @@ public final class HubActivity extends Activity {
         String why = gameStarted == 0 ? null : signInProblem(gameStarted);
         gameStarted = 0;
         // the game may have changed things: a visit's state, the log, the files' line
-        if (current == homePage || current == welcomePage || current == lockedPage || current == logPage)
+        if (asking == null
+                && (current == homePage || current == welcomePage || current == lockedPage || current == logPage))
             show(current);
         if (why != null)
             say(why);
@@ -1292,6 +1782,10 @@ public final class HubActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (asking != null) {
+            answered();
+            return;
+        }
         if (busy)
             return;
         if (back.isEmpty()) {

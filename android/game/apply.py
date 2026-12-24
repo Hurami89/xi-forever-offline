@@ -3,7 +3,8 @@
   python3 android/game/apply.py <checkout> [--check]
 
 The checkout is ff-on-anything/xi-on-anything at REVISION, untouched. The overlay
-  - adds the app's own pages (java/), its icon (res/), the Hub's banner and the licenses the app shows;
+  - adds the app's own pages (java/), its icon (res/), what the pages are drawn with (LOOK: the fonts, the
+    Hub's banner, the mode shields and the backdrop) and the licenses the app shows;
   - writes Config.java: the Hub's address and key, the app's version and the game build it carries;
   - replaces the manifest: the app's own name and id, the Hub page as the entry, the game in its own process;
   - lets the packager take the app's version and assets;
@@ -48,7 +49,28 @@ BLOBS = {
     LOGIN: "cdbc278c4f342afbff7bbf2d8474ff3a100bd3f4",
 }
 JAVA = ("Json.java", "Pin.java", "HubException.java", "HubHttp.java", "HubApi.java", "BackupCode.java",
-        "GameFiles.java", "Vault.java", "HubActivity.java")
+        "GameFiles.java", "Vault.java", "Look.java", "HubActivity.java")
+# What the Hub pages are drawn with, the XIFO app's Dark Fantasy look: {name in the app's assets: file in the
+# kit}. The fonts are the launcher's (SIL Open Font License, shown in the app with the other licenses), the
+# shields and the banner are the launcher's own, the backdrop is the XIFO app's moonlit vista (art/).
+LOOK = {
+    "xifo/hub_banner.jpg": "assets/worlds/hub_banner.jpg",
+    "xifo/backdrop.png": "android/game/art/backdrop.png",
+    "xifo/backdrop_tall.png": "android/game/art/backdrop_tall.png",
+    "xifo/fonts/Cinzel-Bold.ttf": "art-src/fonts/Cinzel-Bold.ttf",
+    "xifo/fonts/Selawik.ttf": "art-src/fonts/selawk.ttf",
+    "xifo/fonts/Selawik-Semibold.ttf": "art-src/fonts/selawksb.ttf",
+    "xifo/fonts/Selawik-Bold.ttf": "art-src/fonts/selawkb.ttf",
+    "xifo/modes/iron.png": "assets/ui/hc_icon_iron.png",
+    "xifo/modes/steel.png": "assets/ui/hc_icon_steel.png",
+    "xifo/modes/silver.png": "assets/ui/hc_icon_silver.png",
+    "xifo/modes/random.png": "assets/ui/hc_icon_random.png",
+    "xifo/modes/random_perma.png": "assets/ui/hc_icon_random_perma.png",
+    "xifo/modes/era.png": "assets/ui/hc_icon_era.png",
+    "xifo/modes/era_plus.png": "assets/ui/hc_icon_era_plus.png",
+    "licenses/Cinzel-font.txt": "art-src/fonts/OFL-cinzel.txt",
+    "licenses/Selawik-font.txt": "art-src/fonts/OFL-selawik.txt",
+}
 ICONS = ("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi")
 NOTICES = ("LICENSE", "LICENSE.txt", "LICENSE.md", "COPYRIGHT", "license.txt")
 MARK = "xifo-overlay.json"
@@ -238,6 +260,25 @@ def packager(s, cfg):
     return s
 
 
+def look(kit=KIT):
+    """{name in the app's assets: file} of what the Hub pages are drawn with. Each must be there and be what
+    its name says: a build without one would still run, with the phone's own lettering on a plain backdrop,
+    and nobody would be told."""
+    kinds = {".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff", ".ttf": b"\x00\x01\x00\x00"}
+    out = {}
+    for name, rel in LOOK.items():
+        path = Path(kit) / rel
+        if not path.is_file():
+            raise ValueError(f"Expected {rel} in the kit")
+        start = kinds.get(path.suffix)
+        with open(path, "rb") as handle:
+            head = handle.read(8)
+        if (start and not head.startswith(start)) or not head:
+            raise ValueError(f"{rel} is not a {path.suffix[1:]} file")
+        out[name] = path
+    return out
+
+
 def notices(root):
     """{name in the app: file} of the licenses that travel with the app."""
     out = {"XI-on-Anything.txt": root / "LICENSE", "XI-Forever-Offline.txt": KIT / "LICENSE"}
@@ -331,8 +372,11 @@ def plan(root, cfg):
         if not (root / MAIN / rel).is_file():
             raise ValueError(f"Expected upstream's {rel}")
         out[MAIN + rel] = (HERE / rel).read_bytes()
-    out[MAIN + "assets/xifo/hub_banner.jpg"] = (KIT / "assets/worlds/hub_banner.jpg").read_bytes()
+    for name, path in look().items():
+        out[MAIN + "assets/" + name] = path.read_bytes()
     for name, path in notices(root).items():
+        if MAIN + "assets/licenses/" + name in out:
+            raise ValueError(f"Two licenses named {name}")
         out[MAIN + "assets/licenses/" + name] = path.read_bytes()
     note = {"upstream": UPSTREAM, "revision": REVISION, "app": APP_ID, "version": cfg["version"],
             "version_code": cfg["code"], "game_build": cfg["build"], "hub": f'{cfg["host"]}:{cfg["port"]}'}

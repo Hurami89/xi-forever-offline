@@ -25,6 +25,7 @@ PlayOnline Tetra Master game, (c) SQUARE ENIX CO., LTD. They are used in tribute
 
 ## Android app
 - [XI on Anything](https://github.com/ff-on-anything/xi-on-anything) by its contributors (MIT): the game itself on Android. The Android TEST app (XIFO Hub, `android/`) is built on GitHub from its source at a pinned commit, with our Hub pages in front. None of its code is copied into this repository. Its license and those of the libraries it builds (SDL, Mbed TLS, LuaJIT, Dear ImGui, glslang and others) travel with the app, under About and licenses.
+- The Hub pages are drawn in the XIFO app's Dark Fantasy look (`android/game/java/com/xiforever/game/Look.java`): the Cinzel font by Natanael Gama and the Selawik font by Microsoft Corporation from `art-src/fonts` (SIL Open Font License, shown in the app with the other licenses), the launcher's mode shields and Hub banner, and the XIFO app's moonlit vista as the backdrop (`android/game/art`, from the app's `assets/art/vista_moon.png`).
 
 ## Squad chat
 - [Squad Chatter](https://github.com/35MillInteractive/squad-chatter) by Eric Tapia / 35 Mill Interactive (MIT): the squad chat's topic order (your own story, your mission, the zone, a mate's interests), the rule that mates never talk about a mission you have not reached, the present-or-away rule, and the 75-era mission names (squad-chat/talekeeper.py, squad-chat/data/story_names.json) come from it.

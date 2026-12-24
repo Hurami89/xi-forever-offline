@@ -5,7 +5,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from package_android import PREFIX, SUMS, check_apk, checked_tag, digest, package, records, version
+from package_android import LOOK, PREFIX, SUMS, check_apk, checked_tag, digest, package, records, version
 
 BUILD = "2026-12-03"
 NOTE = {"upstream": "ff-on-anything/xi-on-anything", "revision": "6" * 40, "app": "com.xiforever.game",
@@ -18,9 +18,10 @@ LIBRARY = bytes(range(256)) * 9000                # stands in for the stripped l
 def stand_in(path, leave_out=(), extra=(), signed=True):
     entries = {"AndroidManifest.xml": b"manifest", "classes.dex": b"dex", "resources.arsc": b"resources",
                "lib/arm64-v8a/libmain.so": LIBRARY, "lib/arm64-v8a/libSDL3.so": b"sdl", "assets/ffxi.reg": b"reg",
-               "assets/xifo/hub_banner.jpg": b"banner", "assets/licenses/XI-on-Anything.txt": b"MIT",
+               "assets/licenses/XI-on-Anything.txt": b"MIT",
                "assets/licenses/XI-Forever-Offline.txt": b"GPL", "assets/licenses/SDL3-3.4.16.txt": b"zlib",
                "assets/licenses/glslang-16.5.0.txt": b"BSD", "res/mipmap-xxxhdpi-v4/ic_launcher.png": b"png"}
+    entries.update({"assets/" + name: b"look" for name in LOOK})
     for name in leave_out:
         del entries[name]
     entries.update({name: b"extra" for name in extra})
@@ -118,7 +119,9 @@ class PackageTest(unittest.TestCase):
         cases = [dict(signed=False), dict(leave_out=["lib/arm64-v8a/libmain.so"]),
                  dict(leave_out=["classes.dex"]), dict(leave_out=["assets/licenses/XI-on-Anything.txt"]),
                  dict(leave_out=["assets/licenses/SDL3-3.4.16.txt"]), dict(leave_out=["assets/licenses/glslang-16.5.0.txt"]),
-                 dict(leave_out=["assets/xifo/hub_banner.jpg"]),
+                 dict(leave_out=["assets/xifo/hub_banner.jpg"]), dict(leave_out=["assets/xifo/fonts/Selawik.ttf"]),
+                 dict(leave_out=["assets/xifo/backdrop_tall.png"]), dict(leave_out=["assets/xifo/modes/era_plus.png"]),
+                 dict(leave_out=["assets/licenses/Cinzel-font.txt"]),
                  dict(extra=["lib/arm64-v8a/libgame_2026_11_02.so"]), dict(extra=["lib/x86_64/libmain.so"]),
                  dict(extra=["assets/ROM/0/0.DAT"]), dict(extra=["assets/FFXiMain.dll"]),
                  dict(extra=["assets/xifo-release.jks"]), dict(extra=["assets/other.reg"])]
@@ -134,6 +137,18 @@ class PackageTest(unittest.TestCase):
         (self.root / "small.apk").write_bytes(b"PK")
         with self.assertRaises(ValueError):
             check_apk(self.root / "small.apk", BUILD)
+
+    def test_the_look_is_the_overlays(self):
+        """The list checked here is the list the overlay packs (android/game/apply.py), name for name."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("xifo_apply", Path(__file__).resolve().parents[1] / "game/apply.py")
+        overlay = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(overlay)
+        self.assertEqual(sorted(LOOK), sorted(overlay.LOOK))
+        for name in LOOK:
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    check_apk(stand_in(self.root / "lost.apk", leave_out=["assets/" + name]), BUILD, digest(LIBRARY))
 
     def test_refuses_a_wrong_source(self):
         client = fixture(self.root)

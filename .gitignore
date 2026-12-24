@@ -35,6 +35,7 @@
 !/android/game/**/*.c
 !/android/game/**/*.md
 !/android/game/res/**/*.png
+!/android/game/art/*.png
 !/android/release/**/*.py
 !/android/release/**/*.md
 !/android/README.md

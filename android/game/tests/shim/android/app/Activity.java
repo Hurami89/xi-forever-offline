@@ -52,6 +52,9 @@ public class Activity extends Context {
         destroyed = true;
     }
 
+    public void onConfigurationChanged(android.content.res.Configuration config) {
+    }
+
     public void onBackPressed() {
         finished = true;
     }
@@ -79,10 +82,12 @@ public class Activity extends Context {
         return window;
     }
 
+    @Override
     public Resources getResources() {
         return new Resources();
     }
 
+    @Override
     public AssetManager getAssets() {
         return new AssetManager(assetsRoot);
     }
@@ -96,7 +101,8 @@ public class Activity extends Context {
     }
 
     public Object getSystemService(String name) {
-        return Context.CONNECTIVITY_SERVICE.equals(name) ? new ConnectivityManager() : null;
+        return Context.CONNECTIVITY_SERVICE.equals(name) ? new ConnectivityManager()
+                : Context.INPUT_METHOD_SERVICE.equals(name) ? new android.view.inputmethod.InputMethodManager() : null;
     }
 
     public int checkSelfPermission(String permission) {

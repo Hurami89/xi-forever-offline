@@ -65,3 +65,11 @@ CC=clang python3 android/game/tests/test_login_pin.py ../xi-on-anything
 ```
 
 They stand in for the Hub, GitHub and Android. None of them can say that the app works on a phone: only a phone can.
+
+### A look at the pages without a phone
+
+```bash
+python3 android/game/tests/run_tests.py --pictures pages
+```
+
+writes every page the walk passes into `pages/` as a web page, with `index.html` listing them: open that in a browser. They are drawn from what each page set (sizes, colours, fonts, pictures) on the stand-ins for Android, with the app's own fonts and pictures beside them in `pages/files`. That is a close sketch for a first look and for review, not the phone's own picture: a phone's bars, keyboard and lettering for what the app's fonts lack are not in it. How the pages look is in one place, `android/game/java/com/xiforever/game/Look.java` (colours, shapes, fonts, pictures); `apply.py` lists the files it needs (`LOOK`), and the build stops when the APK lacks one.

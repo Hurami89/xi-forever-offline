@@ -7,7 +7,8 @@
 version prints the build's name: the release tag, checked, or test-<run> for a review build.
 package takes the app the client's packager made (build/android/xi-native-test.apk), checks the build's own
 records (the overlay's note, the game build that was translated, the library's fingerprint) and looks inside the
-signed APK (the app's pages, the game, the licenses, a signature, and no game data), then writes into --out:
+signed APK (the app's pages and what they are drawn with, the game, the licenses, a signature, and no game
+data), then writes into --out:
   XIFO-Hub-Android-<name>.apk   the app
   XIFO-Hub-Android.apk          the same bytes under a fixed name
   XIFO-Hub-Android.json         what it is and where it came from
@@ -23,6 +24,13 @@ from pathlib import Path
 PREFIX = "XIFO-Hub-Android"
 SUMS = "SHA256SUMS-Android.txt"
 APP_ID = "com.xiforever.game"
+# What the Hub pages are drawn with (android/game/apply.py LOOK): an app without one of these still runs,
+# in the phone's own lettering on a plain backdrop, so a build that lost one is stopped here instead.
+LOOK = ("xifo/hub_banner.jpg", "xifo/backdrop.png", "xifo/backdrop_tall.png", "xifo/fonts/Cinzel-Bold.ttf",
+        "xifo/fonts/Selawik.ttf", "xifo/fonts/Selawik-Semibold.ttf", "xifo/fonts/Selawik-Bold.ttf",
+        "xifo/modes/iron.png", "xifo/modes/steel.png", "xifo/modes/silver.png", "xifo/modes/random.png",
+        "xifo/modes/random_perma.png", "xifo/modes/era.png", "xifo/modes/era_plus.png",
+        "licenses/Cinzel-font.txt", "licenses/Selawik-font.txt")
 
 
 def require(condition, message):
@@ -58,8 +66,8 @@ def check_apk(path, build, library_sha256=None):
         names = apk.namelist()
         require(len(names) == len(set(names)), "A file is in the APK twice")
         for needed in ("AndroidManifest.xml", "classes.dex", "resources.arsc", "lib/arm64-v8a/libmain.so",
-                       "lib/arm64-v8a/libSDL3.so", "assets/ffxi.reg", "assets/xifo/hub_banner.jpg",
-                       "assets/licenses/XI-on-Anything.txt", "assets/licenses/XI-Forever-Offline.txt"):
+                       "lib/arm64-v8a/libSDL3.so", "assets/ffxi.reg", "assets/licenses/XI-on-Anything.txt",
+                       "assets/licenses/XI-Forever-Offline.txt") + tuple("assets/" + name for name in LOOK):
             require(needed in names, f"The APK has no {needed}")
             require(apk.getinfo(needed).file_size > 0, f"{needed} is empty")
         for built in ("SDL3-", "glslang-"):                # what the build fetched and compiled: its licenses too

@@ -1,5 +1,8 @@
 package android.util;
 
 public class DisplayMetrics {
-    public float density = 2.625f, scaledDensity = 2.625f;
+    /* the phone's screen as the test sets it: one dp is one pixel, so a page picture is drawn in dp */
+    public static final DisplayMetrics current = new DisplayMetrics();
+    public float density = 1f, scaledDensity = 1f;
+    public int widthPixels = 412, heightPixels = 915;
 }

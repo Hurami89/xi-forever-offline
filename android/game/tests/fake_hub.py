@@ -10,6 +10,7 @@ import re
 import secrets
 import ssl
 import threading
+import time
 
 
 class Door:
@@ -21,6 +22,7 @@ class Door:
         self.next_id = 21000
         self.log = []
         self.fail_next = None                 # (status, body bytes) for the next request, once
+        self.fallen = set()                   # names that are listed as fallen (a hardcore death) from the start
 
     def add_code(self, code, charid, name):
         self.codes[code] = (charid, name)
@@ -57,7 +59,8 @@ class Door:
                 return 409, {"ok": False, "code": "roster_full"}
             self.next_id += 1
             mode = body["mode"]
-            made = {"charid": self.next_id, "name": name.capitalize(), "mode": mode, "dead": False,
+            made = {"charid": self.next_id, "name": name.capitalize(), "mode": mode,
+                    "dead": name.capitalize() in self.fallen,
                     "job": body.get("job", 3), "race": body.get("race", 5), "face": body.get("face", 7),
                     "size": body.get("size", 1), "nation": body.get("nation", 2)}
             if mode == 4:
@@ -156,6 +159,7 @@ class Release:
         self.root = root
         self.cut = {}                         # {file name: [bytes to send before hanging up, ...]}, used once each
         self.swap = {}                        # {file name: other bytes to send in full, once}
+        self.pause = 0.0                      # seconds to wait half way through each file, as a slow line does
         self.requests = []                    # (file name, first byte asked for)
 
     def start(self):
@@ -208,6 +212,11 @@ class Release:
                     self.close_connection = True
                     self.connection.shutdown(2)        # the line drops mid-file
                     return
+                if release.pause and len(body) > 1:
+                    self.wfile.write(body[:len(body) // 2])
+                    self.wfile.flush()
+                    time.sleep(release.pause)
+                    body = body[len(body) // 2:]
                 self.wfile.write(body)
 
             def log_message(self, *_args):

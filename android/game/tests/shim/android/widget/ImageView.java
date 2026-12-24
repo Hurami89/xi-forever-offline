@@ -6,10 +6,12 @@ import android.view.View;
 
 public class ImageView extends View {
     public enum ScaleType {
-        FIT_CENTER, CENTER_CROP
+        FIT_CENTER, CENTER_CROP, FIT_XY
     }
 
     public Bitmap picture;
+    public ScaleType scale = ScaleType.FIT_CENTER;
+    public boolean adjust;
 
     public ImageView(Context context) {
         super(context);
@@ -20,8 +22,12 @@ public class ImageView extends View {
     }
 
     public void setAdjustViewBounds(boolean adjust) {
+        this.adjust = adjust;
     }
 
     public void setScaleType(ScaleType type) {
+        if (type == null)
+            throw new NullPointerException();
+        scale = type;
     }
 }

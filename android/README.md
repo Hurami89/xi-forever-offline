@@ -53,4 +53,4 @@ The game's log is under **Game log** on the Hub page, and on the phone at `Andro
 
 Say the phone model, the Android version, the build version at the bottom of the Hub page, what you pressed, what you expected and what happened. For a problem in the game, add the last lines of **Game log**. Check them for names first, and never post a backup code, a visit code or game files.
 
-The app's own pages are in [game/java](game/java). Every license that travels with the app is under **About and licenses**. For builds, see the [release guide](release/README.md).
+The app's own pages are in [game/java](game/java), drawn in the XIFO app's Dark Fantasy look. Every license that travels with the app is under **About and licenses**. For builds, and for a look at the pages on a PC without a phone, see the [release guide](release/README.md).

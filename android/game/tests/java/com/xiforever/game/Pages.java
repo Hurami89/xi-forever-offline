@@ -1,21 +1,22 @@
 package com.xiforever.game;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.res.Configuration;
+import android.graphics.Typeface;
 import android.net.ConnectivityManager;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.Settings;
+import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.widget.Button;
-import android.widget.CheckBox;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.ImageView;
-import android.widget.Spinner;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.rubymatrix.xionanything.BuildActivity;
@@ -35,19 +36,22 @@ import java.util.concurrent.TimeUnit;
 /*
  * The Hub page itself (HubActivity), walked through on a PC the way a player would: every page is opened and
  * every button pressed, against the stand-in Hub and file host that run_tests.py starts and the stand-ins for
- * Android in tests/shim. It catches a page that breaks or says the wrong thing. It cannot tell how a page
- * looks, or what a real phone does differently: only a phone shows that.
+ * Android in tests/shim. It catches a page that breaks or says the wrong thing, and it draws each page it
+ * passes as a web page (Picture) for a first look. What a real phone does differently only a phone shows.
  *   Pages <work folder> <assets folder> <the Hub key's hex> <a visit code> <the kit the stand-in Hub runs>
+ *         <folder for the page pictures>
  */
 public final class Pages {
     private static HubActivity app;
     private static int checks;
-    private static File phone, shared;
+    private static File phone, shared, pictures;
+    private static final List<String> drawn = new ArrayList<>();
 
     private static void ok(boolean condition, String what) {
         checks++;
         if (!condition)
-            throw new AssertionError(what + "\n--- on screen ---\n" + screen() + "\n--- note ---\n" + note());
+            throw new AssertionError(what + "\n--- on screen ---\n" + screen() + "\n--- question ---\n" + question()
+                    + "\n--- note ---\n" + note());
     }
 
     private static void same(Object want, Object got, String what) {
@@ -65,6 +69,11 @@ public final class Pages {
         }
     }
 
+    /* The question over the page, or null. */
+    private static View asking() {
+        return (View) get("asking");
+    }
+
     private static void walk(View v, boolean shownOnly, List<View> out) {
         if (v == null || (shownOnly && v.getVisibility() != View.VISIBLE))
             return;
@@ -74,26 +83,78 @@ public final class Pages {
                 walk(((ViewGroup) v).getChildAt(i), shownOnly, out);
     }
 
+    /* Everything on the page, without the question over it. */
     private static List<View> views(boolean shownOnly) {
         List<View> out = new ArrayList<>();
-        walk(app.content, shownOnly, out);
+        ViewGroup frame = (ViewGroup) app.content;
+        out.add(frame);
+        for (int i = 0; i < frame.getChildCount(); i++)
+            if (frame.getChildAt(i) != asking())
+                walk(frame.getChildAt(i), shownOnly, out);
         return out;
     }
 
+    /* Something to press: a button, a choice, or a whole line such as a character. */
+    private static boolean pressable(View v) {
+        return v.hasOnClickListeners() && !(v instanceof EditText);
+    }
+
+    /* What a thing to press is called: its lettering, or for a line the first lettering in it. */
+    private static String label(View v) {
+        if (v instanceof TextView)
+            return ((TextView) v).getText().toString();
+        List<View> inside = new ArrayList<>();
+        walk(v, true, inside);
+        for (View i : inside)
+            if (i instanceof TextView)
+                return ((TextView) i).getText().toString();
+        return "";
+    }
+
+    private static void describe(View v, StringBuilder all) {
+        if (v.getVisibility() != View.VISIBLE || v == get("noteBar"))
+            return;
+        if (v instanceof TextView) {
+            String text = ((TextView) v).getText().toString();
+            all.append(pressable(v) ? "[" + text + "]" : text).append('\n');
+        } else if (v instanceof ViewGroup && pressable(v)) {   // a line to press: [name | the rest]
+            List<View> inside = new ArrayList<>();
+            walk(v, true, inside);
+            StringBuilder line = new StringBuilder();
+            for (View i : inside)
+                if (i instanceof TextView && !"\u203A".contentEquals(((TextView) i).getText()))
+                    line.append(line.length() > 0 ? " | " : "").append(((TextView) i).getText());
+            all.append('[').append(line).append("]\n");
+        } else if (v instanceof ViewGroup) {
+            for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++)
+                describe(((ViewGroup) v).getChildAt(i), all);
+        }
+    }
+
+    /* The page as lines of text; what can be pressed is in [brackets]. Without the question and the note. */
     private static String screen() {
         StringBuilder all = new StringBuilder();
         if (app == null || app.content == null)
             return "";
-        for (View v : views(true))
-            if (v instanceof TextView && v != get("note"))
-                all.append(v instanceof Button ? "[" + ((TextView) v).getText() + "]" : ((TextView) v).getText())
-                        .append('\n');
+        ViewGroup frame = (ViewGroup) app.content;
+        for (int i = 0; i < frame.getChildCount(); i++)
+            if (frame.getChildAt(i) != asking())
+                describe(frame.getChildAt(i), all);
         return all.toString();
     }
 
     private static String note() {
-        TextView n = app == null ? null : (TextView) get("note");
-        return n == null || n.getVisibility() != View.VISIBLE ? "" : n.getText().toString();
+        if (app == null || get("noteBar") == null || !((View) get("noteBar")).isShown())
+            return "";
+        return ((TextView) get("note")).getText().toString();
+    }
+
+    /* The question over the page as text, its answers in [brackets], or "" when there is none. */
+    private static String question() {
+        StringBuilder all = new StringBuilder();
+        if (app != null && app.content != null && asking() != null)
+            describe(asking(), all);
+        return all.toString();
     }
 
     private static void sees(String part) {
@@ -108,23 +169,27 @@ public final class Pages {
         ok(note().contains(part), "the note should say: " + part);
     }
 
-    private static Button button(String label) {
-        Button found = null;
+    private static View button(String label) {
+        View found = null;
+        boolean exact = false;
         for (View v : views(true))
-            if (v instanceof Button && !(v instanceof CheckBox)) {
-                String text = ((Button) v).getText().toString();
-                if (text.equals(label) || (found == null && text.startsWith(label))) {
-                    ok(found == null || !found.getText().toString().equals(label), "one button named " + label);
-                    found = (Button) v;
+            if (pressable(v)) {
+                String text = label(v);
+                if (text.equals(label)) {
+                    ok(!exact, "one thing to press named " + label);
+                    found = v;
+                    exact = true;
+                } else if (!exact && found == null && text.startsWith(label)) {
+                    found = v;
                 }
             }
-        ok(found != null, "a button named " + label);
+        ok(found != null, "something to press named " + label);
         return found;
     }
 
     private static boolean hasButton(String label) {
         for (View v : views(true))
-            if (v instanceof Button && !(v instanceof CheckBox) && ((Button) v).getText().toString().equals(label))
+            if (pressable(v) && label(v).equals(label))
                 return true;
         return false;
     }
@@ -136,25 +201,50 @@ public final class Pages {
         throw new AssertionError("no field: " + hint);
     }
 
-    /* The list under a label, as choice() builds it. */
-    private static Spinner list(String label) {
-        List<View> all = views(false);
-        for (int i = 0; i + 1 < all.size(); i++)
-            if (all.get(i) instanceof TextView && ((TextView) all.get(i)).getText().toString().equals(label)
-                    && all.get(i + 1) instanceof Spinner)
-                return (Spinner) all.get(i + 1);
-        throw new AssertionError("no list: " + label);
+    /* Whether a choice is the picked one of its group, or a switch is on: it is drawn gold. */
+    private static boolean chosen(String label) {
+        return button(label).isSelected();
     }
 
-    private static <T extends View> T only(Class<T> kind) {
-        T found = null;
-        for (View v : views(false))
-            if (kind.isInstance(v)) {
-                ok(found == null, "one " + kind.getSimpleName());
-                found = kind.cast(v);
-            }
-        ok(found != null, "a " + kind.getSimpleName());
-        return found;
+    /* The picture over a choice, by the name of its file in the app, or null. */
+    private static String over(String label) {
+        android.graphics.drawable.Drawable d = ((TextView) button(label)).compound[1];
+        return d == null ? null : ((android.graphics.drawable.BitmapDrawable) d).bitmap.source.getName();
+    }
+
+    /* A picture on the page, by the name of its file in the app. */
+    private static boolean shows(String picture) {
+        for (View v : views(true))
+            if (v instanceof ImageView && ((ImageView) v).picture != null && ((ImageView) v).picture.source != null
+                    && ((ImageView) v).picture.source.getName().equals(picture) && v.isShown())
+                return true;
+        return false;
+    }
+
+    /* The line of a character on the roster. */
+    private static ViewGroup person(String name) {
+        View line = button(name);
+        ok(line instanceof ViewGroup, name + " has a line of their own");
+        return (ViewGroup) line;
+    }
+
+    /* The first lettering in a line: a character's name. */
+    private static TextView lettering(ViewGroup line) {
+        List<View> inside = new ArrayList<>();
+        walk(line, true, inside);
+        for (View v : inside)
+            if (v instanceof TextView)
+                return (TextView) v;
+        throw new AssertionError("a line without lettering");
+    }
+
+    private static String shield(String name) {
+        List<View> inside = new ArrayList<>();
+        walk(person(name), true, inside);
+        for (View v : inside)
+            if (v instanceof ImageView && ((ImageView) v).picture != null)
+                return ((ImageView) v).picture.source.getName();
+        return null;
     }
 
     // ----- doing things -----
@@ -175,18 +265,28 @@ public final class Pages {
     }
 
     private static void tap(String label) throws InterruptedException {
-        ok(AlertDialog.shown.isEmpty(), "no question is open before pressing " + label);
-        button(label).performClick();
+        ok(asking() == null, "no question is open before pressing " + label);
+        ok(button(label).performClick(), label + " takes a press");
         settle();
     }
 
-    /* Answers the one question on screen, which must mention `about`. */
+    /* Answers the one question over the page, which must mention `about`. */
     private static void answer(String about, boolean yes) throws InterruptedException {
-        same(1, AlertDialog.shown.size(), "one question on screen");
-        AlertDialog d = AlertDialog.shown.get(0);
-        ok(d.message.contains(about), "the question should mention " + about + ": " + d.message);
-        ok(d.yes != null && !d.yes.isEmpty() && "Go back".equals(d.no), "the question has its two answers");
-        d.answer(yes);
+        ok(asking() != null && asking().isShown(), "a question is over the page");
+        List<View> inside = new ArrayList<>();
+        walk(asking(), true, inside);
+        String asked = null;
+        List<TextView> answers = new ArrayList<>();
+        for (View v : inside)
+            if (v instanceof TextView && pressable(v))
+                answers.add((TextView) v);
+            else if (v instanceof TextView && asked == null)
+                asked = ((TextView) v).getText().toString();
+        ok(asked != null && asked.contains(about), "the question should mention " + about + ": " + asked);
+        ok(answers.size() == 2 && "Go back".contentEquals(answers.get(0).getText())
+                && answers.get(1).getText().length() > 0, "the question has its two answers");
+        answers.get(yes ? 1 : 0).performClick();
+        ok(asking() == null, "an answer closes the question");
         settle();
     }
 
@@ -198,11 +298,60 @@ public final class Pages {
     private static void launch() throws InterruptedException {
         if (app != null && !app.destroyed)
             app.onDestroy();
-        AlertDialog.shown.clear();
         app = new HubActivity();
         app.onCreate(null);
         app.onResume();
         settle();
+    }
+
+    /* The phone is turned: the page is told, as the app's manifest asks, and is not started again. */
+    private static void turn(boolean sideways) {
+        DisplayMetrics screen = DisplayMetrics.current;
+        int longer = Math.max(screen.widthPixels, screen.heightPixels), shorter = Math.min(screen.widthPixels,
+                screen.heightPixels);
+        screen.widthPixels = sideways ? longer : shorter;
+        screen.heightPixels = sideways ? shorter : longer;
+        Configuration.current.orientation = sideways ? Configuration.ORIENTATION_LANDSCAPE
+                : Configuration.ORIENTATION_PORTRAIT;
+        if (app != null && !app.destroyed)
+            app.onConfigurationChanged(Configuration.current);
+    }
+
+    /*
+     * Draws the page as it is now (Picture): at its full length, and with screen as the phone's screen shows it.
+     * Always drawn, so a page that cannot be drawn fails here; kept as files when a folder was given.
+     */
+    private static void snap(String name, boolean screen) throws Exception {
+        DisplayMetrics size = DisplayMetrics.current;
+        String page = Picture.page(app.content, size.widthPixels, size.heightPixels, !screen, name, pictures);
+        ok(page.contains("</div>") && page.length() > 2000, "the page can be drawn: " + name);
+        if (pictures == null)
+            return;
+        ok(!drawn.contains(name), "one picture named " + name);
+        drawn.add(name);
+        Files.write(new File(pictures, name + ".html").toPath(), page.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void snap(String name) throws Exception {
+        snap(name, false);
+    }
+
+    private static void index() throws Exception {
+        if (pictures == null)
+            return;
+        StringBuilder all = new StringBuilder("<!doctype html>\n<meta charset=\"utf-8\">\n<title>XIFO Hub pages</title>\n"
+                + "<style>body{background:#0b1220;color:#dfe6f0;font-family:sans-serif;margin:16px}a{color:#f6d499}"
+                + "div{display:inline-block;vertical-align:top;margin:0 14px 22px 0}"
+                + "iframe{display:block;border:1px solid #344d65;margin-top:6px;background:#000}</style>\n"
+                + "<p>The app's pages as the tests drew them on a PC: a close sketch, not the phone. Pages are shown at"
+                + " their full length; the ones named -screen are what a screen shows of them.</p>\n");
+        for (String name : drawn) {
+            boolean sideways = name.contains("sideways");
+            all.append("<div><a href=\"").append(name).append(".html\">").append(name).append("</a><iframe src=\"")
+                    .append(name).append(".html\" width=\"").append(sideways ? 915 : 412).append("\" height=\"")
+                    .append(sideways ? 412 : 915).append("\"></iframe></div>\n");
+        }
+        Files.write(new File(pictures, "index.html").toPath(), all.toString().getBytes(StandardCharsets.UTF_8));
     }
 
     private static Vault vault() {
@@ -240,7 +389,8 @@ public final class Pages {
     public static void main(String[] args) {
         try {
             walk(args);
-            System.out.println("the Hub page: " + checks + " checks pass");
+            System.out.println("the Hub page: " + checks + " checks pass" + (pictures == null ? ""
+                    : ", " + drawn.size() + " pages drawn in " + pictures));
             System.exit(0);                 // the page's own worker thread would keep this running
         } catch (Throwable problem) {
             problem.printStackTrace();
@@ -249,11 +399,15 @@ public final class Pages {
     }
 
     private static void walk(String[] args) throws Exception {
-        File work = new File(args[0]);
+        File work = new File(args[0]), assets = new File(args[1]);
         String pinHex = args[2], visitCode = args[3], kit = args[4];
+        if (args.length > 5) {
+            pictures = new File(args[5]);
+            ok(pictures.isDirectory() || pictures.mkdirs(), "a folder for the page pictures");
+        }
         Security.addProvider(new FakeKeystore());
         Activity.main = Thread.currentThread();
-        Activity.assetsRoot = new File(args[1]);
+        Activity.assetsRoot = assets;
         phone = new File(work, "phone/files");
         shared = new File(work, "phone/storage");
         ok(phone.mkdirs() && shared.mkdirs(), "a fresh phone");
@@ -263,6 +417,7 @@ public final class Pages {
         Activity.filesRoot = null;
         launch();
         sees("Storage is not available");
+        snap("storage-not-available", true);
         back();
         ok(app.finished, "Back leaves the app");
         Activity.filesRoot = phone;
@@ -270,10 +425,36 @@ public final class Pages {
         // --- first start ---
         launch();
         sees("Welcome");
-        ok(only(ImageView.class).picture != null, "the Hub's banner is shown");
+        ok(shows("hub_banner.jpg"), "the Hub's banner is shown");
+        ok(shows("backdrop_tall.png") && !shows("backdrop.png"), "a phone held upright has the tall backdrop");
+        same(Look.NIGHT, app.window.statusBarColor, "the system's bars are in the page's night blue");
+        same(Look.NIGHT, app.window.navigationBarColor, "both of them");
         sees("The game's files are not on this phone yet.");
         sees("TEST build " + Config.VERSION);
         same(Vault.NONE, vault().state(), "a new phone has no profile");
+        snap("welcome");
+        snap("welcome-screen", true);
+        // the look: the app's own lettering, not the phone's
+        Look look = (Look) get("look");
+        same("Cinzel-Bold", look.title.name, "titles are in Cinzel");
+        same("Selawik", look.text.name, "text is in Selawik");
+        same("Selawik-Semibold", look.semi.name, "buttons are in Selawik Semibold");
+        same("Selawik-Bold", look.bold.name, "the main button is in Selawik Bold");
+        same(look.bold, ((TextView) button("Link this phone to The Hub")).typeface, "the main button's lettering");
+        same(look.semi, ((TextView) button("Restore characters with a backup code")).typeface, "a button's lettering");
+        tap("Link this phone to The Hub");
+        ok(question().contains("[Go back]") && question().contains("[Link]"), "the question's answers: " + question());
+        seesNot("private profile");                    // the question is over the page, not in it
+        snap("welcome-question", true);
+        // under a question nothing on the page takes a press, and Back only closes the question
+        button("Restore characters with a backup code").performClick();
+        button("Game files").performClick();
+        ok(asking() != null, "the question stays");
+        sees("Welcome");
+        back();
+        ok(asking() == null && !app.finished, "Back closes the question and nothing else");
+        sees("Welcome");
+        same(Vault.NONE, vault().state(), "closing the question links nothing");
         tap("Link this phone to The Hub");
         answer("private profile", false);
         sees("Welcome");
@@ -294,6 +475,8 @@ public final class Pages {
         same(kit, get("latest"), "the Hub's kit");
         sees("The Hub runs " + kit + ": get the newer app from xiforever.com.");
         told("Linked. Next, use Back up characters");
+        snap("home-first");
+        snap("home-first-screen", true);
 
         // --- the app is closed and opened again ---
         launch();
@@ -308,35 +491,53 @@ public final class Pages {
         tap("Play");
         sees("Characters");
         sees("Your first adventure starts here.");
+        snap("characters-none", true);
         tap("Create character");
         sees("[Review]");
+        ok(field("Name").cursor != null && field("Name").typeface == ((Look) get("look")).text,
+                "a field is in the page's look: its lettering and its typing mark");
         field("Name").setText("ab");
         tap("Review");
         told("Use 3 to 15 letters for the name.");
-        ok(AlertDialog.shown.isEmpty(), "a bad name asks nothing");
+        ok(asking() == null, "a bad name asks nothing");
         field("Name").setText("Testera9");
         tap("Review");
         told("Use 3 to 15 letters for the name.");
         field("Name").setText("  Testera ");
-        // Era, with its Era+ box; the looks stay on the page
-        CheckBox option = only(CheckBox.class);
-        ok(!option.isShown(), "Normal has no extra box");
-        list("Mode").pick(5);
-        ok(option.isShown() && "Era+".equals(option.getText().toString()), "Era offers Era+");
+        // the choices: one of each group is gold, and a tap moves it
+        ok(chosen("Normal") && !chosen("Era") && chosen("Hume (male)") && chosen("1") && chosen("A")
+                && chosen("Medium") && chosen("Warrior") && chosen("San d'Oria"), "what a new character starts with");
+        same(null, over("Normal"), "Normal has no shield");
+        same(Arrays.asList("iron.png", "steel.png", "silver.png", "random.png", "era.png"), Arrays.asList(over("Iron"),
+                over("Steel"), over("Silver"), over("Randomized"), over("Era")), "the other modes show their shields");
+        // Era, with its Era+ switch; the looks stay on the page
+        ok(!hasButton("Era+: off") && !hasButton("Permadeath: off"), "Normal has no extra switch");
+        snap("create");
+        tap("Era");
+        ok(chosen("Era") && !chosen("Normal"), "the picked mode is the gold one");
+        ok(hasButton("Era+: off") && !chosen("Era+: off"), "Era offers Era+, off");
         sees("Era rules. Normal deaths, limited trade.");
-        option.performClick();
-        ok(option.isChecked(), "the box is ticked");
-        ok(list("Race").isShown(), "Era picks its own looks");
-        list("Race").pick(6);
-        list("Face").pick(3);
-        list("Hair").pick(1);
-        list("Size").pick(2);
-        list("Job").pick(4);
-        list("Home nation").pick(2);
+        tap("Era+: off");
+        ok(hasButton("Era+: on") && chosen("Era+: on"), "the switch is on, and says so");
+        same("era_plus.png", over("Era"), "Era+ has a shield of its own");
+        ok(hasButton("Hume (male)"), "Era picks its own looks");
+        tap("Mithra");
+        tap("4");
+        tap("B");
+        tap("Large");
+        tap("Red Mage");
+        tap("Windurst");
+        ok(chosen("Mithra") && !chosen("Hume (male)") && chosen("4") && !chosen("1") && chosen("B") && chosen("Large")
+                && chosen("Red Mage") && chosen("Windurst"), "each group keeps the one that was tapped");
+        snap("create-era-plus");
+        int hidden = InputMethodManager.hidden;
         tap("Review");
+        same(hidden + 1, InputMethodManager.hidden, "the keyboard is put away for the question");
+        snap("create-question", true);
         answer("Testera, Era+: Mithra, Red Mage, Windurst.", true);
         sees("Characters");
-        sees("[Testera   -   RDM   -   Era+]");
+        sees("[Testera | RDM  \u00B7  Era+]");
+        same("era_plus.png", shield("Testera"), "an Era+ character shows its shield");
         // the same name again: the Hub's own word is shown, and the page stays
         tap("Create character");
         field("Name").setText("TESTERA");
@@ -344,26 +545,52 @@ public final class Pages {
         answer("Create on The Hub?", true);
         told("The Hub said: name taken.");
         sees("[Review]");
-        // Randomized: the Hub rolls the looks, so they are not asked; Permadeath is its box
-        option = only(CheckBox.class);
-        list("Mode").pick(4);
-        ok(!list("Race").isShown() && !list("Job").isShown(), "Randomized hides the looks");
-        ok(option.isShown() && "Permadeath".equals(option.getText().toString()) && !option.isChecked(),
-                "Randomized offers Permadeath, unticked");
+        // Randomized: the Hub rolls the looks, so they are not asked; Permadeath is its switch
+        tap("Randomized");
+        ok(!hasButton("Hume (male)") && !hasButton("Warrior") && !hasButton("Windurst"), "Randomized hides the looks");
+        ok(hasButton("Permadeath: off") && !chosen("Permadeath: off"), "Randomized offers Permadeath, off");
         sees("The Hub rolls your look, home and job.");
-        option.performClick();
+        same("era.png", over("Era"), "Era's shield is the plain one again");
+        tap("Permadeath: off");
+        ok(chosen("Permadeath: on"), "Permadeath is on");
+        same("random_perma.png", over("Randomized"), "permadeath has a shield of its own");
         sees("Permadeath: deleted 7 days after a knock-out.");
+        // another mode: its switch starts off again
+        tap("Era");
+        ok(hasButton("Era+: off") && !chosen("Era+: off") && hasButton("Hume (male)"), "a mode's switch starts off");
+        same(Arrays.asList("random.png", "era.png"), Arrays.asList(over("Randomized"), over("Era")), "and the shields follow");
+        tap("Randomized");
+        ok(hasButton("Permadeath: off"), "and so does the next one's");
+        tap("Permadeath: off");
         field("Name").setText("Rolled");
+        snap("create-randomized");
         tap("Review");
         answer("Rolled, Randomized - Perma. The Hub rolls the rest.", true);
-        sees("[Rolled   -   WHM   -   Randomized - Perma]");
-        sees("[Testera   -   RDM   -   Era+]");
+        sees("[Rolled | WHM  \u00B7  Randomized - Perma]");
+        sees("[Testera | RDM  \u00B7  Era+]");
+        same("random_perma.png", shield("Rolled"), "a Randomized permadeath character shows its shield");
+        // a character that has fallen (a hardcore death): listed in red, and cannot be entered
+        tap("Create character");
+        field("Name").setText("Fellow");
+        tap("Iron");
+        sees("Hardcore. No auction house or trade.");
+        tap("Review");
+        answer("Fellow, Iron: Hume (male), Warrior, San d'Oria.", true);
+        sees("[Fellow | WAR  \u00B7  Fallen]");
+        same("iron.png", shield("Fellow"), "a fallen character keeps its shield");
+        same(Look.RED, lettering(person("Fellow")).textColor, "a fallen character's name is red");
+        same(Look.INK, lettering(person("Testera")).textColor, "and the others' are not");
+        tap("Fellow");
+        told("Fellow has fallen. Entry is disabled.");
+        ok(asking() == null && app.started.isEmpty(), "a fallen character is not asked about and not entered");
+        snap("characters", true);
         back();
         sees("[Back up characters]");
 
         // --- into the game: not before its files are here ---
         tap("Play");
         tap("Testera");
+        snap("enter-question", true);
         answer("Enter the Hub as Testera?", true);
         told("The game's files are not on this phone yet.");
         ok(app.started.isEmpty(), "nothing starts without the game's files");
@@ -373,22 +600,51 @@ public final class Pages {
         tap("Game files");
         sees("The game's files are not on this phone yet.");
         sees("Free space on this phone:");
+        snap("game-files", true);
         ConnectivityManager.metered = true;
         tap("Download the game files");
         answer("metered", false);
         ok(GameFiles.installedTag(phone) == null && !(Boolean) get("busy"), "Go back downloads nothing");
         ConnectivityManager.metered = false;
-        tap("Download the game files");
+        // while it comes down: only Stop can be pressed, the bar fills, the page says to keep the app open
+        ok(button("Download the game files").performClick(), "Download takes a press");
+        ok((Boolean) get("busy"), "the download runs");
+        ok(hasButton("Stop") && !hasButton("Download the game files") && !hasButton("Use a copy from my PC instead"),
+                "only Stop is offered meanwhile");
+        told("Keep the app open");
+        ok(((View) get("spinner")).isShown(), "the page shows that it is working");
+        LinearLayout track = meterTrack();
+        ok(track != null && track.isShown(), "the bar is shown");
+        boolean pictured = false;
+        long end = System.currentTimeMillis() + 60000;
+        while ((Boolean) get("busy") && System.currentTimeMillis() < end) {
+            Runnable posted = Activity.posted.poll(20, TimeUnit.MILLISECONDS);
+            if (posted == null)
+                continue;
+            posted.run();
+            float done = ((LinearLayout.LayoutParams) track.getChildAt(0).params).weight;
+            ok(done >= 0 && done <= 1000 && done + ((LinearLayout.LayoutParams) track.getChildAt(1).params).weight == 1000,
+                    "the bar's two parts make the whole");
+            if (!pictured && (Boolean) get("busy") && done > 0 && done < 1000) {
+                snap("game-files-downloading", true);
+                pictured = true;
+            }
+        }
+        settle();
         told("The game files are ready.");
+        ok(!((View) get("spinner")).isShown(), "and that it is done");
         sees("Ready: game-test (game version " + Config.GAME_BUILD + ").");
         sees("[Check for missing files]");
         same("game-test", GameFiles.installedTag(phone), "the release is marked as installed");
         same(Config.GAME_BUILD, GameFiles.installedBuild(new File(phone, GameFiles.GAME_DIR)), "the game is here");
         same(0, app.window.flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON, "the screen may sleep again");
+        snap("game-files-ready", true);
         tap("Check for missing files");
         told("The game files are ready.");
         back();
         sees("Game files: ready (" + Config.GAME_BUILD + ")");
+        snap("home");
+        snap("home-screen", true);
 
         // --- into the game ---
         tap("Play");
@@ -428,6 +684,7 @@ public final class Pages {
         app.onResume();
         settle();
         told("The game could not sign in: this is not The Hub's server key: look for a newer app");
+        snap("sign-in-refused", true);
         app.onResume();
         settle();
         sees("Characters");
@@ -453,6 +710,7 @@ public final class Pages {
 
         // --- a character from the PC ---
         tap("Bring a character from your PC");
+        snap("bring-from-pc");
         field("Visit code").setText("12");
         tap("Link");
         told("Enter 12 digits or letters A to F.");
@@ -466,6 +724,7 @@ public final class Pages {
         tap("Link");
         sees("Hub visit");
         sees("Hurami from your PC is visiting The Hub.");
+        snap("visit", true);
         String visitId = vault().visit();
         ok(HubHttp.hex(visitId, 24), "the visit is kept");
         tap("Enter the Hub");
@@ -485,19 +744,20 @@ public final class Pages {
         answer("send Hurami back to your PC", true);
         sees("The visit is over. Pick your character up on your home PC.");
         ok(!hasButton("Enter the Hub") && !hasButton("Send home"), "an ended visit cannot be entered");
+        snap("visit-over", true);
         tap("Clear this visit");
         sees("[Bring a character from your PC]");
         same(null, vault().visit(), "the visit is forgotten");
 
         // --- the backup code, and a new phone ---
         tap("Back up characters");
+        seesNot(BackupCode.show(key).substring(0, 9));
         tap("Show my backup code");
         String code = BackupCode.show(key);
-        String shown = null;
-        for (String line : screen().split("\n\n"))
-            shown = line;
         ok(screen().replace("\n", "-").contains(code), "the code on screen is this phone's: " + code);
+        ok(!hasButton("Show my backup code"), "the code takes the place of its button");
         same(key, BackupCode.read(code), "and it reads back as the key");
+        snap("backup-code");
         back();
         app.onDestroy();
         Activity.preferences.clear();
@@ -505,6 +765,7 @@ public final class Pages {
         launch();
         sees("Welcome");
         tap("Restore characters with a backup code");
+        snap("restore", true);
         field("Backup code").setText(code.substring(0, 20));
         tap("Restore");
         told("That is not a whole backup code.");
@@ -513,10 +774,10 @@ public final class Pages {
         same(loose, field("Backup code").getText().toString(), "a whole code fits its field");
         tap("Restore");
         sees("[Play]");
-        told("Restored: 2 characters. Use this profile on one device at a time.");
+        told("Restored: 3 characters. Use this profile on one device at a time.");
         same(key, vault().token(), "the new phone holds the same key");
         tap("Play");
-        sees("[Testera   -   RDM   -   Era+]");
+        sees("[Testera | RDM  \u00B7  Era+]");
         back();
         // a code that is well formed but nobody's: the Hub says no and nothing is kept
         app.onDestroy();
@@ -544,6 +805,7 @@ public final class Pages {
         same(Vault.UNREADABLE, vault().state(), "unreadable, and said so");
         same(1, Log.warnings.size(), "the reason is logged once");
         ok(!hasButton("Link this phone to The Hub") && !hasButton("Play"), "it is not replaced by a new profile");
+        snap("profile-unreadable", true);
         String sealedBefore = Activity.preferences.get("xifo-hub").get("device");
         tap("Restore characters with a backup code");
         field("Backup code").setText(code);
@@ -579,6 +841,7 @@ public final class Pages {
         tap("Game files");
         tap("Use a copy from my PC instead");
         sees("make a folder named XIFO");
+        snap("copy-from-pc");
         File copy = new File(shared, "XIFO");
         Build.VERSION.SDK_INT = 34;
         Environment.manager = false;
@@ -622,6 +885,7 @@ public final class Pages {
         sees("Ready: your own copy in " + copy.getPath() + ".");
         ok(!hasButton("Download the game files") && !hasButton("Check for missing files"),
                 "a copy of your own is not downloaded over");
+        snap("game-files-own-copy", true);
         tap("Use the app's own download instead");
         sees("Ready: game-test");
         ok(!new File(phone, "game-dir.txt").exists(), "the app's own files are used again");
@@ -651,6 +915,7 @@ public final class Pages {
         seesNot("line 0 of the game's log");
         ok(screen().length() < 14000, "only the end of the log is shown");
         seesNot("\nine ");                             // no half line at the top
+        snap("game-log", true);
         back();
 
         // --- about ---
@@ -658,18 +923,42 @@ public final class Pages {
         sees("not affiliated with or endorsed by Square Enix");
         sees("github.com/ff-on-anything/xi-on-anything");
         sees("github.com/Hurami89/xi-forever-offline");
+        ok(hasButton("Cinzel-font") && hasButton("Selawik-font"), "the fonts' licenses are listed with the others");
+        snap("about");
         tap("XI-Forever-Offline");
         sees("GNU GENERAL PUBLIC LICENSE");
+        snap("license", true);
         back();
         tap("XI-on-Anything");
         sees("A stand-in for a license.");
         back();
+        tap("Selawik-font");
+        sees("SIL OPEN FONT LICENSE");
         back();
+        back();
+        sees("[Play]");
+
+        // --- the phone is turned: the page stays, takes the wide backdrop and keeps to a column in the middle ---
+        View column = (View) get("column");
+        same(14, column.padLeft, "a phone held upright: the page is nearly as wide as the screen");
+        tap("Play");
+        turn(true);
+        sees("Characters");
+        sees("[Testera | RDM  \u00B7  Era+]");
+        ok(shows("backdrop.png") && !shows("backdrop_tall.png"), "a phone on its side has the wide backdrop");
+        same((915 - 600) / 2, column.padLeft, "and the page keeps to a column in the middle");
+        snap("characters-sideways", true);
+        back();
+        snap("home-sideways", true);
+        turn(false);
+        ok(shows("backdrop_tall.png") && column.padLeft == 14, "and back upright");
         sees("[Play]");
 
         // --- one thing at a time: a second press while the Hub is being asked does nothing ---
         button("Play").performClick();
         ok((Boolean) get("busy"), "the page is waiting for the Hub");
+        told("Reading your characters...");
+        ok(((View) get("spinner")).isShown(), "the page shows that it is waiting");
         button("Create character").performClick();
         button("Back up characters").performClick();
         app.onBackPressed();
@@ -681,5 +970,62 @@ public final class Pages {
         ok(app.finished, "and then leaves");
         app.onDestroy();
         ok(app.destroyed, "closed");
+
+        // --- a narrow phone: the longest name among a group of choices still fits on one line, in smaller lettering ---
+        DisplayMetrics.current.widthPixels = 320;
+        DisplayMetrics.current.heightPixels = 640;
+        launch();
+        tap("Create character");
+        float narrow = ((TextView) button("Randomized")).textSize;
+        ok(narrow < 14.5f && narrow >= 10, "Randomized is lettered smaller where it would not fit: " + narrow);
+        same(narrow, ((TextView) button("Normal")).textSize, "one size for the whole group");
+        same(14.5f, ((TextView) button("Warrior")).textSize, "a group whose names fit keeps the usual size");
+        same(14.5f, ((TextView) button("Tarutaru (female)")).textSize, "two words go on two lines, not smaller");
+        snap("create-narrow");
+        app.onDestroy();
+        DisplayMetrics.current.widthPixels = 412;
+        DisplayMetrics.current.heightPixels = 915;
+        launch();
+        tap("Create character");
+        same(14.5f, ((TextView) button("Randomized")).textSize, "the usual size on the usual phone");
+        app.onDestroy();
+
+        // --- a build without the fonts and pictures: the phone's own lettering on a plain backdrop, and it works ---
+        File bare = new File(work, "bare-assets");
+        ok(new File(bare, "licenses").mkdirs(), "an app without the look's files");
+        Files.copy(new File(assets, "licenses/XI-Forever-Offline.txt").toPath(),
+                new File(bare, "licenses/XI-Forever-Offline.txt").toPath());
+        Activity.assetsRoot = bare;
+        launch();
+        look = (Look) get("look");
+        ok(look.title == Typeface.DEFAULT_BOLD && look.text == Typeface.DEFAULT && look.semi == Typeface.DEFAULT_BOLD
+                && look.bold == Typeface.DEFAULT_BOLD, "the phone's own lettering");
+        ok(!shows("hub_banner.jpg") && !((View) get("backdrop")).isShown(), "no pictures");
+        sees("XI: Forever Offline");                   // the name, where the banner would be
+        sees("[Play]");
+        tap("Play");
+        sees("[Testera | RDM  \u00B7  Era+]");
+        same(null, shield("Testera"), "no shield without its picture");
+        tap("Create character");
+        tap("Iron");
+        ok(chosen("Iron"), "the choices work without their pictures");
+        snap("without-the-look");
+        back();
+        back();
+        app.onDestroy();
+        Activity.assetsRoot = assets;
+        index();
+    }
+
+    /* The download's bar on the Game files page: its filled part and the rest. */
+    private static LinearLayout meterTrack() {
+        try {
+            Object meter = get("meter");
+            Field f = meter.getClass().getDeclaredField("track");
+            f.setAccessible(true);
+            return (LinearLayout) f.get(meter);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 }

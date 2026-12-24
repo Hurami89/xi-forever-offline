@@ -4,6 +4,10 @@ import android.util.DisplayMetrics;
 
 public class Resources {
     public DisplayMetrics getDisplayMetrics() {
-        return new DisplayMetrics();
+        return DisplayMetrics.current;
+    }
+
+    public Configuration getConfiguration() {
+        return Configuration.current;
     }
 }

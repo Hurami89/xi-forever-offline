@@ -145,9 +145,11 @@ class Packaging(unittest.TestCase):
         self.assertIn('android:name="com.xiforever.game.HubActivity"', manifest)
         self.assertEqual(self.seen["min_api"], "29")
         assets = self.seen["assets"]
-        self.assertEqual([a for a in assets if not a.startswith("licenses/")], ["ffxi.reg", "xifo/hub_banner.jpg"])
+        self.assertEqual([a for a in assets if not a.startswith("licenses/")],
+                         ["ffxi.reg"] + sorted(name for name in apply.LOOK if name.startswith("xifo/")))
         for name in ("XI-on-Anything", "XI-Forever-Offline", "mbedtls", "luajit", "imgui", "SDL3-test", "glslang-test",
-                     "glslang-test-External-spirv-tools", "glslang-test-External-spirv-tools-external-spirv-headers"):
+                     "glslang-test-External-spirv-tools", "glslang-test-External-spirv-tools-external-spirv-headers",
+                     "Cinzel-font", "Selawik-font"):
             self.assertIn(f"licenses/{name}.txt", assets)
         self.assertEqual(self.seen["res"], ROOT / apply.MAIN / "res")
         for density in apply.ICONS:

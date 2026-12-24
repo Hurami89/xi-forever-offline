@@ -80,12 +80,27 @@ class Overlay(unittest.TestCase):
         # nothing of the tests goes into the app
         self.assertEqual(sorted(p.name for p in package.iterdir()), sorted(apply.JAVA + ("Config.java",)))
         self.assertFalse((self.root / apply.MAIN / "java/android").exists())
-        # the icon is the kit's, the banner the Hub's own
+        # the icon is the kit's
         for density in apply.ICONS:
             self.assertEqual((self.root / apply.MAIN / f"res/mipmap-{density}/ic_launcher.png").read_bytes(),
                              (apply.HERE / f"res/mipmap-{density}/ic_launcher.png").read_bytes())
-        self.assertEqual((self.root / apply.MAIN / "assets/xifo/hub_banner.jpg").read_bytes(),
-                         (apply.KIT / "assets/worlds/hub_banner.jpg").read_bytes())
+        # what the pages are drawn with: the kit's own files, each where Look.java reads it
+        assets = self.root / apply.MAIN / "assets"
+        for name, rel in apply.LOOK.items():
+            self.assertEqual((assets / name).read_bytes(), (apply.KIT / rel).read_bytes(), name)
+        look = (apply.HERE / "java/com/xiforever/game/Look.java").read_text()
+        pages = (apply.HERE / "java/com/xiforever/game/HubActivity.java").read_text()
+        for name in apply.LOOK:
+            if name.startswith("xifo/modes/"):
+                self.assertIn('"xifo/modes/" + name + ".png"', look)
+                self.assertIn(f'"{Path(name).stem}"', look, name)
+            elif name.startswith("xifo/"):
+                self.assertTrue(f'"{name}"' in look or f'"{name}"' in pages, f"{name} is packed and never read")
+        for asked in ("Cinzel-Bold.ttf", "Selawik.ttf", "Selawik-Semibold.ttf", "Selawik-Bold.ttf"):
+            self.assertIn("xifo/fonts/" + asked, apply.LOOK)
+        # the fonts travel with their license (SIL Open Font License), shown with the others
+        for name in ("Cinzel-font.txt", "Selawik-font.txt"):
+            self.assertIn("SIL OPEN FONT LICENSE", (assets / "licenses" / name).read_text("utf-8"), name)
         self.assertIn("XIFO Hub can read", (self.root / apply.ACTIVITY).read_text())
         # the licenses the app shows: the client's, ours, and the libraries'
         licenses = self.root / apply.MAIN / "assets/licenses"
@@ -95,6 +110,34 @@ class Overlay(unittest.TestCase):
             self.assertGreater((licenses / f"{library}.txt").stat().st_size, 20, library)
         self.assertTrue((self.root / apply.MARK).is_file())
         self.assertEqual(len(names), len(set(names)))
+
+    def test_look_is_whole(self):
+        """A kit that lost one of the look's files, or holds something else under its name, is not built from."""
+        kit = self.work / "kit"
+        for rel in apply.LOOK.values():
+            (kit / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(apply.KIT / rel, kit / rel)
+        self.assertEqual(sorted(apply.look(kit)), sorted(apply.LOOK))
+        for rel in ("art-src/fonts/selawk.ttf", "assets/ui/hc_icon_era_plus.png", "android/game/art/backdrop_tall.png",
+                    "art-src/fonts/OFL-cinzel.txt"):
+            kept = (kit / rel).read_bytes()
+            (kit / rel).unlink()
+            with self.assertRaises(ValueError, msg=rel):
+                apply.look(kit)
+            (kit / rel).write_bytes(b"" if rel.endswith(".txt") else b"<html>not found</html>")
+            with self.assertRaises(ValueError, msg=rel):
+                apply.look(kit)
+            (kit / rel).write_bytes(kept)
+        self.assertEqual(len(apply.look(kit)), len(apply.LOOK))
+        # two backdrops of the same scene: the tall one is a part of the wide one, for a phone held upright
+        import struct
+        sizes = []
+        for name in ("backdrop.png", "backdrop_tall.png"):
+            head = (apply.HERE / "art" / name).read_bytes()[:24]
+            sizes.append(struct.unpack(">II", head[16:24]))
+        self.assertGreater(sizes[0][0], sizes[0][1])
+        self.assertLess(sizes[1][0], sizes[1][1])
+        self.assertEqual(sizes[0][1], sizes[1][1])
 
     def test_manifest(self):
         apply.apply(self.root, HUB)

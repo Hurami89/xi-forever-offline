@@ -1,6 +1,6 @@
 """Runs the Android app's own code on a PC: no phone, no game, no Android tools.
 
-  python3 android/game/tests/run_tests.py [--real-list gamefiles.json] [--keep]
+  python3 android/game/tests/run_tests.py [--real-list gamefiles.json] [--pictures folder] [--keep]
 
 Needs a JDK (javac, java), a C compiler and openssl on PATH. It checks, against stand-ins on this machine:
   - the Hub requests and how every kind of answer is taken (HubApi, HubHttp), over real TLS with the key check;
@@ -10,7 +10,9 @@ Needs a JDK (javac, java), a C compiler and openssl on PATH. It checks, against 
     line that drops and damages downloads, stopped half way and carried on;
   - the Hub page itself (HubActivity): every page opened and every button pressed, as a player would, with
     stand-ins for Android (tests/shim). That finds a page that breaks or says the wrong thing. It does not show
-    how a page looks or what a real phone does differently.
+    what a real phone does differently.
+--pictures writes each page the walk passes into the folder as a web page (open index.html in a browser): a
+close sketch of how the pages look, drawn on this machine from what the page set, not a phone's own picture.
 --real-list also reads the project's real list of game files. Nothing real is contacted.
 """
 import argparse
@@ -157,22 +159,25 @@ def kit_door(work, door, cert, key, kit):
     return port
 
 
-def pages(work, folder, cert, key, pin, pin_hex):
+def pages(work, folder, cert, key, pin, pin_hex, pictures=None):
     """Walks the Hub page through, against a Hub and a file host of its own. Returns what they saw."""
     kit, code = "v0.5.7", "AB12CD34EF56"
     door = fake_hub.Door("127.0.0.1", pin, kit=kit)
     door.add_code(code, 9, "Hurami")
+    door.fallen.add("Fellow")              # the walk makes one by this name, to see a fallen character's line
     port = kit_door(work, door, cert, key, kit)
     door.through_kit = port is not None
     if port is None:
         print("NOTE: the kit's own door could not be started here; the pages use the stand-in door alone")
         _server, port = fake_hub.serve_door(door, cert, key)
     release = fake_hub.Release(str(folder))
+    release.pause = 0.3                    # a download that takes a moment, so the page is seen while it runs
     files_port = release.start()
+    # the app's own files as apply.py puts them in: the fonts, pictures and their licenses
     assets = work / "pages-assets"
-    (assets / "xifo").mkdir(parents=True)
-    (assets / "licenses").mkdir()
-    shutil.copyfile(KIT / "assets" / "worlds" / "hub_banner.jpg", assets / "xifo" / "hub_banner.jpg")
+    for name, path in apply.look().items():
+        (assets / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, assets / name)
     shutil.copyfile(KIT / "LICENSE", assets / "licenses" / "XI-Forever-Offline.txt")
     (assets / "licenses" / "XI-on-Anything.txt").write_text("A stand-in for a license.\n")
     # the app as apply.py writes its settings: an older release than the Hub's kit, here
@@ -185,16 +190,26 @@ def pages(work, folder, cert, key, pin, pin_hex):
     sources = sorted((HERE / "shim").rglob("*.java"))
     sources += [GAME / "java" / "com" / "xiforever" / "game" / name for name in apply.JAVA]
     sources += [generated / "Config.java"]
-    sources += [HERE / "java" / "com" / "xiforever" / "game" / f"{n}.java" for n in ("FakeKeystore", "Pages")]
+    sources += [HERE / "java" / "com" / "xiforever" / "game" / f"{n}.java"
+                for n in ("FakeKeystore", "Picture", "Pages")]
     run([tool("javac"), "-encoding", "UTF-8", "-Xlint:-options", "-nowarn", "-source", "8", "-target", "8",
          "-d", classes, *sources])
-    run([tool("java"), "-ea", "-cp", classes, "com.xiforever.game.Pages", work, assets, pin_hex, code, kit])
+    command = [tool("java"), "-ea", "-cp", classes, "com.xiforever.game.Pages", work, assets, pin_hex, code, kit]
+    if pictures:
+        # the pictures name the fonts and pictures by where they are: kept beside them, not in the work folder
+        kept = pictures / "files"
+        shutil.rmtree(kept, ignore_errors=True)
+        shutil.copytree(assets, kept)
+        command[command.index(assets)] = kept
+        command.append(pictures)
+    run(command)
     return door, release
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--real-list", type=Path, help="the project's own gamefiles.json, to read as well")
+    parser.add_argument("--pictures", type=Path, help="a folder for the pages drawn as web pages")
     parser.add_argument("--keep", action="store_true", help="leave the work folder in place")
     args = parser.parse_args()
     work = Path(tempfile.mkdtemp(prefix="xifo-android-tests-"))
@@ -253,7 +268,11 @@ def main():
         print(f"stand-ins: {len(door.log)} door requests, {len(release.requests)} file requests, "
               f"{codes} backup codes from the 3DS client's source; nothing reached the other key's server")
 
-        walked, fetched = pages(work, folder, cert, key, pin, pin_hex)
+        pictures = None
+        if args.pictures:
+            pictures = args.pictures.resolve()
+            pictures.mkdir(parents=True, exist_ok=True)
+        walked, fetched = pages(work, folder, cert, key, pin, pin_hex, pictures)
         sent = {}
         for path, _token, body in walked.log:
             sent.setdefault(path.rsplit("/v1/", 1)[-1], []).append(body)

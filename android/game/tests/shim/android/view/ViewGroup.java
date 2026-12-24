@@ -22,6 +22,13 @@ public class ViewGroup extends View {
         public MarginLayoutParams(int width, int height) {
             super(width, height);
         }
+
+        public void setMargins(int left, int top, int right, int bottom) {
+            leftMargin = left;
+            topMargin = top;
+            rightMargin = right;
+            bottomMargin = bottom;
+        }
     }
 
     private final List<View> children = new ArrayList<>();
@@ -30,17 +37,37 @@ public class ViewGroup extends View {
         super(context);
     }
 
+    /* What a child gets when it is added without saying how it wants to be laid out. */
+    protected LayoutParams generateDefaultLayoutParams() {
+        return new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+    }
+
     public void addView(View child) {
+        addView(child, -1);
+    }
+
+    public void addView(View child, int index) {
         if (child == null || child.parent != null)
             throw new IllegalStateException("The specified child already has a parent");
+        if (child.params == null)
+            child.params = generateDefaultLayoutParams();
         child.parent = this;
-        children.add(child);
+        if (index < 0)
+            children.add(child);
+        else
+            children.add(index, child);
     }
 
     public void addView(View child, LayoutParams params) {
         if (params == null)
             throw new NullPointerException("params");
-        addView(child);
+        child.params = params;
+        addView(child, -1);
+    }
+
+    public void removeView(View child) {
+        if (children.remove(child))
+            child.parent = null;
     }
 
     public void removeAllViews() {
@@ -55,5 +82,9 @@ public class ViewGroup extends View {
 
     public View getChildAt(int index) {
         return children.get(index);
+    }
+
+    public int indexOfChild(View child) {
+        return children.indexOf(child);
     }
 }
