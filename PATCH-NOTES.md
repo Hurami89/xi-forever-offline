@@ -12,6 +12,14 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • This is a test. It has run on one phone so far, a Pixel 8, so tell us on Discord how it runs on yours.
 • Thanks to the XI on Anything project, which the app is built on.
 
+### A world of your own on your phone (Android, test)
+• XIFO Hub for Android has a new page under This phone: My world on this phone. It runs a whole XI: Forever Offline world on the phone itself, the way the launcher does on a PC, and PLAY ON THIS PHONE plays it in the same app. Once it is set up it needs no Hub and no Wi-Fi.
+• These pages are XIFO Server by UnNamedKiller, built into the app. Thank you, UnNamedKiller!
+• Setting up takes a few hours, once. The app gets Termux and builds the game server on the phone, so keep the phone plugged in. A phone with little memory may not manage the build.
+• A new world is for the phone alone. To let your PC or friends in, choose how players connect on the Players page and restart the world.
+• The phone builds released versions, the ones PC players have, so friends who join match. Testers can follow the newest work with a switch on the Updates page.
+• This is a test. Tell us on Discord how it goes on your phone.
+
 ### Hub characters on your PC
 • Characters > Play on another device has a new button, My Hub characters. Type the backup code your New 3DS or Android phone shows, and this PC opens the same Hub characters. It asks for the code once.
 • PLAY ON THE HUB starts the game on The Hub from your PC. You pick the character on the game's own screen, and it stays on The Hub when you stop.
