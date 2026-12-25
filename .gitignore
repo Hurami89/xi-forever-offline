@@ -22,6 +22,24 @@
 !/3ds/setup/
 !/3ds/setup/*.py
 
+# (2026-12-23) Native Android app (XIFO Hub): the overlay on XI on Anything, its tests and release helpers.
+# No built files, no game files, no signing keys.
+!/android/
+/android/**
+!/android/game/
+!/android/release/
+!/android/game/**/
+!/android/release/**/
+!/android/game/**/*.py
+!/android/game/**/*.java
+!/android/game/**/*.c
+!/android/game/**/*.md
+!/android/game/res/**/*.png
+!/android/game/art/*.png
+!/android/release/**/*.py
+!/android/release/**/*.md
+!/android/README.md
+
 # ---- project files ----
 !/.gitignore
 !/README.md

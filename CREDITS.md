@@ -23,6 +23,11 @@ PlayOnline Tetra Master game, (c) SQUARE ENIX CO., LTD. They are used in tribute
 ## Launcher
 - [LocalXI](https://github.com/seamuswilkie31-dev/LocalXI) by seamuswilkie31-dev: the controller setup (OPTIONS > Controller, launcher_gamepad.py) is ported from its Gamepad.cs (GPL v3).
 
+## Android app
+- [XI on Anything](https://github.com/ff-on-anything/xi-on-anything) by its contributors (MIT): the game itself on Android. The Android TEST app (XIFO Hub, `android/`) is built on GitHub from its source at a pinned commit, with our Hub pages in front. None of its code is copied into this repository. Its license and those of the libraries it builds (SDL, Mbed TLS, LuaJIT, Dear ImGui, glslang and others) travel with the app, under About and licenses.
+- The Hub pages are drawn in the XIFO app's Dark Fantasy look (`android/game/java/com/xiforever/game/Look.java`): the Cinzel font by Natanael Gama and the Selawik font by Microsoft Corporation from `art-src/fonts` (SIL Open Font License, shown in the app with the other licenses), the launcher's mode shields and Hub banner, and the XIFO app's moonlit vista as the backdrop (`android/game/art`, from the app's `assets/art/vista_moon.png`).
+- Add-ons on Android run on XI on Anything's own add-on host, which reads Ashita v4 Lua add-ons as they are. This project's add-ons from `addons-src` travel in the app, by the people credited for them in this file. [Ashita v4](https://github.com/AshitaXI/Ashita-v4beta)'s Lua libraries and bundled add-ons, by atom0s and the Ashita team and contributors (GPL v3), are not in the app or in this repository: as on a PC, the app downloads them from Ashita's own repository at one commit, and keeps Ashita's license files beside them on the phone.
+
 ## Squad chat
 - [Squad Chatter](https://github.com/35MillInteractive/squad-chatter) by Eric Tapia / 35 Mill Interactive (MIT): the squad chat's topic order (your own story, your mission, the zone, a mate's interests), the rule that mates never talk about a mission you have not reached, the present-or-away rule, and the 75-era mission names (squad-chat/talekeeper.py, squad-chat/data/story_names.json) come from it.
 
