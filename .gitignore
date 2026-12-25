@@ -65,6 +65,9 @@
 !/launcher_plans_gui.py
 !/launcher_3ds.py
 !/launcher_3ds_gui.py
+# (2026-12-24) Hub characters on this PC: play a 3DS- or phone-made character from here, or move it home
+!/launcher_hubchar.py
+!/launcher_hubchar_gui.py
 # (2026-12-15) gear changes from the XIFO app's Me tab: the files it shares with the server (app_gear.lua)
 !/launcher_app_gear.py
 # (2026-12-18) Gambits in the XIFO app: the launcher's part (the game's is app_gambits.lua)

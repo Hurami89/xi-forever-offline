@@ -1399,6 +1399,12 @@ class CharactersPage(w.ScrollPage):
         w.button(bar, "Play on 3DS...", lambda: self.call("handheld_visit")).pack(side="left")
         if os.name == "nt":                         # (2026-12-22) the 3DS's data and the Hub's app, made and put on the SD card
             w.button(bar, "Set up my 3DS...", self.set_up_3ds).pack(side="left", padx=8)
+        # (2026-12-24) the other way round: a character made on a 3DS or a phone lives on The Hub. With its backup code this
+        # PC plays it there, or moves it home into this world (launcher_hubchar_gui.py)
+        carry.note("Made a character on a 3DS or an Android phone? Open it here with its backup code.", wrap=460)
+        bar = tk.Frame(carry.body, bg=PANEL)
+        bar.pack(fill="x", pady=(3, 6))
+        w.button(bar, "My Hub characters...", self.hub_characters).pack(side="left")
         carry.row("Do it automatically: load on PLAY, save on STOP", lambda parent: w.Switch(parent, coop.carry_auto, command=coop.carry_toggle))
         bar = tk.Frame(carry.body, bg=PANEL)
         bar.pack(fill="x", pady=(6, 2))
@@ -1522,6 +1528,11 @@ class CharactersPage(w.ScrollPage):
     def set_up_3ds(self):
         import launcher_3ds_gui
         launcher_3ds_gui.open_window(self, self.app.cfg, G.HERE)
+
+    def hub_characters(self):
+        import launcher_hubchar_gui
+        launcher_hubchar_gui.open_window(self, self.app, G.HERE)
+        self.after(2500, self.load)             # (a character moved home is new to the list above)
 
     def call(self, method):
         """Runs one of the Co-op page's own actions for the character picked here."""

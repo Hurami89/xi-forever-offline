@@ -2036,7 +2036,13 @@ def write_visit_boot(ashita_dir, base_boot, host):
     boot_dir = os.path.join(ashita_dir, "config", "boot")
     with open(os.path.join(boot_dir, base_boot), encoding="utf-8-sig", errors="replace") as handle:
         text = handle.read()
-    password = guest_password(host["gkey"])
+    ticket = host.get("ticket")            # (2026-12-24) a Hub profile's own character (launcher_hubchar.py): The Hub's
+    if ticket is not None:                 # one-time sign-in stands in for a visitor's key
+        if not re.fullmatch(r"[A-Za-z0-9]{16}", str(ticket)) or not re.fullmatch(r"ds[0-9a-f]{14}", str(host.get("login") or "")):
+            raise CoopError("The Hub's sign-in is not usable.")
+        password = ticket
+    else:
+        password = guest_password(host["gkey"])
     command = None
 
     def swap(match):

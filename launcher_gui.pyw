@@ -4491,6 +4491,11 @@ class App(tk.Tk):
             except Exception as e:
                 self.coop_tab = None
                 print(f"The Co-op page could not be made: {e}")
+        try:                               # (2026-12-24) a Hub character's move to this PC that was cut short is finished or
+            import launcher_hubchar_gui    # taken back in the background (launcher_hubchar.py); nothing is asked of The Hub
+            launcher_hubchar_gui.at_start(self)      # unless such a move is written down on this PC
+        except Exception as e:
+            print(f"Hub characters: {e}")
 
         # Addons / Plugins tabs
         self.lists = []
@@ -6407,6 +6412,14 @@ class App(tk.Tk):
         finally:
             self.visit_mode = False
             self.launch_boot = None
+            if visit.get("resident"):         # (2026-12-24) The Hub's one-time sign-in is not left lying in the boot folder
+                try:
+                    os.remove(os.path.join(self.ashita, "config", "boot", boot))
+                except OSError:
+                    pass
+        if visit.get("resident"):             # (2026-12-24) a Hub profile's own character (launcher_hubchar.py): it lives
+            self.say(f"{visit['name']} stays on {world}: that is where it lives.")      # there, nobody comes home
+            return
         # (2026-11-23, the user: "when you log out it takes your character back, I don't want you to have to press a
         #  button") the game closed: the character comes home by itself
         if getattr(self, "coop_tab", None) is not None and self.cfg.get("coop_auto_home", True):
