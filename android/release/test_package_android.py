@@ -5,8 +5,8 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from package_android import (ADDONS, ADDONS_START, LOOK, PREFIX, SUMS, check_apk, checked_tag, digest, package,
-                             records, version)
+from package_android import (ADDONS, ADDONS_START, LOOK, PREFIX, SUMS, WORLD_ASSETS, WORLD_CLASSES, WORLD_PAGES,
+                             WORLD_PICTURES, check_apk, checked_tag, digest, package, records, version)
 
 BUILD = "2026-12-03"
 NOTE = {"upstream": "ff-on-anything/xi-on-anything", "revision": "6" * 40, "app": "com.xiforever.game",
@@ -34,16 +34,28 @@ def addons(change=None):
     return files
 
 
-def stand_in(path, leave_out=(), extra=(), signed=True, change=None):
-    entries = {"AndroidManifest.xml": b"manifest", "classes.dex": b"dex", "resources.arsc": b"resources",
+SETUP = (b"#!/usr/bin/env bash\nXIFO_TOOLS_VERSION=2301     # the app\nfirst_defaults() {\n}\ncase x in\n"
+         b"    update-channel)\n        ;;\nesac\n")
+DEX = b"dex" + b"".join(b"\x00L" + name.replace(".", "/").encode() + b";" for name in WORLD_CLASSES) + b"\x00"
+MANIFEST = b"manifest" + WORLD_PAGES.encode("utf-16-le")
+
+
+def stand_in(path, leave_out=(), extra=(), signed=True, change=None, replace=None):
+    entries = {"AndroidManifest.xml": MANIFEST, "classes.dex": DEX, "resources.arsc": b"resources",
                "lib/arm64-v8a/libmain.so": LIBRARY, "lib/arm64-v8a/libSDL3.so": b"sdl", "assets/ffxi.reg": b"reg",
                "assets/licenses/XI-on-Anything.txt": b"MIT",
                "assets/licenses/XI-Forever-Offline.txt": b"GPL", "assets/licenses/SDL3-3.4.16.txt": b"zlib",
                "assets/licenses/glslang-16.5.0.txt": b"BSD", "res/mipmap-xxxhdpi-v4/ic_launcher.png": b"png"}
     entries.update({"assets/" + name: b"look" for name in LOOK})
+    entries.update({"assets/" + name: b"notice" for name in WORLD_ASSETS})
+    entries["assets/" + WORLD_ASSETS[0]] = SETUP
+    for picture in WORLD_PICTURES:                         # as the packager names the folders
+        folder, name = picture.split("/")
+        entries[f"res/{folder}-v4/{name}"] = b"picture"
     entries.update(addons(change))
     for name in leave_out:
         del entries[name]
+    entries.update(replace or {})
     entries.update({name: b"extra" for name in extra})
     with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as apk:
         for name, data in entries.items():
@@ -204,6 +216,38 @@ class PackageTest(unittest.TestCase):
             apk.writestr(ADDONS + "index.json", b"not a list")
         with self.assertRaises(ValueError):
             check_apk(self.root / "addons.apk", BUILD, digest(LIBRARY))
+
+    def test_my_world_is_in_the_app(self):
+        """UnNamedKiller's XIFO Server pages, as the overlay puts them in (android/game/xifoserver.py)."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("xifo_server", Path(__file__).resolve().parents[1] / "game/xifoserver.py")
+        world = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(world)
+        self.assertEqual(WORLD_ASSETS, (world.SCRIPT, world.FONT_NOTICE))
+        self.assertEqual(sorted(WORLD_PICTURES), sorted(world.RES))
+        self.assertEqual(WORLD_PAGES, world.PAGES)
+        for name in WORLD_CLASSES[:-1]:
+            self.assertIn(name.rsplit(".", 1)[1] + ".java", world.JAVA + world.OURS)
+        # the real script passes the check that the stand-in passes
+        check_apk(stand_in(self.root / "real.apk", replace={"assets/" + WORLD_ASSETS[0]: world.phone_setup().encode()}),
+                  BUILD, digest(LIBRARY))
+        cases = [dict(leave_out=["assets/" + name]) for name in WORLD_ASSETS]
+        cases += [dict(leave_out=["res/{}-v4/{}".format(*picture.split("/"))]) for picture in WORLD_PICTURES]
+        cases += [dict(extra=["res/drawable-nodpi/bg_online_2003.jpg"])]             # the same picture twice
+        cases += [dict(replace={"classes.dex": DEX.replace(b"L" + name.replace(".", "/").encode() + b";", b"")})
+                  for name in WORLD_CLASSES]
+        cases += [dict(replace={"AndroidManifest.xml": b"manifest of an app without the pages"}),
+                  dict(replace={"assets/" + WORLD_ASSETS[0]: b""}),
+                  # XIFO Server's own script, without this app's changes: the pages would wait for answers it never gives
+                  dict(replace={"assets/" + WORLD_ASSETS[0]: world.phone_setup(edited=False).encode()}),
+                  dict(replace={"assets/" + WORLD_ASSETS[0]: SETUP.replace(b"2301", b"23")})]
+        for number, how in enumerate(cases):
+            with self.subTest(how={k: (v if k != "replace" else sorted(v)) for k, v in how.items()}):
+                with self.assertRaises(ValueError):
+                    check_apk(stand_in(self.root / f"lost-{number}.apk", **how), BUILD, digest(LIBRARY))
+        # the code in a second file of classes is found too
+        check_apk(stand_in(self.root / "two.apk", replace={"classes.dex": b"dex", "classes2.dex": DEX}), BUILD,
+                  digest(LIBRARY))
 
     def test_the_look_is_the_overlays(self):
         """The list checked here is the list the overlay packs (android/game/apply.py), name for name."""

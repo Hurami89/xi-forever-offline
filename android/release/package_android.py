@@ -7,8 +7,8 @@
 version prints the build's name: the release tag, checked, or test-<run> for a review build.
 package takes the app the client's packager made (build/android/xi-native-test.apk), checks the build's own
 records (the overlay's note, the game build that was translated, the library's fingerprint) and looks inside the
-signed APK (the app's pages and what they are drawn with, its add-ons as they were packed, the game, the
-licenses, a signature, and no game data), then writes into --out:
+signed APK (the app's pages and what they are drawn with, its add-ons as they were packed, My world on this
+phone, the game, the licenses, a signature, and no game data), then writes into --out:
   XIFO-Hub-Android-<name>.apk   the app
   XIFO-Hub-Android.apk          the same bytes under a fixed name
   XIFO-Hub-Android.json         what it is and where it came from
@@ -35,6 +35,20 @@ LOOK = ("xifo/hub_banner.jpg", "xifo/backdrop.png", "xifo/backdrop_tall.png", "x
 # them still runs, with nothing in its Add-ons page, so a build that lost one is stopped here too.
 ADDONS_START = ("Gambits", "servermenu", "XITrove", "squadpass", "hcicons")
 ADDONS = "assets/xifo/addons/"
+# My world on this phone (android/game/xifoserver.py: UnNamedKiller's XIFO Server pages in the app): the setup
+# script the pages hand to Termux, the fonts' notice they show, their pictures, and the classes themselves. An
+# app without them still opens, and its row on the Hub page says the build has no such pages: so a build that
+# lost them is stopped here.
+WORLD_ASSETS = ("xifo-phone-setup.sh", "fonts/FONTS-LICENSE.txt")
+WORLD_PICTURES = ("drawable-nodpi/bg_dark_fantasy.png", "drawable-nodpi/bg_frutiger_aero.jpg",
+                  "drawable-nodpi/bg_online_2003.jpg", "drawable-nodpi/bg_vanadiel_2006.jpg",
+                  "drawable-mdpi/ic_stat_xifo.png", "drawable-hdpi/ic_stat_xifo.png",
+                  "drawable-xhdpi/ic_stat_xifo.png", "drawable-xxhdpi/ic_stat_xifo.png",
+                  "drawable-xxxhdpi/ic_stat_xifo.png")
+WORLD_CLASSES = ("com.xifo.servercontrol.MainActivity", "com.xifo.servercontrol.PlayHere",
+                 "com.xifo.servercontrol.UpdateJob", "com.xifo.servercontrol.UpdateReceiver",
+                 "com.xifo.servercontrol.ApkProvider", "com.xiforever.game.LocalWorld")
+WORLD_PAGES = "com.xifo.servercontrol.MainActivity"
 
 
 def require(condition, message):
@@ -93,6 +107,29 @@ def check_addons(apk, names):
             "Ashita's libraries do not belong in the app")
 
 
+def check_world(apk, names):
+    """My world on this phone is in the app, whole: what its pages need at hand, and the pages themselves."""
+    for name in WORLD_ASSETS:
+        require("assets/" + name in names and apk.getinfo("assets/" + name).file_size > 0,
+                f"The APK has no assets/{name}")
+    script = apk.read("assets/" + WORLD_ASSETS[0])
+    # the script this app's pages expect: its own tools number, and the choice of released versions
+    require(script.startswith(b"#!/usr/bin/env bash\n") and re.search(rb"\nXIFO_TOOLS_VERSION=[0-9]{3,6} ", script)
+            and b"\nfirst_defaults() {\n" in script and b"\n    update-channel)\n" in script,
+            "The phone setup script in the APK is not the one this app's pages expect")
+    for picture in WORLD_PICTURES:
+        folder, name = picture.split("/")
+        # (the packager names a folder for the oldest Android that reads it: drawable-nodpi-v4)
+        found = [n for n in names if re.fullmatch(rf"res/{re.escape(folder)}(-v[0-9]+)?/{re.escape(name)}", n)]
+        require(len(found) == 1 and apk.getinfo(found[0]).file_size > 0, f"The APK has no res/{picture}")
+    code = b"".join(apk.read(n) for n in sorted(names) if re.fullmatch(r"classes[0-9]*\.dex", n))
+    for name in WORLD_CLASSES:
+        require(b"L" + name.replace(".", "/").encode() + b";" in code, f"The APK has no class {name}")
+    manifest = apk.read("AndroidManifest.xml")           # compiled: its words are there as UTF-16 or UTF-8
+    require(WORLD_PAGES.encode("utf-16-le") in manifest or WORLD_PAGES.encode() in manifest,
+            "The APK's manifest does not name the pages of My world on this phone")
+
+
 def check_apk(path, build, library_sha256=None):
     """What the APK holds, checked. The game is either inside libmain.so (then library_sha256, from the
     build's own record, must be that library's) or beside it as libgame_<build>.so. Returns its file names."""
@@ -108,6 +145,7 @@ def check_apk(path, build, library_sha256=None):
             require(needed in names, f"The APK has no {needed}")
             require(apk.getinfo(needed).file_size > 0, f"{needed} is empty")
         check_addons(apk, names)
+        check_world(apk, names)
         for built in ("SDL3-", "glslang-"):                # what the build fetched and compiled: its licenses too
             require(any(n.startswith("assets/licenses/" + built) and apk.getinfo(n).file_size > 0 for n in names),
                     f"The APK has no license for {built[:-1]}")

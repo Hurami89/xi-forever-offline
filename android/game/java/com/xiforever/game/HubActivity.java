@@ -156,6 +156,8 @@ public final class HubActivity extends Activity {
     private long gameStarted;
     /* whether that start had the game's add-on host on */
     private boolean gameHadAddons;
+    /* the game was started in the world on this phone (LocalWorld): its pages come back when the game ends */
+    private boolean gameInOwnWorld;
     private volatile boolean stop;
     private String latest;
     private List<HubApi.Character> roster = new ArrayList<>();
@@ -719,6 +721,43 @@ public final class HubActivity extends Activity {
                 new String[] {"FFXI_PASSWORD=" + t.password, "XIFO_LOGIN_PIN=" + Pin.hex(Config.HUB_PIN)});
     }
 
+    /*
+     * The world on this phone (My world on this phone: UnNamedKiller's XIFO Server pages, LocalWorld): the same
+     * start as The Hub's, with that world's address, account and key.
+     */
+    private void enterOwnWorld(final LocalWorld.SignIn s) {
+        String problem = gameProblem();
+        if (problem != null) {
+            say(problem + " Get the game's files under Game files, then press PLAY ON THIS PHONE again.");
+            return;
+        }
+        final float scale = addonScale();
+        work("Starting the game...", new Job() {
+            @Override
+            public Runnable run() throws Exception {
+                final String[] addonArgs = addonArgs(scale);
+                return new Runnable() {
+                    @Override
+                    public void run() {
+                        startGame(gameArgs(addonArgs, "--server", s.host, "--user", s.login, "--loader-version",
+                                "3.0.0", "--trust", "off"),
+                                new String[] {"FFXI_PASSWORD=" + s.password, "XIFO_LOGIN_PIN=" + Pin.hex(s.pin)});
+                        gameInOwnWorld = gameStarted != 0;
+                    }
+                };
+            }
+        });
+    }
+
+    /* XIFO Server's pages, by name: a build without them says so instead of stopping. */
+    private void openOwnWorld() {
+        try {
+            startActivity(new Intent().setClassName(this, LocalWorld.PAGES));
+        } catch (RuntimeException e) {
+            say("This build has no pages for a world on this phone.");
+        }
+    }
+
     // ----- pages -----
     private void banner() {
         Bitmap picture = look.picture("xifo/hub_banner.jpg");
@@ -771,6 +810,12 @@ public final class HubActivity extends Activity {
                     openAddons(true);
                 }
             });
+        row("My world on this phone", new Runnable() {
+            @Override
+            public void run() {
+                openOwnWorld();
+            }
+        });
         row("Play on another world", new Runnable() {
             @Override
             public void run() {
@@ -2107,6 +2152,17 @@ public final class HubActivity extends Activity {
                 useCopy(new File(Environment.getExternalStorageDirectory(), SHARED));
             return;
         }
+        // PLAY ON THIS PHONE (My world on this phone) has handed over a sign-in to the world on this phone
+        LocalWorld.SignIn own = LocalWorld.take();
+        if (own != null) {
+            answered();     // a question left open on this page no longer matters
+            gameStarted = 0;
+            gameInOwnWorld = false;
+            enterOwnWorld(own);
+            return;
+        }
+        boolean wasOwnWorld = gameStarted != 0 && gameInOwnWorld;
+        gameInOwnWorld = false;
         String why = gameStarted == 0 ? null : signInProblem(gameStarted);
         // an add-on that stops the game does it as the game starts: say where the switch is
         if (why == null && gameStarted != 0 && gameHadAddons && System.currentTimeMillis() - gameStarted < 25000)
@@ -2121,6 +2177,8 @@ public final class HubActivity extends Activity {
             show(current);
         if (why != null)
             say(why);
+        else if (wasOwnWorld)
+            openOwnWorld();     // the game has ended: back to the world's own pages, where it is stopped
     }
 
     @Override

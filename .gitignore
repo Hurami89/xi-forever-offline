@@ -39,6 +39,22 @@
 !/android/release/**/*.py
 !/android/release/**/*.md
 !/android/README.md
+# XIFO Server by UnNamedKiller, as he sent it (My world on this phone: android/game/xifoserver.py). Source,
+# its pictures and its notices only: never his build tools, a signing key or a built app.
+!/android/server/
+!/android/server/**/
+!/android/server/**/*.java
+!/android/server/**/*.py
+!/android/server/**/*.sh
+!/android/server/**/*.lua
+!/android/server/**/*.xml
+!/android/server/**/*.txt
+!/android/server/**/*.md
+!/android/server/app/res/**/*.png
+!/android/server/app/res/**/*.jpg
+# (his own build script names his signing key's password, and the app's copy of the setup script is made at build time)
+/android/server/tools/
+/android/server/app/assets/xifo-phone-setup.sh
 
 # ---- project files ----
 !/.gitignore

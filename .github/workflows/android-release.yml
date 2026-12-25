@@ -74,6 +74,7 @@ jobs:
         run: |
           test "$(git -C xioa rev-parse HEAD)" = "$(python3 -c 'import sys; sys.path.insert(0, "android/game"); import apply; print(apply.REVISION)')"
           python3 android/game/tests/run_tests.py
+          python3 android/game/tests/test_phone_setup.py
           python3 android/game/tests/test_apply.py xioa
           CC=clang python3 android/game/tests/test_login_pin.py xioa
       - name: Check that Ashita's add-on files are still the ones the app expects

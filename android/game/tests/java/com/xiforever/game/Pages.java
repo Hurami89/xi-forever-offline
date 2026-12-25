@@ -612,6 +612,18 @@ public final class Pages {
         told("The game's files are not on this phone yet.");
         ok(app.started.isEmpty(), "nothing starts without the game's files");
         back();
+        // the same for the world on this phone (My world on this phone > PLAY ON THIS PHONE)
+        String ownPin = "SHA256:" + java.util.Base64.getEncoder().withoutPadding()
+                .encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest("this phone".getBytes(StandardCharsets.UTF_8)));
+        same(null, LocalWorld.play(app, "127.0.0.1", "player", "Abcdef0123456789", ownPin), "a sign-in to this phone's world");
+        same(HubActivity.class, app.started.get(0).target, "the Hub page is asked to come forward");
+        app.onResume();
+        settle();
+        told("The game's files are not on this phone yet. Get the game's files under Game files, then press PLAY ON THIS "
+                + "PHONE again.");
+        same(1, app.started.size(), "and the game is not started");
+        ok(LocalWorld.take() == null, "the sign-in is gone");
+        app.started.clear();
 
         // --- the game's files, from the project's release ---
         tap("Game files");
@@ -724,6 +736,62 @@ public final class Pages {
         start = gameStart(2);
         same(0, ((String[]) start.extras.get(GameActivity.EXTRA_ARGS)).length, "no server is named");
         same(0, ((String[]) start.extras.get(GameActivity.EXTRA_ENV)).length, "no key and no password");
+
+        // --- my world on this phone: UnNamedKiller's XIFO Server pages, and their PLAY ON THIS PHONE ---
+        app.onResume();                                // back from that game
+        settle();
+        tap("My world on this phone");
+        same(LocalWorld.PAGES, app.started.get(3).targetName, "the world's pages are opened by their name");
+        same(null, app.started.get(3).target, "and not as a class the Hub page needs");
+        // its pages hand over a sign-in to the world that runs on this phone
+        same(null, LocalWorld.play(app, "127.0.0.1", "player", "Abcdef0123456789", ownPin), "a sign-in to this phone's world");
+        same(HubActivity.class, app.started.get(4).target, "the Hub page comes forward");
+        same(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP, app.started.get(4).flags,
+                "over the world's pages, as the page it already is");
+        same(5, app.started.size(), "nothing starts before the Hub page is there");
+        app.onResume();
+        settle();
+        start = gameStart(5);
+        gameArgs = (String[]) start.extras.get(GameActivity.EXTRA_ARGS);
+        env = (String[]) start.extras.get(GameActivity.EXTRA_ENV);
+        same(Arrays.asList("--server", "127.0.0.1", "--user", "player", "--loader-version", "3.0.0", "--trust", "off"),
+                Arrays.asList(gameArgs), "the same start as The Hub's, at this phone's own address");
+        same(Arrays.asList("FFXI_PASSWORD=Abcdef0123456789", "XIFO_LOGIN_PIN=" + Pin.hex(ownPin)), Arrays.asList(env),
+                "the password and the world's own key go by the environment");
+        ok(!screen().contains("Abcdef0123456789") && !note().contains("Abcdef0123456789"), "the password is never shown");
+        ok(LocalWorld.take() == null, "the sign-in is used once");
+        // the game ends: the world's pages are there again, where the world is stopped
+        app.onResume();
+        settle();
+        same(7, app.started.size(), "one thing happens when the game ends");
+        same(LocalWorld.PAGES, app.started.get(6).targetName, "the world's pages come back");
+        app.onResume();                                // back from those pages: nothing more
+        settle();
+        same(7, app.started.size(), "and only once");
+        // a sign-in the world refuses: the Hub page says why and stays
+        same(null, LocalWorld.play(app, "127.0.0.1", "player", "Abcdef0123456789", ownPin), "again");
+        app.onResume();
+        settle();
+        gameStart(8);
+        write(log, ("[android] native ARM64 entry\nsign-in failed: wrong password\n[android] host exit 1\n")
+                .getBytes(StandardCharsets.UTF_8));
+        app.onResume();
+        settle();
+        told("The game could not sign in: wrong password");
+        same(9, app.started.size(), "the world's pages are not put over what the page says");
+        ok(log.delete(), "tidy");
+        // only a world on this phone, with a name, a password and a key that are what they must be
+        for (String[] bad : new String[][] {{"66.179.255.236", "player", "Abcdef0123456789", ownPin},
+                {"127.0.0.256", "player", "Abcdef0123456789", ownPin}, {"localhost", "player", "Abcdef0123456789", ownPin},
+                {"127.0.0.1", "pl", "Abcdef0123456789", ownPin}, {"127.0.0.1", "play er", "Abcdef0123456789", ownPin},
+                {"127.0.0.1", "player", "short", ownPin}, {"127.0.0.1", "player", "pass word 1234", ownPin},
+                {"127.0.0.1", "player", "Abcdef0123456789\nXIFO_LOGIN_PIN=0", ownPin},
+                {"127.0.0.1", "player", "Abcdef0123456789", "SHA256:short"}, {"127.0.0.1", "player", "Abcdef0123456789", ""},
+                {null, null, null, null}})
+            ok(LocalWorld.play(app, bad[0], bad[1], bad[2], bad[3]) != null, "refused: " + Arrays.toString(bad));
+        same(9, app.started.size(), "a sign-in that is refused starts nothing");
+        ok(LocalWorld.take() == null, "and leaves nothing waiting");
+        app.started.subList(3, app.started.size()).clear();
 
         // --- a character from the PC ---
         tap("Bring a character from your PC");

@@ -26,6 +26,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parents[1] / "release"))
 import apply  # noqa: E402
 import package_android  # noqa: E402
+import xifoserver  # noqa: E402
 
 ROOT = None
 packager = None
@@ -77,11 +78,19 @@ class Packaging(unittest.TestCase):
         if command == "javac":
             self.seen["java"] = sorted(Path(a).name for a in args if a.endswith(".java"))
             classes = Path(args[args.index("-d") + 1])
+            self.seen["classes"] = []
             for source in (a for a in args if a.endswith(".java")):
                 (classes / (Path(source).stem + ".class")).write_bytes(b"class")
+                # the class a source makes, by the package it names (the stand-in for SDL's source names none)
+                named = [line.split()[1].rstrip(";") for line in Path(source).read_text("utf-8").splitlines()
+                         if line.startswith("package ")]
+                if named:
+                    self.seen["classes"].append("L" + named[0].replace(".", "/") + "/" + Path(source).stem + ";")
         elif command == "d8":
             self.seen["min_api"] = args[args.index("--min-api") + 1]
-            (Path(args[args.index("--output") + 1]) / "classes.dex").write_bytes(b"dex")
+            # a real classes.dex names every class in it, in this form
+            (Path(args[args.index("--output") + 1]) / "classes.dex").write_bytes(
+                b"dex\x00" + b"\x00".join(name.encode() for name in sorted(self.seen["classes"])) + b"\x00")
         elif command == "aapt":
             self.seen["aapt"] = args
             # the staging folder is gone when the packager returns: look now
@@ -92,7 +101,8 @@ class Packaging(unittest.TestCase):
             self.seen["res"] = Path(args[args.index("-S") + 1])
             # what aapt puts in: the manifest, the resource table, the pictures and the assets as they are
             with zipfile.ZipFile(args[args.index("-F") + 1], "w") as made:
-                made.writestr("AndroidManifest.xml", b"binary manifest")
+                # (a compiled manifest keeps its words, as UTF-16)
+                made.writestr("AndroidManifest.xml", b"binary manifest" + self.seen["manifest"].encode("utf-16-le"))
                 made.writestr("resources.arsc", b"resource table")
                 for folder, prefix in ((self.seen["res"], "res/"), (assets, "assets/")):
                     for path in sorted(p for p in folder.rglob("*") if p.is_file()):
@@ -146,8 +156,8 @@ class Packaging(unittest.TestCase):
         self.assertEqual(self.seen["min_api"], "29")
         assets = self.seen["assets"]
         self.assertEqual([a for a in assets if not a.startswith("licenses/")],
-                         ["ffxi.reg"] + sorted([name for name in apply.LOOK if name.startswith("xifo/")]
-                                               + list(apply.addons())))
+                         sorted(["ffxi.reg"] + list(xifoserver.assets())
+                                + [name for name in apply.LOOK if name.startswith("xifo/")] + list(apply.addons())))
         for name in ("XI-on-Anything", "XI-Forever-Offline", "mbedtls", "luajit", "imgui", "SDL3-test", "glslang-test",
                      "glslang-test-External-spirv-tools", "glslang-test-External-spirv-tools-external-spirv-headers",
                      "Cinzel-font", "Selawik-font"):
@@ -159,7 +169,20 @@ class Packaging(unittest.TestCase):
         java = self.seen["java"]
         for name in apply.JAVA + ("Config.java", "GameActivity.java", "BuildActivity.java", "SDLActivity.java"):
             self.assertIn(name, java)
-        self.assertEqual(len(java), len(set(java)))
+        # no class is made twice (two files may share a name: the Hub page and XIFO Server each have a Look.java)
+        self.assertEqual(len(self.seen["classes"]), len(set(self.seen["classes"])))
+        self.assertEqual(sorted(n for n in set(java) if java.count(n) > 1), ["Look.java"])
+        # My world on this phone: UnNamedKiller's XIFO Server pages, their pictures and what they hand to Termux
+        for name in xifoserver.JAVA + xifoserver.OURS:
+            self.assertIn(name, java)
+        for name in xifoserver.JAVA + xifoserver.OURS:
+            self.assertIn("Lcom/xifo/servercontrol/" + name[:-5] + ";", self.seen["classes"])
+        self.assertIn(f'android:name="{xifoserver.PAGES}"', manifest)
+        self.assertIn('<uses-permission android:name="com.termux.permission.RUN_COMMAND" />', manifest)
+        for rel, data in xifoserver.resources().items():
+            self.assertEqual((self.seen["res"] / rel).read_bytes(), data, rel)
+        with zipfile.ZipFile(said["apk"]) as apk:
+            self.assertEqual(apk.read("assets/" + xifoserver.SCRIPT).decode("utf-8"), xifoserver.phone_setup())
         library = "libgame_" + self.note["game_build"].replace("-", "_") + ".so"
         with zipfile.ZipFile(said["apk"]) as apk:
             self.assertEqual(sorted(n for n in apk.namelist() if n.startswith("lib/") or n.endswith(".dex")),

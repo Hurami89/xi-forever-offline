@@ -10,7 +10,9 @@ The checkout is ff-on-anything/xi-on-anything at REVISION, untouched. The overla
     Ashita's add-on files come from and what they must add up to (ASHITA);
   - replaces the manifest: the app's own name and id, the Hub page as the entry, the game in its own process;
   - lets the packager take the app's version and assets;
-  - makes the game check the server's key when the Hub page asks it to (XIFO_LOGIN_PIN).
+  - makes the game check the server's key when the Hub page asks it to (XIFO_LOGIN_PIN);
+  - adds My world on this phone: UnNamedKiller's XIFO Server from android/server, whose pages run a whole world
+    on the phone, with what ties it to the game in this app (xifoserver.py).
 Every changed file is checked against the version this overlay was written for, and every edit must match
 exactly once, so a newer client stops here until someone has looked at it. --check does everything but write.
 
@@ -29,6 +31,9 @@ from pathlib import Path
 import re
 import sys
 import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import xifoserver  # noqa: E402
 
 UPSTREAM = "ff-on-anything/xi-on-anything"
 REVISION = "600c9d85b3e7a5c07e7c5de888d909f205f2ee1c"  # Release 0.4.31, client 0.2.80
@@ -53,7 +58,7 @@ BLOBS = {
     LOGIN: "cdbc278c4f342afbff7bbf2d8474ff3a100bd3f4",
 }
 JAVA = ("Json.java", "Pin.java", "HubException.java", "HubHttp.java", "HubApi.java", "BackupCode.java",
-        "Fetch.java", "GameFiles.java", "Addons.java", "Vault.java", "Look.java", "HubActivity.java")
+        "Fetch.java", "GameFiles.java", "Addons.java", "Vault.java", "Look.java", "LocalWorld.java", "HubActivity.java")
 # What the Hub pages are drawn with, the XIFO app's Dark Fantasy look: {name in the app's assets: file in the
 # kit}. The fonts are the launcher's (SIL Open Font License, shown in the app with the other licenses), the
 # shields and the banner are the launcher's own, the backdrop is the XIFO app's moonlit vista (art/).
@@ -210,7 +215,7 @@ def manifest(original):
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
-    <uses-feature android:name="android.hardware.vulkan.level" android:version="1" android:required="true" />
+{xifoserver.manifest_permissions()}    <uses-feature android:name="android.hardware.vulkan.level" android:version="1" android:required="true" />
     <application
         android:label="{LABEL}"
         android:icon="@mipmap/ic_launcher"
@@ -245,7 +250,7 @@ def manifest(original):
             android:configChanges="{CHANGES}"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustPan|stateAlwaysHidden" />
-    </application>
+{xifoserver.manifest_application()}    </application>
 </manifest>
 '''
 
@@ -481,12 +486,25 @@ def plan(root, cfg):
         out[MAIN + "assets/" + name] = path.read_bytes()
     for name, data in addons().items():
         out[MAIN + "assets/" + name] = data
+    # My world on this phone: XIFO Server's pages, pictures and setup script (xifoserver.py)
+    xifoserver.check_manifest(KIT)
+    for name, text in xifoserver.java(KIT).items():
+        out[MAIN + "java/" + xifoserver.PACKAGE + name] = text.encode("utf-8")
+    for rel, data in xifoserver.resources(KIT).items():
+        if (root / MAIN / "res" / rel).exists():
+            raise ValueError(f"The client has a res/{rel} of its own")
+        out[MAIN + "res/" + rel] = data
+    for name, data in xifoserver.assets(KIT).items():
+        if MAIN + "assets/" + name in out:
+            raise ValueError(f"Two assets named {name}")
+        out[MAIN + "assets/" + name] = data
     for name, path in notices(root).items():
         if MAIN + "assets/licenses/" + name in out:
             raise ValueError(f"Two licenses named {name}")
         out[MAIN + "assets/licenses/" + name] = path.read_bytes()
     note = {"upstream": UPSTREAM, "revision": REVISION, "app": APP_ID, "version": cfg["version"],
-            "version_code": cfg["code"], "game_build": cfg["build"], "hub": f'{cfg["host"]}:{cfg["port"]}'}
+            "version_code": cfg["code"], "game_build": cfg["build"], "hub": f'{cfg["host"]}:{cfg["port"]}',
+            "xifo_server": xifoserver.VERSION, "phone_tools": xifoserver.TOOLS}
     out[MARK] = (json.dumps(note, indent=1) + "\n").encode("utf-8")
     return out
 

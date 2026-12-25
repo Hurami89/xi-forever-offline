@@ -27,6 +27,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import apply  # noqa: E402
+import xifoserver  # noqa: E402
 
 CHECKOUT = None
 ANDROID_JAR = None
@@ -141,6 +142,113 @@ class Overlay(unittest.TestCase):
             self.assertGreater((licenses / f"{library}.txt").stat().st_size, 20, library)
         self.assertTrue((self.root / apply.MARK).is_file())
         self.assertEqual(len(names), len(set(names)))
+
+    def test_my_world(self):
+        """XIFO Server as it goes into the app: its files, the edits, the setup script the app carries."""
+        _, names = apply.apply(self.root, dict(HUB, XIFO_ANDROID_VERSION="v0.5.8"))
+        main = self.root / apply.MAIN
+        # the kit holds XIFO Server's files as they were sent, each one known here, and nothing beside them
+        source = apply.KIT / "android/server"
+        held = sorted(str(p.relative_to(source)).replace("\\", "/") for p in source.rglob("*") if p.is_file())
+        self.assertEqual(held, sorted(list(xifoserver.FILES) + ["README.md"]))
+        for rel, pin in xifoserver.FILES.items():
+            self.assertEqual(hashlib.sha256((source / rel).read_bytes()).hexdigest(), pin, rel)
+        for name in held:                                    # no build tools, keys or built apps
+            self.assertFalse(name.startswith("tools/") or name.lower().endswith(
+                (".apk", ".jks", ".keystore", ".p12", ".pem", ".key", ".ttf", ".dex")), name)
+        package = main / "java/com/xifo/servercontrol"
+        self.assertEqual(sorted(p.name for p in package.iterdir()), sorted(xifoserver.JAVA + xifoserver.OURS))
+        source = apply.KIT / "android/server/app/src/com/xifo/servercontrol"
+        for name in xifoserver.JAVA:
+            written, sent = (package / name).read_text("utf-8"), (source / name).read_text("utf-8")
+            self.assertEqual(written == sent, name not in xifoserver.EDITS, name)
+        pages = (package / "MainActivity.java").read_text("utf-8")
+        for hook in ("playHere = new PlayHere(this, c);", "playHere.update();", "playHere.addChannel(u);",
+                     'playHere.channel(o.optString("channel", ""), o.optString("current", ""));', f"return {xifoserver.TOOLS};",
+                     '"fixed", "local" };', 'setIp("local".equals(mode) ? PlayHere.HOST : mode);',
+                     '"xifo/fonts/Selawik.ttf"', '"xifo/fonts/Cinzel-Bold.ttf"', "by UnNamedKiller, in XIFO Hub",
+                     "root.setFitsSystemWindows(true);", "sv.setFitsSystemWindows(true);",
+                     '"  2. XIFO Hub may send commands to Termux"', "playHere.zone = zone;"):
+            self.assertEqual(pages.count(hook), 1, hook)
+        # Android's settings list the app as XIFO Hub, and a problem report goes to the project
+        for gone in ("for XIFO Server", "Allow XIFO Server", "XIFO Server to install", "XIFO Server may", "chat with Claude"):
+            self.assertNotIn(gone, pages)
+        self.assertEqual(pages.count("XI: Forever Offline Discord"), 3)
+        self.assertIn("Tap to open My world on this phone and update.", (package / "UpdateReceiver.java").read_text("utf-8"))
+        self.assertIn(f'"XIFO Hub " + version + " (XIFO Server {xifoserver.VERSION} pages) "',
+                      (package / "CrashCatcher.java").read_text("utf-8"))
+        self.assertNotIn('"fonts/Selawik', pages)
+        self.assertNotIn("versionCode;", pages)
+        # every font the pages ask for is one the app carries
+        for asked in ("Selawik.ttf", "Selawik-Semibold.ttf", "Selawik-Bold.ttf", "Cinzel-Bold.ttf"):
+            self.assertIn("xifo/fonts/" + asked, apply.LOOK)
+        self.assertIn("SIL OPEN FONT LICENSE", (main / "assets/fonts/FONTS-LICENSE.txt").read_text("utf-8"))
+        # PLAY ON THIS PHONE hands the sign-in to the Hub page's side, which only takes this phone's own address
+        play = (package / "PlayHere.java").read_text("utf-8")
+        self.assertIn('static final String HOST = "127.0.0.1";', play)
+        self.assertIn("LocalWorld.play(a, HOST, login, password, a.fingerprint)", play)
+        # an account is made by the app or confirmed by its owner before its password is ever replaced
+        self.assertEqual(play.count('ready ? "account-password" : "account-add"'), 1)
+        self.assertEqual(play.count('"account-password"'), 1)
+        self.assertEqual((main / "java/com/xiforever/game/LocalWorld.java").read_text("utf-8").count(
+            f'static final String PAGES = "{xifoserver.PAGES}";'), 1)
+        # the pictures of its looks and the notification's icon, as they were sent
+        for rel in xifoserver.RES:
+            self.assertEqual((main / "res" / rel).read_bytes(), (apply.KIT / "android/server/app/res" / rel).read_bytes(), rel)
+        looks = (package / "Look.java").read_text("utf-8")
+        for rel in xifoserver.RES:
+            name = Path(rel).stem
+            self.assertTrue(f'"{name}"' in looks or f'"{name}"' in (package / "Notifier.java").read_text("utf-8"), name)
+        # the setup script: what XIFO Server's own packager makes, with this app's changes, and nothing left open
+        script = (main / "assets" / xifoserver.SCRIPT).read_text("utf-8")
+        self.assertEqual(script, xifoserver.phone_setup())
+        self.assertIn(f"XIFO_TOOLS_VERSION={xifoserver.TOOLS} ", script)
+        self.assertEqual(sorted(set(__import__("re").findall(r"@@[A-Z0-9_]+@@", script))), ["@@PHONE@@"])
+        self.assertIn(f'SCRIPT = "{xifoserver.SCRIPT}"', (package / "SetupKit.java").read_text("utf-8"))
+        for needed in ("first_defaults() {", "update_channel() {", "newest_release() {", "installed_version() {",
+                       "    update-channel)", 'echo "XIFO_UPDATE_DONE $(installed_version)"'):
+            self.assertEqual(script.count(needed), 1, needed)
+        self.assertEqual(script.count("    first_defaults\n"), 2)       # the full setup and the tools update
+        self.assertEqual(subprocess.run(["bash", "-n", str(main / "assets" / xifoserver.SCRIPT)]).returncode, 0)
+        # unchanged, it is byte for byte the script XIFO Server itself carries
+        sent = xifoserver.phone_setup(edited=False)
+        self.assertEqual(hashlib.sha256(sent.encode("utf-8")).hexdigest(), xifoserver.SCRIPT_AS_SENT)
+        self.assertIn(f"XIFO_TOOLS_VERSION={xifoserver.CODE} ", sent)
+        self.assertGreater(xifoserver.TOOLS, 100 * xifoserver.CODE)
+        note = json.loads((self.root / apply.MARK).read_text())
+        self.assertEqual((note["xifo_server"], note["phone_tools"]), (xifoserver.VERSION, xifoserver.TOOLS))
+        self.assertEqual(len(names), len(set(names)))
+
+    def test_my_world_refuses_what_it_does_not_know(self):
+        """A XIFO Server other than the one the edits were written for stops the overlay, whole."""
+        kit = self.work / "kit"
+        shutil.copytree(apply.KIT / "android/server", kit / "android/server")
+        self.assertEqual(xifoserver.phone_setup(kit), xifoserver.phone_setup())
+        self.assertEqual(xifoserver.java(kit), xifoserver.java())
+        for rel in ("app/src/com/xifo/servercontrol/MainActivity.java", "app/src/com/xifo/servercontrol/Termux.java",
+                    "server/setup.template.sh", "server/xifo_accounts.py", "app/res/drawable-nodpi/bg_online_2003.jpg",
+                    "app/AndroidManifest.xml", "app/assets/fonts/FONTS-LICENSE.txt"):
+            path = kit / "android/server" / rel
+            kept = path.read_bytes()
+            path.write_bytes(kept + b"\n")
+            with self.assertRaises(ValueError, msg=rel):
+                xifoserver.java(kit), xifoserver.resources(kit), xifoserver.assets(kit), xifoserver.check_manifest(kit)
+            path.unlink()
+            with self.assertRaises(ValueError, msg=rel):
+                xifoserver.java(kit), xifoserver.resources(kit), xifoserver.assets(kit), xifoserver.check_manifest(kit)
+            path.write_bytes(kept)
+        xifoserver.java(kit), xifoserver.resources(kit), xifoserver.assets(kit), xifoserver.check_manifest(kit)
+        # an edit whose place is gone, or is there twice, is refused: never applied to the wrong lines
+        for text in ("no such place", "String fingerprint = \"\";\n" * 2):
+            with self.assertRaises(ValueError):
+                xifoserver.replace(text, 'String fingerprint = "";\n', "x")
+        with unittest.mock.patch.object(xifoserver, "FILES", dict(xifoserver.FILES, **{"app/AndroidManifest.xml": hashlib.sha256(
+                (kit / "android/server/app/AndroidManifest.xml").read_bytes().replace(
+                    b"REQUEST_INSTALL_PACKAGES", b"READ_CONTACTS")).hexdigest()})):
+            path = kit / "android/server/app/AndroidManifest.xml"
+            path.write_bytes(path.read_bytes().replace(b"REQUEST_INSTALL_PACKAGES", b"READ_CONTACTS"))
+            with self.assertRaises(ValueError):          # a XIFO Server that asks for something else
+                xifoserver.check_manifest(kit)
 
     def test_look_is_whole(self):
         """A kit that lost one of the look's files, or holds something else under its name, is not built from."""
@@ -276,6 +384,7 @@ class Overlay(unittest.TestCase):
         activities = {a.get(NS + "name"): a for a in app.findall("activity")}
         self.assertEqual(sorted(activities), ["com.rubymatrix.xionanything.BuildActivity",
                                               "com.rubymatrix.xionanything.GameActivity",
+                                              "com.xifo.servercontrol.MainActivity",
                                               "com.xiforever.game.HubActivity"])
         entry = activities["com.xiforever.game.HubActivity"]
         self.assertEqual(entry.get(NS + "exported"), "true")
@@ -290,11 +399,36 @@ class Overlay(unittest.TestCase):
         permissions = sorted(p.get(NS + "name") for p in tree.findall("uses-permission"))
         self.assertEqual(permissions, ["android.permission.ACCESS_NETWORK_STATE", "android.permission.INTERNET",
                                        "android.permission.MANAGE_EXTERNAL_STORAGE",
+                                       "android.permission.POST_NOTIFICATIONS",
                                        "android.permission.READ_EXTERNAL_STORAGE",
-                                       "android.permission.WRITE_EXTERNAL_STORAGE"])
+                                       "android.permission.RECEIVE_BOOT_COMPLETED",
+                                       "android.permission.REQUEST_INSTALL_PACKAGES",
+                                       "android.permission.WRITE_EXTERNAL_STORAGE",
+                                       "com.termux.permission.RUN_COMMAND"])
+        # My world on this phone (XIFO Server): its pages are reached from the Hub page only, in the app's own
+        # process, and the three parts its own manifest names are there under this app's names
+        world = activities["com.xifo.servercontrol.MainActivity"]
+        self.assertEqual(world.get(NS + "exported"), "false")
+        self.assertIsNone(world.get(NS + "process"))
+        self.assertEqual(world.get(NS + "launchMode"), "singleTask")
+        self.assertIsNone(world.find("intent-filter"))
+        self.assertEqual([q.get(NS + "name") for q in tree.findall("queries/package")], ["com.termux"])
+        service, provider, receiver = app.find("service"), app.find("provider"), app.find("receiver")
+        self.assertEqual((service.get(NS + "name"), service.get(NS + "permission")),
+                         ("com.xifo.servercontrol.UpdateJob", "android.permission.BIND_JOB_SERVICE"))
+        self.assertEqual((provider.get(NS + "name"), provider.get(NS + "exported"), provider.get(NS + "grantUriPermissions")),
+                         ("com.xifo.servercontrol.ApkProvider", "false", "true"))
+        self.assertEqual((receiver.get(NS + "name"), receiver.get(NS + "exported")),
+                         ("com.xifo.servercontrol.UpdateReceiver", "false"))
+        # the name Android's installer is handed Termux under is this app's own, and the pages use the same one
+        authority = provider.get(NS + "authorities")
+        self.assertEqual(authority, "com.xiforever.game.termux")
+        self.assertIn(f'AUTHORITY = "{authority}";',
+                      (self.root / apply.MAIN / "java/com/xifo/servercontrol/ApkProvider.java").read_text())
+        self.assertEqual(len(app.findall("service")) + len(app.findall("provider")) + len(app.findall("receiver")), 3)
         self.assertEqual(tree.find("uses-sdk").get(NS + "targetSdkVersion"), "35")
         # every Java class the manifest names exists after the overlay
-        for name in activities:
+        for name in list(activities) + [part.get(NS + "name") for part in (service, provider, receiver)]:
             self.assertTrue((self.root / apply.MAIN / "java" / (name.replace(".", "/") + ".java")).is_file(), name)
 
     def test_packager(self):
@@ -372,8 +506,17 @@ class Overlay(unittest.TestCase):
         made = {p.name for p in (self.work / "classes/com/xiforever/game").glob("*.class")}
         for name in apply.JAVA + ("Config.java",):
             self.assertIn(name.replace(".java", ".class"), made)
+        world = {p.name for p in (self.work / "classes/com/xifo/servercontrol").glob("*.class")}
+        for name in xifoserver.JAVA + xifoserver.OURS:
+            self.assertIn(name.replace(".java", ".class"), world)
         if not OLDEST_JAR:
             return
+        # XIFO Server's pages are written against an older Android still: nothing in them is newer than Android 10
+        theirs = sorted((self.root / apply.MAIN / "java/com/xifo/servercontrol").glob("*.java"))
+        old = subprocess.run([javac, "-encoding", "UTF-8", "-Xlint:-options", "-nowarn", "-source", "8", "-target", "8",
+                              "-bootclasspath", str(OLDEST_JAR), "-cp", str(self.work / "classes"),
+                              "-d", str(self.work / "old-world"), *map(str, theirs)], capture_output=True, text=True)
+        self.assertEqual((old.returncode, old.stderr.count(": error:")), (0, 0), old.stderr[-4000:])
         ours = sorted((self.root / apply.MAIN / "java/com/xiforever/game").glob("*.java"))
         old = subprocess.run([javac, "-encoding", "UTF-8", "-Xlint:-options", "-Xmaxerrs", "1000", "-source", "8",
                               "-target", "8", "-bootclasspath", str(OLDEST_JAR), "-cp", str(self.work / "classes"),

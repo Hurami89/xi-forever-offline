@@ -45,6 +45,7 @@ sys.path.insert(0, str(GAME))
 sys.path.insert(0, str(KIT))
 import apply  # noqa: E402
 import fake_hub  # noqa: E402
+import xifoserver  # noqa: E402
 import launcher_coop  # noqa: E402
 import launcher_gamefiles  # noqa: E402
 
@@ -262,7 +263,11 @@ def pages(work, folder, cert, key, pin, pin_hex, archive, ashita, pictures=None)
     sources += [GAME / "java" / "com" / "xiforever" / "game" / name for name in apply.JAVA]
     sources += [generated / "Config.java"]
     sources += [HERE / "java" / "com" / "xiforever" / "game" / f"{n}.java"
-                for n in ("FakeKeystore", "Picture", "Pages")]
+                for n in ("FakeKeystore", "Picture", "Pages", "Handed")]
+    # My world on this phone: this app's own code in XIFO Server's package, against a stand-in for its page
+    world = HERE / "java" / "com" / "xifo" / "servercontrol"
+    sources += [GAME / "java" / xifoserver.PACKAGE / name for name in xifoserver.OURS]
+    sources += [world / "MainActivity.java", world / "PlayTests.java"]
     run([tool("javac"), "-encoding", "UTF-8", "-Xlint:-options", "-nowarn", "-source", "8", "-target", "8",
          "-d", classes, *sources])
     command = [tool("java"), "-ea", "-cp", classes, "com.xiforever.game.Pages", work, assets, pin_hex, code, kit]
@@ -274,6 +279,8 @@ def pages(work, folder, cert, key, pin, pin_hex, archive, ashita, pictures=None)
         command[command.index(assets)] = kept
         command.append(pictures)
     run(command)
+    run([tool("java"), "-ea", "-cp", classes, "com.xifo.servercontrol.PlayTests",
+         KIT / xifoserver.SOURCE / "app/src" / xifoserver.PACKAGE / "MainActivity.java", world / "MainActivity.java"])
     return door, release
 
 

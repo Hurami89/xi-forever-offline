@@ -1,13 +1,13 @@
 # XI Forever Offline • Android TEST
 
-**XIFO Hub** is the game itself on an Android phone or tablet, playing on The Hub. It is not the XIFO companion app. The game runs natively on [XI on Anything](https://github.com/ff-on-anything/xi-on-anything/tree/600c9d85b3e7a5c07e7c5de888d909f205f2ee1c) by its contributors, with the Hub's pages in front: link the phone, make characters, bring one over from your PC, back them up, and switch on the add-ons.
+**XIFO Hub** is the game itself on an Android phone or tablet, playing on The Hub. It is not the XIFO companion app. The game runs natively on [XI on Anything](https://github.com/ff-on-anything/xi-on-anything/tree/600c9d85b3e7a5c07e7c5de888d909f205f2ee1c) by its contributors, with the Hub's pages in front: link the phone, make characters, bring one over from your PC, back them up, and switch on the add-ons. The same app can run a whole world of your own on the phone and play it there, with no Hub: **My world on this phone**, which is [XIFO Server by UnNamedKiller](server/README.md).
 
-**Status** — a first TEST build. Its pages and its Hub requests are tested on a PC against stand-ins, and the build is checked on GitHub. Until someone reports otherwise here, it has not run on a real phone. XI on Anything calls its own Android port experimental and tested it on a Pixel Fold. Start with a character you can afford to lose: a Hardcore death is as final here as on a PC.
+**Status** — a TEST build. The Hub pages and the game have run on a Pixel 8. The app's pages and its Hub requests are tested on a PC against stand-ins, and every build is checked on GitHub. **My world on this phone** is newer and less tried: UnNamedKiller runs it on his own phone as his XIFO Server app, and inside this app its pages are tested less than the rest. XI on Anything calls its own Android port experimental and tested it on a Pixel Fold. Start with a character you can afford to lose: a Hardcore death is as final here as on a PC.
 
 ## What you need
 
 - An ARM64 phone or tablet with Vulkan, on Android 10 or later. The game plays in landscape.
-- About 15 GB free for the game's files, and Wi-Fi. There is no offline world on the phone: you play on The Hub.
+- About 15 GB free for the game's files, and Wi-Fi to play on The Hub. A world of your own on the phone needs more room, memory and time: see **My world on this phone** below.
 - **XIFO-Hub-Android.apk**. While this is under review it comes from the `android-app` artifact of an **Android Hub release** run under [Actions](https://github.com/Hurami89/xi-forever-offline/actions). Later, look for **Android TEST** under the [game releases](https://github.com/Hurami89/xi-forever-offline/releases). The versioned file beside it is the same APK.
 
 ## Install or update
@@ -31,9 +31,22 @@ If the files are another game version than the app's, the page says so. Update t
 - **Play** lists your characters. Pick one and confirm. The game opens and signs in by itself, then shows its character list: choose the same character there. If the Hub refuses the sign-in, the game closes again and the Hub page says why.
 - **Back up characters** shows this phone's backup code. Write it down or keep a screenshot somewhere private: anyone with it can play your characters. On a new phone, or after removing the app, choose **Restore characters with a backup code**. The codes are the New 3DS client's, so a code from either works on the other. Use a profile on one device at a time.
 - **Bring a character from your PC**: stop the game on the PC, open **Characters** in the launcher with Co-op on, pick the character and press **Play on 3DS...**. The same code works here. Type the 12 characters on the phone within five minutes. Your save at home stays locked during the visit, so keep the launcher open. When you are done, log out in the game, press **Send home**, then let the launcher pick the character up.
-- **Play on another world** opens the game's own sign-in screen, for a world you have the address, account and password of.
+- **Play on another world** opens the game's own sign-in screen, for a world you have the address, account and password of. A world on this phone is at `127.0.0.1`.
 
 The app sends The Hub nothing until the server has shown The Hub's own key, and the game checks the same key again when it signs in. If a page says the server did not show The Hub's key, look for a newer app.
+
+## My world on this phone
+
+**My world on this phone**, under **This phone**, runs a whole XI: Forever Offline world on the phone itself, as the launcher does on a PC, and plays it in the same app. It needs no Hub and, once it is set up, no Wi-Fi. These pages are **XIFO Server 1.16 by UnNamedKiller**, built into the app. His files are in [server](server) as he sent them, and [game/xifoserver.py](game/xifoserver.py) lists what was changed to fit them in.
+
+- **Setting up** takes a few hours, once. The pages fetch [Termux](https://github.com/termux/termux-app) from Termux's own GitHub page, ask for what they need, and give you one line to paste into Termux. Termux then installs Ubuntu and a database and builds the game server on the phone. Keep the phone plugged in and Termux open. A big file can need 3 to 4 GB of memory while it builds, so a phone with little memory may not manage it.
+- **Start** the world, then press **PLAY ON THIS PHONE** on the Status page. The first time it asks for an account name and makes that account in your world. The game opens and signs in by itself: the app gives the account a new password each time, so there is nothing to type.
+- An account that was in the world before, or one you also play from a PC: the page asks first, because a PC's saved password stops working once the phone has played that account. For such an account, use **Play on another world** on the app's first page with address `127.0.0.1` and sign in as on a PC.
+- A new world is **Only this phone**. It runs at the phone's own address and needs no Wi-Fi. To let your PC or friends in, choose another way under **Players > Players and connecting** (the same Wi-Fi, Tailscale, your internet address and more) and restart the world. The game on the phone then goes the same way as everyone else, so it needs that connection too.
+- The phone builds **released versions**, the ones PC players have, so friends who join match, and the pages offer an update when a release comes out. **Follow the newest work (for testers)** under **Updates** builds whatever is newest on GitHub instead. Switching back never puts an older version on the phone: it keeps what it has until the next release.
+- The other pages are the launcher's own, made for a phone: world options, bots, rules, server settings, backups to `Download/XIFO-Backups`, logs, GM commands and an open world.
+- **XIFO Server installed already?** Its world is the same one. Open My world on this phone, update the phone tools when the page offers it, and play. That world goes on following the newest work and keeps the way players connect. Both apps can stay on the phone.
+- The world keeps running in Termux when you leave the app. Press **Stop** on the Status page when you are done.
 
 ## Add-ons
 

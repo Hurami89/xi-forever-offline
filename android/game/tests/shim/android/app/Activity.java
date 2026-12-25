@@ -156,6 +156,11 @@ public class Activity extends Context {
                         values.putAll(next);
                         return true;
                     }
+
+                    @Override
+                    public void apply() {
+                        commit();
+                    }
                 };
             }
         };

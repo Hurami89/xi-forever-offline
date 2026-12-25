@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.xifo.servercontrol"
+    android:versionCode="23"
+    android:versionName="1.16">
+
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+
+    <!-- Termux's own permission for apps that send it commands (the user allows it once) -->
+    <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
+
+    <!-- update notifications, and the background update check surviving a reboot -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- the update check waits for a network; Android 14+ wants this said (granted at install, no prompt) -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- (1.15) the app sets the phone up itself: it downloads Termux from Termux's GitHub page and opens Android's
+         installer for it, and puts its setup script in Download/XIFO (Android 9 and older need storage for that) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+
+    <!-- Android 11+: lets this app see that Termux is installed -->
+    <queries>
+        <package android:name="com.termux" />
+    </queries>
+
+    <application
+        android:label="XIFO Server"
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- every few hours: is there a newer server on GitHub? -->
+        <service
+            android:name=".UpdateJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
+
+        <!-- the downloaded Termux, for Android's installer only -->
+        <provider
+            android:name=".ApkProvider"
+            android:authorities="com.xifo.servercontrol.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <!-- Termux's answer to that check -->
+        <receiver
+            android:name=".UpdateReceiver"
+            android:exported="false" />
+    </application>
+</manifest>
