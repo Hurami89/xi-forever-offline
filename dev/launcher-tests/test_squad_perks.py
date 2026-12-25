@@ -67,7 +67,10 @@ ALL_ON, ALL_OFF = dict.fromkeys(KEYS, True), dict.fromkeys(KEYS, False)
 defaults = dict(core.RATE_DEFAULTS)
 
 # the file for the server
-ok(len(KEYS) == 12 and switches(defaults) == ALL_ON and "squad_perks" not in defaults, "twelve perks, all on by default")
+ok(len(KEYS) == 11 and switches(defaults) == ALL_ON and "squad_perks" not in defaults, "eleven perks, all on by default")
+# (2026-12-20, the owner) "Call back after a fall" retired: not a perk, not written, an old saved value passed over
+ok("callBack" not in core.SQUAD_PERKS and "squad_perk_callBack" not in defaults, "callBack is no perk any more")
+ok("callBack" not in written(dict(defaults, squad_perk_callBack=False))[2], "perks_config.lua never names callBack")
 ok(written(defaults) == ("comforts", False, dict.fromkeys(core.SQUAD_PERKS, True)), "a new install: all on")
 ok(written(dict(defaults, **ALL_OFF)) == ("normal", False, dict.fromkeys(core.SQUAD_PERKS, False)), "all off (an older server: Normal rules)")
 ok(written(dict(defaults, squad_aggro=True))[1] is True, "monsters notice them: its own switch")
@@ -88,6 +91,10 @@ ok(switches(got) == ALL_ON and got["squad_aggro"] is False, "Squadmate comforts 
 got = loaded(dict(old, squad_perks="normal", squad_aggro=False))
 ok(switches(got) == ALL_OFF and got["squad_aggro"] is True, "Normal rules of before: all off, and monsters notice them as they did")
 ok(switches(loaded(old)) == ALL_ON and switches(loaded(dict(old, squad_perks="x"))) == ALL_ON, "no choice, or a broken one: all on")
+got = loaded(dict(defaults, squad_perk_callBack=False))
+ok(switches(got) == ALL_ON and "squad_perk_callBack" not in got, "(2026-12-20) a rates.json that still has callBack off: passed over")
+back = core.parse_profile(json.dumps({"name": "Old", "rates": dict(defaults, squad_perk_callBack=False)}))[1]
+ok("squad_perk_callBack" not in back, "(2026-12-20) a saved build that still has callBack: passed over")
 ok(switches(loaded(dict(defaults, squad_perks="normal"))) == ALL_ON, "the switches go before a word left from before")
 for key in ("squad_aggro", "squad_chat_written"):
     ok(loaded(dict(defaults, **{key: True}))[key] is True, f"rates.json keeps {key} (it was never read back)")

@@ -1622,7 +1622,7 @@ RULES = [
         ("Gear and spells", ["squad_gear", "squad_keep_gear", "spell_scrolls"]),
         ("In the field", ["squad_aggro", "training_dummies", "main.QUIET_CHATTER", "main.SQUAD_ALLIANCES"]),
         (st.SQUAD_PERKS_SECTION, ["squad_perk_" + name for name in (
-            "supplies", "spells", "maxSkills", "keepLevel", "callBack", "fastRest", "noShare", "ownerMerits", "ownerProgress",
+            "supplies", "spells", "maxSkills", "keepLevel", "fastRest", "noShare", "ownerMerits", "ownerProgress",
             "jobAnywhere", "levelLimit", "noAfflictor")], st.SECTION_NOTES[st.SQUAD_PERKS_SECTION])]),
     ("Hobbies", "Fishing, chocobos and the card game.", [
         ("Fishing", ["map.FISHING_SKILL_MULTIPLIER", "map.FISHING_MINIGAME"]),

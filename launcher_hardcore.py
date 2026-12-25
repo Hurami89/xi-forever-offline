@@ -164,7 +164,7 @@ SESSION_EXTRAS = {
             "main.HELM_SKILLS": 0,                     # (2026-12-23) the same
             # (2026-12-14) the squad's perks, one switch each now: all on in every mode, as before ("comforts")
             **{"squad_perk_" + name: True for name in (
-                "supplies", "spells", "maxSkills", "keepLevel", "callBack", "fastRest", "noShare", "ownerMerits",
+                "supplies", "spells", "maxSkills", "keepLevel", "fastRest", "noShare", "ownerMerits",
                 "ownerProgress", "jobAnywhere", "levelLimit", "noAfflictor")},
             "defense_skillups_always": False},          # (2026-12-14) the era's defensive skill-ups in every mode
     # (2026-12-23) the Porter Moogles: on in these four modes, as their profiles have the Ephemeral Moogles. Era's own

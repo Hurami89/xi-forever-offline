@@ -41,9 +41,17 @@ keys = [k for e in st.SETTINGS for k in e["keys"]]
 ok(OLD not in keys and OLD not in st.covered_keys(), "the pages no longer show Call fallen mates anytime")
 entry = next(e for e in st.SETTINGS if e["key"] == "squad_call_cooldown")
 ok(entry["label"] == "Call/death timer (min)" and entry["lo"] == 0 and entry["hi"] == 30, "the timer is called Call/death timer, 0-30")
-for words in ("fell", "Raise", "fight", "bot player", "towns", "entering a town ends every timer", "walks over with no wait",
-              "0 = no wait once the fight is over", "Iron, Steel, Silver and permadeath Randomized", "2 minutes", "in towns too"):
+# (2026-12-19, the owner) travel time: a call is never refused, nobody arrives in a fight, towns bring those on their way
+for words in ("Travel time", "fell", "Raise", "fight", "bot player", "never refused", "No travel time in towns",
+              "on their way arrive when you enter one", "walks over", "0 = no delay", "Iron, Steel, Silver and permadeath Randomized",
+              "2 minutes", "in towns too"):
     ok(words in entry["tip"], "the tip says: " + words)
+# (2026-12-20, the owner) "Call back after a fall" retired: calling a fallen member sends it on its way at once, for everyone
+for words in ("Calling a fallen one sends it on its way at once", "do not call it, it waits for a Raise first", "holds a Raise",
+              "a fallen one you call is back right away, or once the fight is over", "battlefield or an instance"):
+    ok(words in entry["tip"], "the tip says: " + words)
+ok("Call back after a fall" not in [e["label"] for e in st.SETTINGS] and "squad_perk_callBack" not in keys,
+   "the perk Call back after a fall is gone from the pages")
 ok(all(ord(c) < 128 for c in entry["tip"] + entry["label"]), "label and tip are plain ASCII")
 ok(OLD not in [f[0] for f in core.RATE_FIELDS] and OLD not in core.RATE_DEFAULTS, "the launcher no longer writes the key")
 ok(core.FALLEN_RECALL_MERGED in st.INTERNAL and core.FALLEN_RECALL_MERGED in core.PROFILE_SKIP,

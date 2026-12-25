@@ -1218,7 +1218,9 @@ RATE_DEFAULTS.update({"buff_range": "retail"})   # map.lua TRUST_AOE_RANGE (newe
 # their own: sharedGear (Squad gear) and unseen (squad_aggro).
 # (alliances) the server's alliance entry waivers (member.lua M.WAIVERS) follow these switches: all off = "Normal rules",
 # anything else = the "Squadmate comforts" values (a GM sets one apart with !recruit perk).
-SQUAD_PERKS = ("supplies", "spells", "maxSkills", "keepLevel", "callBack", "fastRest", "noShare", "ownerMerits",
+# (2026-12-20, the owner) "Call back after a fall" (callBack) is retired: calling a fallen member releases it for everyone
+# now. A squad_perk_callBack left in rates.json or a saved build is never read, and perks_config.lua no longer names it.
+SQUAD_PERKS = ("supplies", "spells", "maxSkills", "keepLevel", "fastRest", "noShare", "ownerMerits",
                "ownerProgress", "jobAnywhere", "levelLimit", "noAfflictor")
 SQUAD_PERK_KEYS = {"squad_perk_" + name: name for name in SQUAD_PERKS}
 RATE_DEFAULTS.update({key: True for key in SQUAD_PERK_KEYS})
@@ -1257,7 +1259,7 @@ RATE_DEFAULTS.update({"event_harvest": True, "event_starlight": True, "event_egg
 RATE_DEFAULTS.update({"events": "date"})   # seasonal events: "date" (their own dates), "on" (all year), "off" (events_mode.lua)
 RATE_DEFAULTS.update({"modern_stacks": True})   # item stacks as in today's game (12 / 99); off = Phoenix's era stacks (stack_mode.py)
 RATE_DEFAULTS.update({"full_bags": True})   # every bag (inventory, Mog Safe, Satchel, Sack, Case, Wardrobes) at 80 from the start (crystalboy_quests.lua)
-RATE_DEFAULTS.update({"squad_call_cooldown": 5})   # the call/death timer: minutes before a squadmate or bot player can come after its call or its fall (squad_config.lua call_cooldown_min)
+RATE_DEFAULTS.update({"squad_call_cooldown": 5})   # the call/death timer: a squadmate's or bot player's travel time to you after a call or a fall (squad_config.lua call_cooldown_min)
 FALLEN_RECALL_MERGED = "fallen_recall_merged"   # (2026-12-19) every rates.json this launcher writes says the Q8 move has run (fallen_recall_was_on)
 RATE_DEFAULTS[FALLEN_RECALL_MERGED] = True
 RATE_DEFAULTS.update({"squad_chat": True, "squad_chat_written": False})   # squad mates answer in party chat with the local AI (squad-chat/squad_chat.py)
@@ -1498,8 +1500,9 @@ def clean_events(value):
 
 
 def clean_call_cooldown(value):
-    """The call/death timer: minutes before a squadmate or bot player can come to you after its last call or its fall,
-    0-30 (anything else falls back to 5). Written as squad_config.lua call_cooldown_min."""
+    """The call/death timer: minutes a squadmate or bot player takes to travel to you after a call or a fall (2026-12-19:
+    travel time, never a wait before calling), 0-30 (anything else falls back to 5). Written as squad_config.lua
+    call_cooldown_min."""
     try:
         return max(0, min(30, int(round(float(str(value).strip().replace(",", "."))))))
     except ValueError:

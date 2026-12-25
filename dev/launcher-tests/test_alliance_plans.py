@@ -655,7 +655,9 @@ class RowOrder(unittest.TestCase):
         plan, left = lp.clean({"rowOrder": 1, "attackWords": 1, "defaultCalls": twelve + ["koten mira meleepos ta"]}, True)
         self.assertEqual((plan["defaultCalls"], left), (twelve + ["koten mira meleepos ta"], []))
         self.assertEqual(plan["more"]["attackWords"] if "more" in plan else plan.get("attackWords"), 1, "what the game marks stays")
-        self.assertEqual([lp.base_kind(c) for c in ("engagedist 4", "engagedist 61", "raisewait 0", "raisewait 1000", "pt2 engagedist 20", "away 20")], [None] * 6)
+        self.assertEqual([lp.base_kind(c) for c in ("engagedist 4", "engagedist 61", "raisewait 1000", "pt2 engagedist 20", "away 20")], [None] * 5)
+        # (2026-12-20, the owner) Wait for Raise 0 = Don't wait: a base row too
+        self.assertEqual(lp.base_kind("raisewait 0"), lp.BASE_KINDS.index("raisewait"))
         eight = ["follow", "join me", "engagedist 33", "raisewait 7", "getup now", "weakness act", "rest 100", "restfight off"]
         own = ["pt%d away %d" % (n % 3 + 1, n) for n in range(3, 4)] + ["pt2 engagedist 10", "mira raisewait 30"]
         plan, left = lp.clean({"rowOrder": 1, "defaultCalls": eight + own}, True)
