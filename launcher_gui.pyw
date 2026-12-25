@@ -7049,11 +7049,17 @@ class App(tk.Tk):
         except Exception:
             pass
         self.gm_graphics(boot)             # (2026-11-26, JØ) the same window size and quality as the main game
-        if self.running and core.is_running("xiloader"):
-            self.launch_extra(boot, "ashita-gm.log")
-            self.say("Starting the GM game next to your other window...")
-            return
         if self.running:
+            # (2026-12-24, Dragus: "it doesnt do anything when I click Start GM game ... Started my character, now I cant
+            # start GM again") the GM game opened beside another window only when that window was Ashita's (xiloader);
+            # with the game in vana-client, or the world left waiting by START WORLD, the button did nothing and said
+            # nothing. It opens beside either now, and into a waiting world; while the world is still starting it says so.
+            beside = core.is_running("xiloader") or core.is_running("vana-client")
+            if beside or getattr(self, "world_waiting", False):
+                self.launch_extra(boot, "ashita-gm.log")
+                self.say("Starting the GM game next to your other window..." if beside else "Starting the GM game in your waiting world...")
+            else:
+                self.say("Your world is still starting. Press Start GM game again when your game is open.")
             return
         self.fix_shot_dir(boot)
         self.launch_boot = boot
