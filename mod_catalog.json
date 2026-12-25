@@ -89,6 +89,49 @@
       "palette": "mulberry"
     },
     {
+      "id": "prestige",
+      "name": "Prestige",
+      "author": "redhairss",
+      "category": "Gameplay",
+      "install_type": "launcher",
+      "version": "0.3.1",
+      "description": "Start a level 75 job over from level 1 for a permanent bonus on every job, up to five ranks per job, with a capstone at rank 5.",
+      "note": "0.3.1 lists Forever v0.5.6 and v0.5.7. Back up your world before enabling. Prestiging can’t be undone.",
+      "links": [
+        {
+          "name": "Releases",
+          "url": "https://github.com/redhairss/xi-prestige/releases/latest"
+        },
+        {
+          "name": "Guide",
+          "url": "https://github.com/redhairss/xi-prestige#readme"
+        },
+        {
+          "name": "Discord",
+          "url": "https://discord.com/channels/1571346961779400859/1584971787391864872"
+        }
+      ],
+      "update": {
+        "github": "redhairss/xi-prestige",
+        "asset": "prestige-*.zip"
+      },
+      "supports": [
+        "v0.5.6",
+        "v0.5.7"
+      ],
+      "manifest": {
+        "url": "https://github.com/redhairss/xi-prestige/releases/download/v0.3.1/mod.json",
+        "sha256": "5a0a3e966dd1f2e666c9307cd2cf4535945a84368ae45478d6a4cc28805c1426"
+      },
+      "archive": {
+        "url": "https://github.com/redhairss/xi-prestige/releases/download/v0.3.1/prestige-0.3.1.zip",
+        "sha256": "ea6fc3d86b458c99722d478d7cbc4604891bc6cfee75b0256280b51b1b141131"
+      },
+      "banner": "fig-jobs",
+      "scene": "plateau",
+      "palette": "sapphire"
+    },
+    {
       "id": "elite-training",
       "name": "Fields of Valor: Elite Training",
       "author": "Dawn Charis",
