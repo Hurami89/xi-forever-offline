@@ -12,17 +12,23 @@ const byId = Object.fromEntries(catalog.sets.map(s => [s.id, s]));
 const idsOf = set => byId[set].tracks.map(t => t.id);
 const GILDED = idsOf("A004"), LP = idsOf("A005"), STARLIGHT = idsOf("A006");
 // the library the player builds from the catalog (albums only: enough for Radio and Playlist Mode)
-const library = { sets: catalog.sets.filter(s => s.group === "album").map(s => ({ id: s.id, group: "album", name: s.name })),
-  tracks: Object.fromEntries(catalog.sets.filter(s => s.group === "album").flatMap(s => s.tracks.map(t =>
+// (0.18.0) These tests are about the renumbering, so their library is the six albums of 0.17.1. Vana After Hours (A007)
+// came later and is offered to Radio like any new album: tests/afterhours0180.test.js, with these same settings.
+const at0171 = s => s.group === "album" && s.id <= "A006";
+const library = { sets: catalog.sets.filter(at0171).map(s => ({ id: s.id, group: "album", name: s.name })),
+  tracks: Object.fromEntries(catalog.sets.filter(at0171).flatMap(s => s.tracks.map(t =>
     [t.id, { set: s.id, group: "album", role: "listening", origin: "bundled", no: t.no, title: t.title }]))) };
 const sorted = list => [...list].sort();
 
 test("the albums are A001 to A006, each one the album J approved, with nothing left of the old numbering", () => {
-  assert.deepEqual(catalog.sets.filter(s => s.group === "album").map(s => [s.id, s.name, s.tracks.length]), [
+  const listed = catalog.sets.filter(s => s.group === "album").map(s => [s.id, s.name, s.tracks.length]);
+  assert.deepEqual(listed.slice(0, 6), [
     ["A001", "Resonance of Vana'diel", 12], ["A002", "Straight Outta Vana'diel", 10], ["A003", "Chains of Creation", 8],
     ["A004", "Gilded Empire", 12], ["A005", "また、ヴァナ・ディールで。｜See You Again in Vana’diel", 8],
     ["A006", "Holiday Specials", 1]]);
-  assert.equal(catalog.sets.some(s => s.id === "A007" || s.name === "Launcher Themes" || "splitFrom" in s), false);
+  // (0.18.0) A007 is a new album, Vana After Hours: the next unused id, never the old Holiday Specials or Launcher Themes
+  assert.deepEqual(listed.slice(6), [["A007", "Vana After Hours", 14]]);
+  assert.equal(catalog.sets.some(s => s.name === "Launcher Themes" || "splitFrom" in s), false);
   assert.equal(catalog.version, 4);
   // the songs are the ones they always were: ids come from the files, the renumbering did not touch them
   assert.equal(GILDED[0], "6f0cfb2c0e08f80f1f42b6d36116a58e");                      // East of Everything
@@ -31,16 +37,17 @@ test("the albums are A001 to A006, each one the album J approved, with nothing l
   assert.deepEqual(LP.slice(0, 1).concat(LP.slice(6)), ["2a387f0e825feff9fa43374e7c6fa514",
     "c4d64554ffeec24a1e3c85af55a2532f", "433a89f3698067c89bf33972f50b4326"]);          // 01, 07, 08
   assert.deepEqual(STARLIGHT, ["e50fabfc73c43daa5fd49030cb49f165"]);
-  assert.equal(new Set(catalog.sets.flatMap(s => s.tracks.map(t => t.id))).size, 84);
+  assert.equal(new Set(catalog.sets.flatMap(s => s.tracks.map(t => t.id))).size, 98);     // 84, and Vana After Hours' 14
 });
 
-test("each final id shows its own album's cover; Resonance has the new square one; no A007 folder is left", () => {
+test("each final id shows its own album's cover; Resonance has the new square one", () => {
   const sha = id => createHash("sha256").update(readFileSync(new URL("../app/art/" + id + "/cover.webp", import.meta.url))).digest("hex");
   assert.equal(sha("A001"), "89bbafcabb63f2a96e0a372c8f9a06429e97c5bdc9ab2be8c36fa3a551e825b0");   // J's square Resonance
   assert.equal(sha("A004"), "40cf32c2d89560a946fb029dc088f26f22c7e7897696f8d19a36406f82622af0");   // Gilded Empire's
   assert.equal(sha("A005"), "868862e4dac2178d36a32d7f8bc63b827457b9e2d1e889db96001c2a73bfc0ac");   // the NØX LP's
   assert.equal(sha("A006"), "b333371fc957d73f048810a525aa08dd721e31657a8765c80b9811f10aafb0f2");   // Starlight Celebration Special
-  assert.equal(existsSync(new URL("../app/art/A007", import.meta.url)), false);
+  // (0.18.0) app/art/A007 was gone after the renumbering; it is Vana After Hours' folder now (afterhours0180.test.js)
+  assert.equal(existsSync(new URL("../app/art/A007/cover.webp", import.meta.url)), true);
   const head = readFileSync(new URL("../app/art/A001/cover.webp", import.meta.url));
   assert.equal(head.length, 581488);
 });

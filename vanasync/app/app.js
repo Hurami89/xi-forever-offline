@@ -3,7 +3,8 @@ import { SLOTS, KEYS, LISTEN, MOG_HOUSES, settings, CombatState, select, nextAlb
   playbackReason, isRemoved, activeQueue, hudSettings, SKINS, SKIN_NAMES, hudSkin, MODE_COLOURS, VSR_COLOURS,
   PROFILE_NAMES, profileTrack, Promos, promoPool, promoText, isCommercial, offerNewAlbums, albumView,
   remapReplaced, battleLabel, BATTLE_MODES, battleTheme, altBattleGaps,
-  releaseNoticeText, albumLine, handsOver, isEpisode, podcastSets, podcastQueue, podcastAdvance } from "/core.js";
+  releaseNoticeText, albumLine, handsOver, isEpisode, podcastSets, podcastQueue, podcastAdvance,
+  slotThemes } from "/core.js";
 import { MEDIA_MODES, MEDIA_COMMANDS, mediaPlan, planKey, MediaGate, RadioHistory, radioBack, markEpisode, resumeAt,
   volumeKey } from "/media.js";
 import { Mixer } from "/audio.js";
@@ -950,11 +951,33 @@ function battleOptions() {
     ...otherBattle]), group("Other music", trackOptions().filter(o => !rest.has(o.value)))];
 }
 
+// (0.18.0, J and NØX's VANA AFTER HOURS handoff) Fishing, Ventures and Mount Music: the slot's own themes first (the
+// bundled one, then its alternatives: Just One More Cast, Beyond the Next Hill and Plume de Chocobo each have a
+// VANA AFTER HOURS recording), then every other track, the way the battle menus are grouped. skip: a theme the menu
+// already shows by itself. null when the slot has no themes to group: the menu stays the plain list it was.
+const THEME_GROUPS = { fishing: "Fishing themes", venture: "Venture themes", mount: "Mount themes" };
+function themeGroups(slot, skip = "") {
+  if (!THEME_GROUPS[slot]) return null;
+  const themes = slotThemes(library, slot, Object.keys(catalog), defaults[slot] || "").filter(id => id !== skip);
+  if (!themes.length) return null;
+  const listed = new Set(themes);
+  const group = (label, list) => {
+    const g = document.createElement("optgroup");
+    g.label = label;
+    g.append(...list);
+    return g;
+  };
+  return [group(THEME_GROUPS[slot], themes.map(id => option(titleOf(id)
+    + (library.tracks[id]?.artist ? " — " + library.tracks[id].artist : ""), id))),
+    group("Other music", trackOptions().filter(o => !listed.has(o.value) && o.value !== skip))];
+}
+
 function renderAssignments() {
   for (const slot of SLOTS) {
     const field = $("slot-" + slot);
     const current = prefs.slots[slot];
-    const entries = [option("Unassigned", ""), ...(BATTLE_SLOTS.includes(slot) ? battleOptions() : trackOptions())];
+    const entries = [option("Unassigned", ""), ...(BATTLE_SLOTS.includes(slot) ? battleOptions()
+      : themeGroups(slot) ?? trackOptions())];
     if (current && !catalog[current]) entries.push(option(library.tracks[current]?.unavailable
       ? "No longer in the launcher (assignment kept)" : isRemoved(library, current)
       ? "Removed from your library (assignment kept)" : "Missing file (assignment kept)", current));
@@ -1947,6 +1970,7 @@ document.addEventListener("mouseout", event => {
 // ---------- Mount Music (2026-11-29, J's Mount Music handoff) ----------
 // One selector: the recommended theme (the bundled default), any other track in the library, or the game's own
 // mount music (an empty Mount Music slot). The choice is kept in this PC's settings like every other assignment.
+// (0.18.0) The other mount themes are listed straight after those two, before the rest of the library.
 function renderMountPick() {
   const field = $("mount-pick");
   if (!field) return;
@@ -1954,7 +1978,10 @@ function renderMountPick() {
   const entries = [];
   if (recommended) entries.push(option(titleOf(recommended) + " (recommended)", "default"));
   entries.push(option("The game's own mount music", "native"));
-  for (const entry of trackOptions()) if (entry.value !== recommended) entries.push(entry);
+  // (0.18.0) the other mount themes next (the original Plume de Chocobo and its VANA AFTER HOURS recording), then the rest
+  const groups = themeGroups("mount", recommended);
+  if (groups) entries.push(...groups);
+  else for (const entry of trackOptions()) if (entry.value !== recommended) entries.push(entry);
   const current = prefs.slots.mount;
   if (current && !catalog[current]) entries.push(option(keptChoice(current), current));
   field.replaceChildren(...entries);

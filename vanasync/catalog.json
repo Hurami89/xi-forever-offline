@@ -1,5 +1,5 @@
 {
- "_about": "VanaSync's shared catalog (2026-11-27, J's Radio handoff). Every bundled track belongs to one numbered set. group: gameplay (Battle Themes, activities, zone music: never in Radio) or album (artist and community albums: Radio may shuffle them). role says what a gameplay track is for. id: the first 32 hex digits of the file's sha256, as battle-pack.json seeds it. title/artist here are the approved credit and win over the file's own tags. New sets: add them here (and their files to battle-pack.json); the player lists them without any change to its code. (2026-11-29, J's Mount Music and catalog handoffs) Gameplay sets carry \"album\": \"Melodies of Forever\" and the credit \"J-NULL & NOX\"; titles read \"Title (where or when it plays)\". Mount Music: the default is the track the battle-pack manifest gives slot \"mount\" (Plume de Chocobo (Les Ailes de l'Envol), the authoritative final, id a81fc81a...); the original Plume de Chocobo stays as an alternative. The default is chosen by that id, never by which package came last. (0.6.0) A002 Straight Outta Vana'diel (VSR) is its own album: its track's file is read from the launcher's folder (battle-pack.json \"from\": \"launcher\"), so the kit holds the song once. (2026-12-02, J's Radio Commercials handoff) G006 VanaSync Radio — Station Promos: four short promos (role \"commercial\", credit J-NULL & NOX), played only by Radio's promo breaks; never in shuffle, playlists, assignments or song counts. File numbers name the clips, not their order. (0.8.0, J's Growing Album Library handoff, revision 3) an album may list \"planned\" titles (no, title) with no audio yet: the player shows them as Upcoming, never queues them; \"size\" is the album's locked track count; \"project\" names a project identity (DISSØNANCE). (0.12.0) a track may list \"aliases\": older or alternate titles the library's search also finds; they are never shown as the title. (0.12.0, J's Podcasts handoff) group \"podcast\" (set ids P###): a series whose tracks are episodes (role \"episode\"), played in order from the Podcasts section; never in Radio, promos, playlists or assignment menus. (0.12.0, J's Radio Commercials Vol. 2 handoff, 8 Dec) G006 holds eight promos: 5-8 (A Skill Issue, Identity Crisis, The Bastokan Economy, Offline, Together.) join the same rotation as 1-4. (0.17.0, J's Collection Artwork handoff, 23 Dec) Artwork: one cover per set, the file app/art/<set id>/cover.webp, shown for the set and for every one of its tracks (album lists, now playing, Windows Now Playing). A set without that file shows no picture. Tracks never carry their own picture: an \"art\" key in this file is ignored. (0.17.1, J's Final Album Numbering handoff, 24 Dec) The album ids run A001 to A006 without a gap: Launcher Themes (the old A004) is retired, Gilded Empire is A004 (was A005), the NØX LP is A005 (was A006) and Holiday Specials is A006 (was A007 in the unreleased 0.17.0). Track ids, files and replacements did not change. Three ids now name a different album than before, so the player moves saved settings over once (app/core.js: CATALOG_VERSION and finalAlbums). Never reuse or renumber an album id again without raising CATALOG_VERSION and adding its map there. \"version\" in this file is the catalog's revision: 4 is the first with the final ids.",
+ "_about": "VanaSync's shared catalog (2026-11-27, J's Radio handoff). Every bundled track belongs to one numbered set. group: gameplay (Battle Themes, activities, zone music: never in Radio) or album (artist and community albums: Radio may shuffle them). role says what a gameplay track is for. id: the first 32 hex digits of the file's sha256, as battle-pack.json seeds it. title/artist here are the approved credit and win over the file's own tags. New sets: add them here (and their files to battle-pack.json); the player lists them without any change to its code. (2026-11-29, J's Mount Music and catalog handoffs) Gameplay sets carry \"album\": \"Melodies of Forever\" and the credit \"J-NULL & NOX\"; titles read \"Title (where or when it plays)\". Mount Music: the default is the track the battle-pack manifest gives slot \"mount\" (Plume de Chocobo (Les Ailes de l'Envol), the authoritative final, id a81fc81a...); the original Plume de Chocobo stays as an alternative. The default is chosen by that id, never by which package came last. (0.6.0) A002 Straight Outta Vana'diel (VSR) is its own album: its track's file is read from the launcher's folder (battle-pack.json \"from\": \"launcher\"), so the kit holds the song once. (2026-12-02, J's Radio Commercials handoff) G006 VanaSync Radio — Station Promos: four short promos (role \"commercial\", credit J-NULL & NOX), played only by Radio's promo breaks; never in shuffle, playlists, assignments or song counts. File numbers name the clips, not their order. (0.8.0, J's Growing Album Library handoff, revision 3) an album may list \"planned\" titles (no, title) with no audio yet: the player shows them as Upcoming, never queues them; \"size\" is the album's locked track count; \"project\" names a project identity (DISSØNANCE). (0.12.0) a track may list \"aliases\": older or alternate titles the library's search also finds; they are never shown as the title. (0.12.0, J's Podcasts handoff) group \"podcast\" (set ids P###): a series whose tracks are episodes (role \"episode\"), played in order from the Podcasts section; never in Radio, promos, playlists or assignment menus. (0.12.0, J's Radio Commercials Vol. 2 handoff, 8 Dec) G006 holds eight promos: 5-8 (A Skill Issue, Identity Crisis, The Bastokan Economy, Offline, Together.) join the same rotation as 1-4. (0.17.0, J's Collection Artwork handoff, 23 Dec) Artwork: one cover per set, the file app/art/<set id>/cover.webp, shown for the set and for every one of its tracks (album lists, now playing, Windows Now Playing). A set without that file shows no picture. Tracks never carry their own picture: an \"art\" key in this file is ignored. (0.17.1, J's Final Album Numbering handoff, 24 Dec) The album ids run A001 to A006 without a gap: Launcher Themes (the old A004) is retired, Gilded Empire is A004 (was A005), the NØX LP is A005 (was A006) and Holiday Specials is A006 (was A007 in the unreleased 0.17.0). Track ids, files and replacements did not change. Three ids now name a different album than before, so the player moves saved settings over once (app/core.js: CATALOG_VERSION and finalAlbums). Never reuse or renumber an album id again without raising CATALOG_VERSION and adding its map there. \"version\" in this file is the catalog's revision: 4 is the first with the final ids. (0.18.0, J and NØX's VANA AFTER HOURS handoff, 25 Dec) A007 Vana After Hours, the next unused album id. Two additions. A track may carry \"alt\": \"fishing\", \"venture\" or \"mount\": the Game Sync slot it is an optional alternative for. The menus of that slot list it with the slot's own themes; it stays an ordinary album song (Radio, playlists, Playlist Mode) and is never a default. And one exception to the artwork rule, found by track id and never by a title or an \"art\" key: a track whose own picture exists as the file app/art/<set id>/<track id>.webp shows that picture while it plays (now playing, Windows Now Playing); lists and the set's other tracks keep the set's cover. Only ROOTS (VANA AFTER HOURS) has one.",
  "version": 4,
  "sets": [
   {
@@ -877,6 +877,161 @@
      "aliases": [
       "jnull",
       "Starlight"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "A007",
+   "group": "album",
+   "name": "Vana After Hours",
+   "artist": "NØX",
+   "size": 14,
+   "planned": [],
+   "about": "(0.18.0, J and NØX's VANA AFTER HOURS final album handoff, 25 Dec) Vana After Hours (artwork: VANA AFTER HOURS): 14 songs, complete. 01-13 by NØX, 14 ROOTS by JØ × NØX. Files: battle-pack\\VANA AFTER HOURS NN - Name.mp3, the handoff's MP3s unchanged; each id is the first 32 hex digits of the manifest's sha256. The files' own tags say jnull (kept as a search alias, with NOX); 14's tag reads 'JØ × NØX — Roots (VANA AFTER HOURS) [Duo Voice Edit]', kept as a search alias too. A new album: no earlier song, id or album is replaced, and the songs that share a name with an earlier recording are new recordings with ids of their own. A007 named Holiday Specials only in the unreleased 0.17.0; settings from then are moved to A006 before anything else reads them (app/core.js, finalAlbums), so no saved setting can mean the old A007. Three songs are also optional Game Sync alternatives (\"alt\"): 02 for Ventures, 03 for Fishing, 04 for Mount Music. The bundled defaults stay the defaults. ROOTS (14) shows its own picture while it plays (app/art/A007/ee1fc0bc282b12c3ab856c543003e59b.webp); every list and the other 13 songs show the album's cover.",
+   "tracks": [
+    {
+     "no": 1,
+     "id": "4a21965dcf1ca239ad77fda25ee0e964",
+     "title": "Across the Distance (VANA AFTER HOURS)",
+     "artist": "NØX",
+     "aliases": [
+      "jnull",
+      "NOX"
+     ]
+    },
+    {
+     "no": 2,
+     "id": "94a5cbc975a77dfde2a15f8d9230583b",
+     "title": "Beyond the Next Hill (VANA AFTER HOURS)",
+     "artist": "NØX",
+     "alt": "venture",
+     "aliases": [
+      "jnull",
+      "NOX"
+     ]
+    },
+    {
+     "no": 3,
+     "id": "a6f8ad4b70a8d02188ab5bdf00df7d68",
+     "title": "Just One More Cast (VANA AFTER HOURS)",
+     "artist": "NØX",
+     "alt": "fishing",
+     "aliases": [
+      "jnull",
+      "NOX"
+     ]
+    },
+    {
+     "no": 4,
+     "id": "b4af954373a9a81048d13cb0d5d88f30",
+     "title": "Plume de Chocobo (VANA AFTER HOURS)",
+     "artist": "NØX",
+     "alt": "mount",
+     "aliases": [
+      "jnull",
+      "NOX"
+     ]
+    },
+    {
+     "no": 5,
+     "id": "a1c6be6c1e8b720c329f7fbf458e5dfa",
+     "title": "Dolph-In (VANA AFTER HOURS)",
+     "artist": "NØX",
+     "aliases": [
+      "jnull",
+      "NOX"
+     ]
+    },
+    {
+     "no": 6,
+     "id": "9044990c521c8423cbde91f6bd154bc6",
+     "title": "HELLO, FOREVER! (VANA AFTER HOURS)",
+     "artist": "NØX",
+     "aliases": [
+      "jnull",
+      "NOX"
+     ]
+    },
+    {
+     "no": 7,
+     "id": "ceaa3fc96a9aad3f7b99913d3b962466",
+     "title": "LINK//HEART (VANA AFTER HOURS)",
+     "artist": "NØX",
+     "aliases": [
+      "jnull",
+      "NOX"
+     ]
+    },
+    {
+     "no": 8,
+     "id": "8b4cdeeef286fa93b1afa09bf6ee9e96",
+     "title": "君と歩いた道 (The Road We Walked Together) (VANA AFTER HOURS)",
+     "artist": "NØX",
+     "aliases": [
+      "jnull",
+      "NOX"
+     ]
+    },
+    {
+     "no": 9,
+     "id": "502a6075734ffb2a05b0c08958812702",
+     "title": "Loaded Dice (VANA AFTER HOURS)",
+     "artist": "NØX",
+     "aliases": [
+      "jnull",
+      "NOX"
+     ]
+    },
+    {
+     "no": 10,
+     "id": "9dc2bb19be0b35d7d1bd7f200412247b",
+     "title": "A Different Tomorrow (VANA AFTER HOURS)",
+     "artist": "NØX",
+     "aliases": [
+      "jnull",
+      "NOX"
+     ]
+    },
+    {
+     "no": 11,
+     "id": "4feac13299337b562038de54ba97f811",
+     "title": "Beyond the Gold (VANA AFTER HOURS)",
+     "artist": "NØX",
+     "aliases": [
+      "jnull",
+      "NOX"
+     ]
+    },
+    {
+     "no": 12,
+     "id": "4245628ed3ddbdfe670c42cc2dc61e64",
+     "title": "EMPTY MIRROR (VANA AFTER HOURS)",
+     "artist": "NØX",
+     "aliases": [
+      "jnull",
+      "NOX"
+     ]
+    },
+    {
+     "no": 13,
+     "id": "8d7c039b92a4ec98e78d50bd92cc908d",
+     "title": "灯火 (EVERLIGHT) (VANA AFTER HOURS)",
+     "artist": "NØX",
+     "aliases": [
+      "jnull",
+      "NOX"
+     ]
+    },
+    {
+     "no": 14,
+     "id": "ee1fc0bc282b12c3ab856c543003e59b",
+     "title": "ROOTS (VANA AFTER HOURS)",
+     "artist": "JØ × NØX",
+     "aliases": [
+      "jnull",
+      "NOX",
+      "JØ × NØX — Roots (VANA AFTER HOURS) [Duo Voice Edit]"
      ]
     }
    ]

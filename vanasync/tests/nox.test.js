@@ -96,8 +96,9 @@ test("A Starlight to Remember is in Holiday Specials, once, with the id it alway
   assert.equal(holiday.group, "album");
   assert.equal(holiday.name, "Holiday Specials");
   assert.deepEqual(holiday.tracks.map(t => [t.no, t.title, t.artist]), [[1, "A Starlight to Remember", "J-NULL × NOX"]]);
-  // (0.17.1) the old Launcher Themes album is retired: no set of that name, and no A007 left over
-  assert.equal(catalog.sets.some(s => s.name === "Launcher Themes" || s.id === "A007" || "splitFrom" in s), false);
+  // (0.17.1) the old Launcher Themes album is retired: no set of that name. (0.18.0) A007 is a new album, Vana After Hours
+  assert.equal(catalog.sets.some(s => s.name === "Launcher Themes" || "splitFrom" in s), false);
+  assert.deepEqual(catalog.sets.filter(s => s.id === "A007").map(s => s.name), ["Vana After Hours"]);
   // the launcher's copy is still replaced by this record, so the song is listed once
   assert.equal(catalog.replacements.find(r => r.launcher === "starlight_a_starlight_to_remember").by, starlight);
 });

@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.18.0 — Vana After Hours (2026-12-25)
+
+J and NØX's VANA AFTER HOURS final album handoff (25 Dec). Report: `handoff/REPORT-0.18.0.md`.
+
+- **New album: Vana After Hours (A007), 14 songs, complete.** 01-13 by NØX, 14 ROOTS by JØ × NØX. It is in the
+  Library, in Playlist Mode and in Radio like every album, and its songs are marked NEW on a PC that already has
+  VanaSync. Radio is offered the album once, ticked; unticking it stays.
+- **Three of its songs are also optional Game Sync themes:** Beyond the Next Hill (VANA AFTER HOURS) for Ventures,
+  Just One More Cast (VANA AFTER HOURS) for Fishing and Plume de Chocobo (VANA AFTER HOURS) for Mount Music. Nothing
+  changes until you pick one. The bundled themes stay the defaults, and what starts each of them, their order and
+  their timers are as they were.
+- **The menus where you pick a theme list that slot's themes first.** Mount Music (on the Game Sync panel) shows the
+  recommended theme, the game's own mount music, the other mount themes, then the rest of the library. Fishing,
+  Ventures and Mount Music under More settings > Track assignments start with a group of that slot's themes. Every
+  track those menus offered before is still offered, once.
+- **ROOTS shows its own picture while it plays,** in Now Playing and in Windows Now Playing, from the album and from
+  Radio. The Library, the album and the other 13 songs show the album's cover. The picture is found by the song's
+  id (`app/art/A007/<id>.webp`), never by its title.
+- No earlier album, song, file, default or saved setting is changed. A007 is the next unused album id.
+- For whoever changes the catalog later: a track may carry `"alt": "fishing"`, `"venture"` or `"mount"` (an optional
+  theme for that Game Sync slot), and a track with a file `app/art/<set id>/<track id>.webp` shows that picture
+  while it plays. Both are described in `catalog.json`.
+
 ## 0.17.1 — Albums A001 to A006, square Resonance cover (2026-12-24)
 
 J and NØX's response to the 0.17.0 report (revision 1.2: final album numbering). Report: `handoff/REPORT-0.17.1.md`.

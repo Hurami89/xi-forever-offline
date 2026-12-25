@@ -65,6 +65,9 @@ function windowSizesOf(raw) {
 // A later renumbering needs a higher CATALOG_VERSION and its own map here.
 export const CATALOG_VERSION = 2;
 const ALBUM_MOVED = { A005: "A004", A006: "A005", A007: "A006" };
+// (0.18.0) A007 names a new album now, Vana After Hours. That is safe for this move: only settings without the mark are
+// moved, and those were saved before 0.17.1, when the only A007 there ever was is the unreleased 0.17.0's Holiday
+// Specials. Settings with the mark keep A007 as it is (tests/afterhours0180.test.js).
 
 // Settings from before the renumbering, with their album ids as the final ones. The four places that name an album:
 // Radio's ticked albums, the albums Radio was already offered, the Playlist Mode album, and an album's shuffled order.
@@ -553,6 +556,27 @@ export function battleTheme(prefs, kind, ctx = {}) {
 export function isRemoved(library, id) {
   const track = library?.tracks?.[id];
   return track?.removed === true || track?.unavailable === true;   // (0.5.0) or a launcher song the launcher no longer has
+}
+
+// (0.18.0, J and NØX's VANA AFTER HOURS handoff, 25 Dec) The themes of an activity slot, for that slot's menus: the
+// bundled default first (recommended), then the slot's other gameplay themes (catalog role "<slot>" or "<slot>-alt"),
+// then the album songs the catalog offers as an optional alternative ("alt": "<slot>"), by set and number. ids: the
+// playable ids the menu may offer. This only orders a menu: it assigns nothing and changes no default, trigger or
+// priority. A slot that is not an activity slot has no themes.
+export const THEME_SLOTS = ["fishing", "venture", "mount"];
+export function slotThemes(library, slot, ids, recommended = "") {
+  if (!THEME_SLOTS.includes(slot) || !Array.isArray(ids)) return [];
+  const tracks = library?.tracks ?? {};
+  const rank = id => {
+    const track = tracks[id];
+    if (!track || track.removed === true || track.unavailable === true) return -1;
+    if (id === recommended) return 0;
+    if (track.group === "gameplay" && (track.role === slot || track.role === slot + "-alt")) return 1;
+    return track.alt === slot ? 2 : -1;
+  };
+  return [...new Set(ids)].filter(id => rank(id) >= 0).sort((a, b) => rank(a) - rank(b)
+    || String(tracks[a].set ?? "").localeCompare(String(tracks[b].set ?? ""))
+    || (tracks[a].no || 0) - (tracks[b].no || 0) || a.localeCompare(b));
 }
 
 // (0.5.0, J's Launcher Collection handoff) a search over the library's titles, artists and albums: every word must match

@@ -72,8 +72,9 @@ def write_atomic(path, text):
 
 
 # (0.17.0, J's Collection Artwork handoff, 23 Dec) one cover per set: app/art/<set id>/cover.webp. It is the set's
-# picture and the picture of every one of its tracks (lists, now playing, Windows Now Playing). No track has its own
-# picture: an "art" key in catalog.json is ignored. Only these bundled files are ever shown or given to the OS.
+# picture and the picture of every one of its tracks (lists, now playing, Windows Now Playing). An "art" key in
+# catalog.json is ignored. Only these bundled files are ever shown or given to the OS. (0.18.0: one track has a
+# picture of its own, see TRACK_COVER_PATH below.)
 SET_ID = re.compile(r"[GAPL]\d{3}")
 COVER_PATH = re.compile(r"/art/([GAPL]\d{3})/cover\.webp")
 
@@ -89,6 +90,29 @@ def cover_file(set_id):
 def cover_url(set_id):
     """The address of a set's cover in the player, "" when it has none."""
     return "/art/" + set_id + "/cover.webp" if cover_file(set_id) else ""
+
+
+# (0.18.0, J and NØX's VANA AFTER HOURS handoff, 25 Dec) One exception, found by track id: a track shows its own picture
+# while it plays when the file app/art/<set id>/<track id>.webp exists (ROOTS (VANA AFTER HOURS)). The set's lists and
+# its other tracks keep the set's cover. Nothing in catalog.json names the picture, so neither a title nor an "art" key
+# can ever choose one, and a track without the file falls back to its set's cover, then to no picture.
+TRACK_COVER_PATH = re.compile(r"/art/([GAPL]\d{3})/([a-f0-9]{32})\.webp")
+# (0.18.0) the Game Sync slots an album song may be an optional alternative for (catalog.json: "alt")
+ALT_SLOTS = ("fishing", "venture", "mount")
+
+
+def track_cover_file(set_id, track_id):
+    """The file of a track's own picture, or None (bad ids, no file, or not a plain file)."""
+    if (not isinstance(set_id, str) or not SET_ID.fullmatch(set_id)
+            or not isinstance(track_id, str) or not ID.fullmatch(track_id)):
+        return None
+    path = APP / "art" / set_id / (track_id + ".webp")
+    return path if path.is_file() and not path.is_symlink() else None
+
+
+def track_cover_url(set_id, track_id):
+    """The address of a track's own picture in the player, "" when it has none."""
+    return "/art/" + set_id + "/" + track_id + ".webp" if track_cover_file(set_id, track_id) else ""
 
 
 def load_shared():
@@ -127,8 +151,14 @@ def load_shared():
                                    "album": sets[-1]["name"] if group in ("album", "podcast") else clean_text(entry.get("album")),
                                    "role": clean_text(track.get("role")) or ("listening" if group == "album" else "episode"
                                                                               if group == "podcast" else "")}
-            if cover:
-                tracks[track["id"]]["art"] = cover
+            # (0.18.0) the track's own picture when it has one, else its set's cover
+            own = track_cover_url(entry["id"], track["id"])
+            if own or cover:
+                tracks[track["id"]]["art"] = own or cover
+            # (0.18.0) an album song offered as an optional alternative for one Game Sync slot: the menus of that slot
+            # list it with the slot's own themes. It changes no default and no assignment.
+            if group == "album" and track.get("alt") in ALT_SLOTS:
+                tracks[track["id"]]["alt"] = track["alt"]
             # (0.9.0) a bonus track (sorted after the main tracks, never counted in the album's size); a battle theme's
             # mode, song and variant (0 = that mode's default, N = Alternative NN) for the assignment menus
             if track.get("bonus") is True:
@@ -1237,8 +1267,13 @@ class Handler(BaseHTTPRequestHandler):
             if media_type.startswith("image/") and not (APP / name).is_file():
                 return self.reply(404, {"error": "Artwork unavailable"})
             return self.reply(200, (APP / name).read_bytes(), media_type)
-        if match := COVER_PATH.fullmatch(path):       # (0.17.0) a set's cover, the only pictures the player serves
+        if match := COVER_PATH.fullmatch(path):       # (0.17.0) a set's cover
             cover = cover_file(match.group(1))
+            if cover is None:
+                return self.reply(404, {"error": "Artwork unavailable"})
+            return self.reply(200, cover.read_bytes(), "image/webp")
+        if match := TRACK_COVER_PATH.fullmatch(path):     # (0.18.0) a track's own picture; no other picture is served
+            cover = track_cover_file(match.group(1), match.group(2))
             if cover is None:
                 return self.reply(404, {"error": "Artwork unavailable"})
             return self.reply(200, cover.read_bytes(), "image/webp")
