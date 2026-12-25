@@ -12,6 +12,12 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • This is a test. It has run on one phone so far, a Pixel 8, so tell us on Discord how it runs on yours.
 • Thanks to the XI on Anything project, which the app is built on.
 
+### Hub characters on your PC
+• Characters > Play on another device has a new button, My Hub characters. Type the backup code your New 3DS or Android phone shows, and this PC opens the same Hub characters. It asks for the code once.
+• PLAY ON THE HUB starts the game on The Hub from your PC. You pick the character on the game's own screen, and it stays on The Hub when you stop.
+• Move home to this PC takes a character out of The Hub for good and puts it into your own world, with its gear, its progress and its squad mates. It first lists what stays behind, such as things waiting in the auction house or the delivery box, and it keeps the character's file in your backups folder.
+• A Hardcore character keeps its mode and its marks. A move cannot be taken back once it is done, so read the list before you say yes.
+
 ### Gathering
 • Gathering has skills now. Mining, logging, harvesting and excavation go from 0 to 100. Areas ask for a skill, more items join them as you improve, and tools only break when you find nothing. Characters you already play get a head start from their level. After AscensionXI's gathering, an idea from Kiko.
 • 14 more areas get gathering points with it, from Dangruf Wadi to Cape Teriggan.
