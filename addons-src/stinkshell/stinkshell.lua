@@ -1,5 +1,5 @@
 --[[
-stinkshell 3.1  (XI: Forever Offline, 2026-12-23)
+stinkshell 3.2  (XI: Forever Offline, 2026-12-24)
 One linkshell for every XI: Forever Offline world. Your screen name is your character's name (the first player to use a
 name keeps it; anyone else gets Name2). Off by default; it needs the internet and the launcher running, which carries
 the lines to chat.xiforever.com and back (launcher_stinkshell.py).
@@ -38,7 +38,8 @@ command.
 
 addon.name    = 'stinkshell';
 addon.author  = 'XI: Forever Offline';
-addon.version = '3.1';   -- (3.1, 2026-12-23, Darkroot) the ignore list takes website, app and Discord names
+addon.version = '3.2';   -- (3.2, 2026-12-24) the panel never reads a line as a printf format: a '%' in it could end the game
+                         -- (3.1, 2026-12-23, Darkroot) the ignore list takes website, app and Discord names
 addon.desc    = 'Equip the green Stinkshell pearl in LS1 or LS2 for public chat with Discord, the app and the web.';
 addon.link    = 'https://xiforever.com';
 
@@ -422,9 +423,26 @@ local function pushVars(list)
     return pushed;
 end
 
+-- (3.2, 2026-12-24) Ashita's Text and TextWrapped read their text as a printf format, and what the panel draws is what
+-- people typed: a '%' in a line ("100% sure", "%s") is then a conversion with nothing behind it, on which the C runtime can
+-- end the game (0xC0000409) for everyone who has the panel open. TextUnformatted never formats, and PushTextWrapPos(0)
+-- around it is what TextWrapped does (as xifo_ui.lua draws the Squads menu). A binding without them gets every '%' doubled,
+-- which prints one '%'.
+local function plain(text)
+    return (tostring(text or ''):gsub('%%', '%%%%'));
+end
+
 local function colored(rgba, text, wrap)
+    text = tostring(text or '');
     local n = pushColors({ { 'ImGuiCol_Text', rgba } });
-    if wrap and imgui.TextWrapped then imgui.TextWrapped(text) else imgui.Text(text) end
+    local canWrap = imgui.PushTextWrapPos ~= nil and imgui.PopTextWrapPos ~= nil;
+    if imgui.TextUnformatted and (not wrap or canWrap) then
+        if wrap then imgui.PushTextWrapPos(0); end
+        pcall(imgui.TextUnformatted, text);
+        if wrap then imgui.PopTextWrapPos(); end
+    else
+        pcall(wrap and imgui.TextWrapped or imgui.Text, plain(text));
+    end
     if n > 0 then imgui.PopStyleColor(n); end
 end
 

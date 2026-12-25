@@ -436,6 +436,9 @@ class PearlTests(unittest.TestCase):
         self.lua.execute("step()")
         self.assertEqual(list(self.lua.eval("printed").values()),
                          ["14 <discord: Kaza> first", "14 <website: Bob> web", "14 <mobile: Mog> phone"])
+        # (3.1) "Kaza" alone means the Discord visitor who just spoke, unless a character called Kaza is on the shell
+        self.room.touch(relay.keyhash("ignore"), "Kaza")
+        self.bridge.poll_once()
         self.lua.execute(r"""
             equip(1,0); equip(2,9); step()
             assert(not send(5,'private')); assert(send(27,'second'))
@@ -542,8 +545,17 @@ class AddonTests(unittest.TestCase):
             local function nop() return false end
             local im = setmetatable({}, { __index = function() return nop end })
             im.Begin = function() return true end
-            im.Text = function(t) drawn[#drawn+1] = t end
+            -- (3.2) the game's Text and TextWrapped read their text as a printf format: a '%' that a format would read
+            -- ends the game there, so here it fails the test. What the panel draws must come through TextUnformatted.
+            im.Text = function(t)
+                if (t:gsub('%%%%', '')):find('%%') then error('drawn through a printf format: ' .. t) end
+                drawn[#drawn+1] = t
+            end
             im.TextWrapped = im.Text
+            im.TextUnformatted = function(t) drawn[#drawn+1] = t end
+            wraps = { pushed = 0, popped = 0 }
+            im.PushTextWrapPos = function() wraps.pushed = wraps.pushed + 1 end
+            im.PopTextWrapPos = function() wraps.popped = wraps.popped + 1 end
             im.InputText = function(label, buf) return false end
             package.preload['imgui'] = function() return im end
             print = function(s) printed[#printed+1] = (s:gsub('\\30.', '')) end
@@ -572,6 +584,15 @@ class AddonTests(unittest.TestCase):
         self.assertIn("Members", drawn)
         self.assertIn("2 online", drawn)
         self.assertNotIn("sa", drawn)                                     # a half-written line waits
+        # (3.2) a '%' in what people typed is drawn as typed, never read as a printf format (it could end the game)
+        with open(folder + "in.txt", "a") as f:
+            f.write("5|say|Hurami2|100% sure %s %n|0\n6|say|Hurami2|drop rate 5%|0\n")
+        lua.execute("drawn = {}; step()")
+        drawn = list(lua.eval("drawn").values())
+        self.assertIn("100% sure %s %n", drawn)
+        self.assertIn("drop rate 5%", drawn)
+        self.assertEqual(lua.eval("wraps.pushed"), lua.eval("wraps.popped"), "every wrap position pushed is popped")
+        self.assertGreater(lua.eval("wraps.pushed"), 0, "chat lines still wrap at the panel's edge")
         with open(folder + "out.txt") as f:
             self.assertEqual(f.read(), "keep|Hurami|\n")
         lua.execute("""
