@@ -4,6 +4,14 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 
 ## Next update
 
+### XI: Forever Offline on Android (test)
+• XIFO Hub is the game itself on an Android phone or tablet. It plays on The Hub with touch controls or a controller, and needs no PC and no account. It is not the XIFO companion app.
+• Download it from the Android guide on the website (Downloads > Android test). The guide has the install steps and what the phone needs: a 64-bit ARM processor, Vulkan, Android 10 or newer and about 15 GB free.
+• Make a character on the phone, or bring one from your PC with Characters > Play on 3DS... Its code works on a phone too. Start with a character you can afford to lose.
+• The Squads menu with its Orders bar, Gambits and the Trove come along as add-ons: This phone > Add-ons > Get the add-on files.
+• This is a test. It has run on one phone so far, a Pixel 8, so tell us on Discord how it runs on yours.
+• Thanks to the XI on Anything project, which the app is built on.
+
 ### Gathering
 • Gathering has skills now. Mining, logging, harvesting and excavation go from 0 to 100. Areas ask for a skill, more items join them as you improve, and tools only break when you find nothing. Characters you already play get a head start from their level. After AscensionXI's gathering, an idea from Kiko.
 • 14 more areas get gathering points with it, from Dangruf Wadi to Cape Teriggan.
