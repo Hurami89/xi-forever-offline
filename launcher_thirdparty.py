@@ -500,6 +500,29 @@ def _get(url, timeout=60):
         return response.read()
 
 
+class StoppedEarly(ConnectionError):
+    """The connection closed before the whole file had arrived."""
+
+
+def _promised_size(response):
+    """How many bytes the server said this answer holds (Content-Length), or None when it did not say."""
+    try:
+        value = (getattr(response, "headers", None) or {}).get("Content-Length")
+        return int(value) if value is not None else None
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _stopped_early(received, promised):
+    # (2026-12-24, Angus C: "mariadb-11.4.14-winx64.zip does not match"; the second try was fine) a connection that
+    # closes in the middle of a file is not reported by Python's reader: it hands over what arrived and then says
+    # "no more", exactly as at the real end. The short file then failed its checksum and was deleted, and the player
+    # read that the download "does not match" when it had only stopped. The count is checked here instead.
+    if promised is not None and received < promised:
+        return StoppedEarly(f"the download stopped early: {received / 2**20:.0f} of {promised / 2**20:.0f} MB arrived")
+    return None
+
+
 def stream_to_file(url, path, sha256=None, mismatch="The download does not match its published checksum - not installed.",
                    chunk=1 << 20, timeout=600, progress=None):
     """Saves a download to disk a piece at a time (never the whole file in memory: the server zip is hundreds of MB),
@@ -512,18 +535,22 @@ def stream_to_file(url, path, sha256=None, mismatch="The download does not match
     received = 0
     try:
         with _open_url(url, timeout) as response, open(part, "wb") as handle:
+            promised = _promised_size(response)
             while True:
                 block = response.read(chunk)
                 if not block:
                     break
                 handle.write(block)
                 digest.update(block)
+                received += len(block)
                 if progress is not None:
-                    received += len(block)
                     try:
                         progress(received)
                     except Exception:
                         pass  # A display problem must never break a download or trigger a retry.
+        short = _stopped_early(received, promised)
+        if short:
+            raise short
         actual = digest.hexdigest()
         if sha256 and actual != sha256.lower():
             raise RuntimeError(mismatch)
@@ -692,6 +719,26 @@ def download(item, kit, found, fetch=_get):
         handle.write(data)
     found["sha256_actual"] = actual
     return path
+
+
+DOWNLOAD_TRIES = 3
+
+
+def _download_with_tries(item, kit, found, fetch=_get, log=print):
+    """download(), started again when its connection dropped in the middle (the server files are 400 MB; setup used
+    to stop there). A file that fails its checksum, a server that answers no and a stand-in fetch get one try."""
+    import http.client
+    if fetch is not _get:
+        return download(item, kit, found, fetch)
+    for attempt in range(1, DOWNLOAD_TRIES + 1):
+        try:
+            return download(item, kit, found, fetch)
+        except (StoppedEarly, http.client.HTTPException, ConnectionError, TimeoutError) as problem:
+            if attempt == DOWNLOAD_TRIES:
+                raise
+            why = str(problem) if isinstance(problem, StoppedEarly) else type(problem).__name__
+            log(f"{item['name']}: the download stopped ({why}); trying again ({attempt + 1} of {DOWNLOAD_TRIES})...")
+            time.sleep(RESUME_PAUSE)
 
 
 # ----- putting the files in place -----
@@ -871,6 +918,34 @@ def pull_model(model, log=print, popen=None, only_missing=False):
     log(f"AI model {model} is ready.")
 
 
+RESUME_TRIES = 4                                # how often one download_file call asks for the rest of a stopped download
+RESUME_PAUSE = 3                                # seconds before it asks
+
+
+def _download_part(url, part, name, log, chunk):
+    """One connection's worth of a download into `part`, carrying on from what is already there. Raises StoppedEarly
+    (the part is kept) when the connection closes before the size the server promised."""
+    have = os.path.getsize(part) if os.path.exists(part) else 0
+    with _open_url(url, 60, {"Range": f"bytes={have}-"} if have else None) as response:
+        if have and getattr(response, "status", 200) != 206:
+            have = 0
+        promised = _promised_size(response)
+        total = have + (promised or 0)
+        mark, done = 0, have
+        with open(part, "ab" if have else "wb") as handle:
+            while True:
+                data = response.read(chunk)
+                if not data:
+                    break
+                handle.write(data)
+                done += len(data)
+                if total and done * 10 // total > mark:
+                    mark = done * 10 // total
+                    log(f"   {name}: {done * 100 // total}% of {total / 2**20:.0f} MB")
+    if promised is not None and done - have < promised:
+        raise StoppedEarly(f"the download stopped early: {done / 2**20:.0f} of {total / 2**20:.0f} MB arrived")
+
+
 def download_file(url, path, log=print, sha256=None, sha512=None, fetch=None, chunk=1 << 20):
     """A big download straight to disk (resumed if it stopped: <name>.part), then checked against its published
     checksum; a file that doesn't match is deleted. With a test `fetch` the data comes from it instead."""
@@ -879,23 +954,23 @@ def download_file(url, path, log=print, sha256=None, sha512=None, fetch=None, ch
         with open(path, "wb") as handle:
             handle.write(fetch(url, timeout=1800))
     elif not os.path.exists(path):
+        import http.client
+        import ssl
         part = path + ".part"
-        have = os.path.getsize(part) if os.path.exists(part) else 0
-        with _open_url(url, 60, {"Range": f"bytes={have}-"} if have else None) as response:
-            if have and getattr(response, "status", 200) != 206:
-                have = 0
-            total = have + int(response.headers.get("Content-Length") or 0)
-            mark, done = 0, have
-            with open(part, "ab" if have else "wb") as handle:
-                while True:
-                    data = response.read(chunk)
-                    if not data:
-                        break
-                    handle.write(data)
-                    done += len(data)
-                    if total and done * 10 // total > mark:
-                        mark = done * 10 // total
-                        log(f"   {os.path.basename(path)}: {done * 100 // total}% of {total / 2**20:.0f} MB")
+        for attempt in range(1, RESUME_TRIES + 1):
+            before = os.path.getsize(part) if os.path.exists(part) else 0
+            try:
+                _download_part(url, part, os.path.basename(path), log, chunk)
+                break
+            except (StoppedEarly, http.client.HTTPException, ConnectionError, TimeoutError, ssl.SSLError) as problem:
+                after = os.path.getsize(part) if os.path.exists(part) else 0
+                if attempt == RESUME_TRIES or after <= before:
+                    if isinstance(problem, OSError):
+                        raise                               # the part stays: the next try carries on from it
+                    raise StoppedEarly(f"the download stopped part-way ({type(problem).__name__})") from problem
+                log(f"   The download stopped at {after / 2**20:.0f} MB; carrying on from there "
+                    f"({attempt + 1} of {RESUME_TRIES})...")
+                time.sleep(RESUME_PAUSE)
         os.replace(part, path)
     for want, algo in ((sha256, hashlib.sha256), (sha512, hashlib.sha512)):
         if want:
@@ -1208,7 +1283,7 @@ def _install(item, kit, ashita, fetch, log, server, run, started, remove_old=Tru
                              "from": found["url"], "at": time.strftime("%Y-%m-%d %H:%M")}
         _save_state(kit, state)
         return found["version"]
-    path = download(item, kit, found, fetch)
+    path = _download_with_tries(item, kit, found, fetch, log)
     if not found.get("sha256") and not found.get("local"):
         log(f"{item['name']}: the author publishes no checksum for this file, so it could not be checked against one. "
             f"Its SHA-256 ({(found.get('sha256_actual') or '')[:16]}...) is saved in thirdparty-installed.json.")

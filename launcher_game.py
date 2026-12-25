@@ -798,6 +798,49 @@ class DownloadInterrupted(RuntimeError):
     """A short transfer or an unusable resume response. The caller can retry this file."""
 
 
+# (2026-12-24, Scarlet, Steam Deck: "Could not update the game: <urlopen error [Errno -2] Name or service not known>",
+# twice) a connection that drops for a moment in a long download stops the transfer; the request for the rest of the
+# file came straight after it, while the connection was still down, failed at once and ended the whole update. PLAY
+# again meant checking every game file again first. A request that did not reach the server now waits and is sent
+# again, a few times, before it counts as failed.
+OPEN_WAITS = (3, 10, 20, 30)                   # seconds before the 2nd, 3rd, 4th and 5th try
+
+
+def _why_no_connection(problem):
+    """Why a request did not get through, in plain words. Never the address or the error's own text: a release link
+    carries a signed query."""
+    import socket
+    reason = getattr(problem, "reason", problem)
+    if isinstance(reason, socket.gaierror):
+        return "the address could not be looked up"
+    if isinstance(reason, (TimeoutError, socket.timeout)):
+        return "no answer in time"
+    if isinstance(reason, ConnectionError):
+        return "the connection was refused or dropped"
+    return type(reason).__name__ if isinstance(reason, BaseException) else "no connection"
+
+
+def open_patiently(request, context=None, log=print, timeout=60, waits=None, sleep=None):
+    """urlopen for a download. An answer from the server is final whatever it says (a 404 or a 416 means something to
+    the caller). A request that did not get through - no network for a moment, the address not found, no answer - is
+    sent again after each wait in `waits`; after the last one the problem is raised as it came. A certificate that is
+    refused is not a dropped connection and is raised at once."""
+    import ssl
+    import urllib.error
+    waits = OPEN_WAITS if waits is None else tuple(waits)
+    for number, wait in enumerate(tuple(waits) + (None,), 1):
+        try:
+            return urllib.request.urlopen(request, timeout=timeout, context=context)
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, ConnectionError, TimeoutError) as problem:
+            if wait is None or isinstance(getattr(problem, "reason", None), ssl.SSLCertVerificationError):
+                raise
+            log(f"   No connection ({_why_no_connection(problem)}). Trying again in {wait} seconds "
+                f"({number} of {len(waits)})...")
+            (sleep or time.sleep)(wait)
+
+
 def download_to(url, path, log=print, context=None, chunk=1 << 20):
     """Streams a big file to disk; a stopped download carries on from where it was (<name>.part)."""
     import http.client
@@ -811,7 +854,7 @@ def download_to(url, path, log=print, context=None, chunk=1 << 20):
     if have:
         request.add_header("Range", f"bytes={have}-")
     try:
-        response = urllib.request.urlopen(request, timeout=60, context=context)
+        response = open_patiently(request, context=context, log=log)
     except urllib.error.HTTPError as problem:
         if not have or problem.code != 416:
             raise
