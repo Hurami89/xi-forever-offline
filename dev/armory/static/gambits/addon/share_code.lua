@@ -27,6 +27,7 @@ C.PREFIX = 'GS'
 C.VERSION = 14      -- the newest format this file writes and reads (it reads 1-13 too); the format is ONE character after GS: 1-9 a digit, 10 "A", 11 "B", 12 "C", 13 "D", 14 "E" (C.wire); 14 (2026-12-17, Gambits 0.4.61): as 12, written only for a set with The main tank is not on this monster; 13 (2026-12-14, alliances, Gambits 0.4.50): as 12, written only for a set with My hate below N% of the tank's, so an older Gambits says "update"; 12 (2026-12-14, alliances): the wide fields, after the start set (upstream's v0.4.29 took 11 for the start set: the alliance branch's 11 and 12 before it are 12 and 13 now; 10 and 11 of the alliance branch before v0.4.27, then written GS01 / GS02, became 11 and 12 there, as upstream's gear sets took 10); 11 (2026-12-15, written "B": a rule's gear set for the start of a cast, r.gss; only a set that has one is written so); 10 (2026-12-14, written "A" in the code: the format is one character): gear sets by name, on rules and for Fighting / Idle / Resting, never their pieces; 9 (2026-12-14): conditions about Its pet, the role Healer as a filter; 8 (2026-12-13): the conditions My hate, Enemy name and Enemy move; 7 (2026-12-12): Sneak + Trick Attack with a weapon skill; 6 (2026-12-12): the newer action kinds; 4 (2026-12-05): Also out of combat; 5 (2026-12-08): Refresh early
 C.MAX_CODE = 6000   -- characters of one code (32 of the longest rules are far below this)
 C.MAX_RULES = 32
+C.MAX_TEXT  = 160  -- characters of one name in the code (2026-12-26: 48 was too short for three long effect names)
 
 -- (format 2, 2026-11-27: F22 / F10 / F18) each rule also carries one bit "more": when set, conditions 3 and 4 with their
 -- values (tokens), the subject of each of the four conditions (2 bits: 0 the rule's target, 1 self, 2 its enemy) and Wake to
@@ -553,6 +554,12 @@ function C.encode(d)
         poolAdd(gear[mode])
     end
 
+    for _, s in ipairs(pool) do
+        if #s > C.MAX_TEXT then
+            return nil, 'a name in the Rule Set is too long for a code'
+        end
+    end
+
     local w = writer()
     w.bits(5, JOB_IX[d.job] - 1)
     w.text(d.name or '')
@@ -793,7 +800,7 @@ function C.decode(text)
 
         local pool = {}
         for i = 1, poolSize do
-            pool[i] = r.text(48)
+            pool[i] = r.text(C.MAX_TEXT)
         end
 
         local function token()
