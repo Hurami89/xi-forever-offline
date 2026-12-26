@@ -2993,6 +2993,11 @@ function M.open_set(num, copy)
         if copy then
             d.num, d.rev, d.id, d.flags, d.readonly = 0, nil, nil, 'o', false
             d.name = string.sub('Copy of ' .. d.name, 1, M.NAME_MAX)
+            -- (2026-12-26) and its gear sets for in a fight, out of a fight and resting: put on the copy once it is saved (as Import)
+            local modes = S.gear and S.gear.modes[num] or nil
+            if modes ~= nil and (modes.fight or modes.idle or modes.rest) then
+                d.gearWant = { fight = modes.fight, idle = modes.idle, rest = modes.rest }
+            end
         end
 
         -- (0.4.58h, review) the set as read is newer than the list held: the list's entry takes its revision and id, so a
@@ -3024,16 +3029,38 @@ function M.open_set(num, copy)
         end
     end
 
+    -- (2026-12-26) a copy waits for the set's gear modes when they are not known yet; a server that cannot say: without them
+    local function show(hdr, texts, held)
+        if not copy or not M.gear_ready() or (S.gear and S.gear.modes[num]) then
+            return install(hdr, texts, held)
+        end
+
+        S.gear = S.gear or { jobs = {}, modes = {} }
+        read_request({ 'gmode', tostring(num) }, function(items)
+            local ok, why = M.gear_modes_take(num, items)
+            if ok == false then
+                return ok, why
+            end
+
+            install(hdr, texts, held)
+        end, function()
+            install(hdr, texts, held)
+            if S.draft ~= nil and S.draft.num == 0 then
+                say('Copied into a new, unsaved Rule Set, without its gear for in a fight, out of a fight and resting: it could not be read.', 'warn')
+            end
+        end)
+    end
+
     local hit = S.setCache[num]
     if hit and listed and listed.rev ~= nil and hit.hdr.rev == listed.rev and hit.hdr.id == listed.id then
-        install(hit.hdr, hit.texts, hit.held)
+        show(hit.hdr, hit.texts, hit.held)
         return
     end
 
     S.progress = 'Loading Rule Set ' .. num .. '...'
     fetch_set(num, function(hdr, texts, held)
         S.setCache[num] = { hdr = hdr, texts = texts, held = held }
-        install(hdr, texts, held)
+        show(hdr, texts, held)
     end, function(why)
         S.progress = nil
         say('Could not load the Rule Set: ' .. why, false)
@@ -4581,6 +4608,15 @@ local function shareable_texts(d)
     return texts
 end
 
+-- (2026-12-26) the gear sets of a saved set's modes are not known yet (false once the server could not say)
+function M.gear_waits(d)
+    if d == nil or (d.num or 0) <= 0 or d.stockView or not M.gear_ready() then
+        return false
+    end
+
+    return not (S.gear and (S.gear.modes[d.num] or (S.gear.modeFailed or {})[d.num]))
+end
+
 -- a Rule Set (the editor's draft) -> its share code, or nil + why
 function M.export_code(d)
     local texts, why = shareable_texts(d)
@@ -4599,6 +4635,12 @@ function M.export_code(d)
     end
 
     -- (0.4.42) with the names of its gear sets for Fighting, Idle and Resting (a saved set's, else the ones a code brought)
+    -- (2026-12-26) not read yet: asked for now, and the code waits; before, it was made without them
+    if M.gear_waits(d) then
+        M.gear_modes(d.num)
+        return nil, 'the gear sets of this Rule Set are still being read, try again in a moment'
+    end
+
     local gear = (S.gear and (d.num or 0) > 0 and S.gear.modes[d.num]) or d.gearWant
     return SC.encode({ job = d.job, name = d.name, rules = rows, gear = gear })
 end
@@ -4895,7 +4937,14 @@ local function saved(d, snap, num, rev, id)
     d.num, d.rev, d.id, d.flags = num, rev, id, 'o'
     d.dirty = not same_list(encodings(d.rules), snap.rules) or d.name ~= snap.name
     if not d.dirty then
-        M.delete_draft_file()
+        -- (2026-12-26) a kept unsaved draft of ANOTHER set stays (and is written back: a failed Save may have put this one in its
+        -- file); before, any Save threw it away
+        local kept = S.restorable
+        if kept ~= nil and kept ~= d and not ((kept.num or 0) > 0 and kept.num == num and (kept.id == nil or kept.id == id)) then
+            M.save_draft_file(kept)
+        else
+            M.delete_draft_file()
+        end
     end
 
     -- (0.3.4) every mate that is out and has this set chosen keeps running the rules of its last call: remembered here
@@ -5869,7 +5918,10 @@ function M.gear_modes(num)
         S.gear.modeAsked = { num = num, at = now() }
         read_request({ 'gmode', tostring(num) }, function(items)
             return M.gear_modes_take(num, items)
-        end, function() end, nil, true)
+        end, function()
+            S.gear.modeFailed = S.gear.modeFailed or {}
+            S.gear.modeFailed[num] = true
+        end, nil, true)
     end
 
     return known
@@ -6656,10 +6708,11 @@ local function draft_path()
     return root and (root .. 'squad_draft.lua') or nil
 end
 
-function M.save_draft_file()
+function M.save_draft_file(which)
     local path = draft_path()
-    if path and api.writefile and S.draft then
-        api.writefile(path, S.draft, 'GambitsV2: a Squad Rule Set that was not saved on the server yet.')
+    local draft = which or S.draft
+    if path and api.writefile and draft then
+        api.writefile(path, draft, 'GambitsV2: a Squad Rule Set that was not saved on the server yet.')
     end
 end
 
@@ -8356,7 +8409,7 @@ function M.draw_set_gear(d, readonly)
                     end
                 end
 
-                g.TextDisabled('Gear from the code (' .. table.concat(parts, ', ') .. '): set when you save the Rule Set.')
+                g.TextDisabled((d.imported and 'Gear from the code (' or 'Gear from the copied set (') .. table.concat(parts, ', ') .. '): set when you save the Rule Set.')
             else
                 g.TextDisabled('Gear in a fight, out of a fight and resting: save the Rule Set first.')
             end
@@ -11704,7 +11757,9 @@ end
 function M.code_for_draft(d)
     S.io = S.io or {}
     local key = d and table.concat({ tostring(d.job), tostring(d.name), table.concat(encodings(d.rules or {}), ';') }, '|') or ''
-    if S.io.codeKey ~= key then
+    local gear = d and (S.gear and S.gear.modes[d.num or 0] or d.gearWant) or {}
+    key = key .. '|' .. table.concat({ gear.fight or '-', gear.idle or '-', gear.rest or '-' }, '|')
+    if S.io.codeKey ~= key or M.gear_waits(d) then
         S.io.codeKey = key
         S.io.code, S.io.codeWhy = M.export_code(d)
     end
