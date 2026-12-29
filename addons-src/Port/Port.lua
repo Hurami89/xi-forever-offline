@@ -10,9 +10,9 @@
 * server's frames (port/fpx.lua), keeps the last validated snapshot in
 * the model, re-syncs automatically after login, load and zone changes,
 * loads the generated destination catalog, keeps per-character settings,
-* and shows a window with the destination tabs. Travel: the Teleport
-* button -> travel.go() is the only place a GO request is ever queued (one
-* trip at a time, never retried automatically).
+* and shows a window with the destination tabs. All travel goes through
+* travel.go(): the Teleport button and /port go <name...>. One trip at a
+* time, never retried automatically.
 *
 * Never load this together with the old FFXIPort addon: both answer to /port.
 --]]
@@ -90,7 +90,7 @@ local function bad(text, category)  chatlog.emit(category or 'explicit', 'bad', 
 local function note(text, category) chatlog.emit(category or 'explicit', 'note', text); end
 
 local function usage()
-    out('Usage: /port [open|close|hp|sg|sp|rp|fav|map|sync|status] | /port button [row|separate|hide] | /port catalog [hp|sg|sp|rp|find <text>] | /port raw [on|off] | /port chat [quiet|normal|debug|trace on|off]   (alias /ffxiport)');
+    out('Usage: /port [open|close|hp|sg|sp|rp|fav|map|sync|status] | /port go <name...> [gil|cp|is] [force] | /port button [row|separate|hide] | /port catalog [hp|sg|sp|rp|find <text>] | /port raw [on|off] | /port chat [quiet|normal|debug|trace on|off]   (alias /ffxiport)');
 end
 
 -----------------------------------------------------------------------------
@@ -213,6 +213,160 @@ local function printCatalog(sub, rest)
         for i = 1, math.min(#ns.unresolved, 10) do
             note('  ' .. ns.unresolved[i]);
         end
+    end
+end
+
+-----------------------------------------------------------------------------
+-- Travel by command (/port go <name...>)
+-----------------------------------------------------------------------------
+
+-- /port go <name...> [gil|cp|is] [force]: travel by destination name. The name
+-- is matched against the window row names exactly as displayed
+-- (rows.displayName: Home Point suffix letters and the Gate Crystal prefix
+-- included), normalized. An exact normalized match wins outright, so every
+-- displayed name is selectable even when it sits inside a longer name
+-- (the Survival Guide "Norg" inside "Norg #1"). Otherwise the match must be
+-- unique, or the command refuses and lists the best candidates.
+-- Without force, a unique match arms for 2s: "Port to X [Category], paying
+-- <method>" and repeating the same destination and effective method within
+-- 2s travels. Any confirming or force press spends the arm, accepted or not.
+-- Payment defaults to the saved per-tab method (travel.method), exactly like
+-- the Teleport button; a typed method overrides it for that one trip and is
+-- validated against the tab before anything is armed. The trip itself goes
+-- through travel.go, the button's only send path; its refusals are printed
+-- here because travel.go returns them rather than reporting them.
+local GO_METHODS  = { gil = true, cp = true, is = true };
+local goPending   = nil; -- { key = 'tab:id:method', expires = protocol.now() deadline }; session-only
+
+local function commandGo(args) -- args[1] = '/port', args[2] = 'go', words from 3
+    local words = {};
+
+    for i = 3, #args do
+        words[#words + 1] = args[i];
+    end
+
+    -- Peel at most one force and one method word, trailing, in any order.
+    local force, method = false, nil;
+
+    while #words > 0 do
+        local last = string.lower(words[#words]);
+
+        if last == 'force' and not force then
+            force = true;
+        elseif GO_METHODS[last] and method == nil then
+            method = last;
+        else
+            break;
+        end
+
+        words[#words] = nil;
+    end
+
+    local name = table.concat(words, ' ');
+    local q    = catalog.normalize(name);
+
+    if q == '' then
+        usage();
+        return;
+    end
+
+    local loaded, err = catalog.loaded();
+
+    if not loaded then
+        bad('Catalog not loaded: ' .. tostring(err));
+        return;
+    end
+
+    local exact, hits, seq = nil, {}, 0;
+
+    for _, tab in ipairs(catalog.tabs()) do
+        for _, row in ipairs(catalog.rows(tab)) do
+            seq = seq + 1;
+
+            local text = rows.displayName(row);
+            local key  = catalog.normalize(text);
+
+            if key == q then
+                exact = { tab = tab, id = row.id, text = text };
+            elseif string.find(key, q, 1, true) ~= nil then
+                local tier = (string.sub(key, 1, #q) == q) and 1 or 2;
+                hits[#hits + 1] = { tab = tab, id = row.id, text = text, tier = tier, seq = seq };
+            end
+        end
+    end
+
+    local hit = exact;
+
+    if hit == nil then
+        if #hits == 0 then
+            bad(string.format('No destinations match \'%s\'. Try /port catalog find %s for a broader search.', name, name));
+            return;
+        end
+
+        if #hits > 1 then
+            table.sort(hits, function (a, b)
+                if a.tier ~= b.tier then
+                    return a.tier < b.tier;
+                end
+
+                return a.seq < b.seq;
+            end);
+
+            local parts = {};
+
+            for i = 1, math.min(#hits, 8) do
+                parts[#parts + 1] = string.format('"%s"', hits[i].text);
+            end
+
+            if #hits > 8 then
+                parts[#parts + 1] = string.format('(+%d more)', #hits - 8);
+            end
+
+            bad(string.format('\'%s\' matches %d: %s -- be more specific.', name, #hits, table.concat(parts, ', ')));
+            return;
+        end
+
+        hit = hits[1];
+    end
+
+    -- Resolve the effective method: typed override (validated here, before
+    -- anything is armed) or the saved per-tab default, like the button.
+    local methods = travel.methodsFor(hit.tab) or {};
+
+    if method ~= nil then
+        local allowed = false;
+
+        for _, m in ipairs(methods) do
+            if m == method then
+                allowed = true;
+            end
+        end
+
+        if not allowed then
+            bad(string.format('%s is not available for %s -- use %s.', method, TAB_NAMES[hit.tab], table.concat(methods, ' or ')));
+            return;
+        end
+    else
+        method = travel.method(hit.tab);
+    end
+
+    local key = hit.tab .. ':' .. tostring(hit.id) .. ':' .. method;
+    local now = protocol.now();
+
+    if not force then
+        if goPending == nil or goPending.key ~= key or now > goPending.expires then
+            goPending = { key = key, expires = now + 2000 };
+            out(string.format('Port to %s [%s], paying %s -- repeat within 2s to confirm.', hit.text, rows.CATEGORY_LABEL[hit.tab], method));
+            return;
+        end
+    end
+
+    goPending = nil;
+
+    local sent, why = travel.go(hit.tab, hit.id, method);
+
+    if not sent then
+        bad(tostring(why));
     end
 end
 
@@ -767,6 +921,8 @@ ashita.events.register('command', 'port_command', function (e)
         out('Raw frame echo: ' .. (app.raw and 'on' or 'off'));
     elseif sub == 'chat' then
         chatlog.explicit(chatCommand, string.lower(args[3] or ''), string.lower(args[4] or ''));
+    elseif sub == 'go' then
+        commandGo(args);
     else
         usage();
     end
@@ -781,6 +937,7 @@ end);
 local function newSession(reason)
     uncataloguedReported = false; -- 1.1.0: report again for the next character
     travel.reset();          -- cancels an unsent trip, new generation (5B)
+    goPending = nil;         -- a command confirm armed before logout/character change must not fire after it
     protocol.reset();
     model.clear();
     syncctl.resetSession();
