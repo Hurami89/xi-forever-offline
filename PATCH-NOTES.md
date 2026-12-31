@@ -48,14 +48,6 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • Blitzball surfaces on the Crystal Boy. Run a six-a-side team through league seasons and cups, scout free agents, learn techniques by marking rivals, or take a team of Vana'diel's heroes into the water. It is the Blitz Recollection, Bluffnix's reward for The Gobbiebag Part VIII. If you finished that part earlier, check your delivery box.
 • Three hours of Blitzball pay 40,000 gil, a Page from the Dragon Chronicles, an Anniversary Ring and another 1% experience under Signet at your next log in.
 
-### Squadmates
-• Plan > Support: choose when healers cure the tank, by the tank's jobs and the healer's job, and whether it gets Regen. It follows the tank the monster is really on, so an off tank that takes over gets the cures. Thanks blitz.
-• The same page has two songs for each Bard and two rolls for each Corsair of a party. They stay when you replace the mate, and two Bards in one party can change songs with Swap.
-• New in Gambits for this: the target Active tank, the condition Plan, and the actions Songs from the plan and Rolls from the plan. Without such a rule nothing changes.
-• Gambits conditions can ask for a main job or a support job, one or several.
-• Squad mages choose the sleeping spot that catches the most adds with Sleepga and Horde Lullaby, and leave the fight alone.
-• A squad Geomancer's luopan reaches the party as far as her other area spells.
-
 ### PS2 menu
 • An old question left on the screen no longer undoes what you did after it, and it waits while a cutscene plays.
 • Applying Gambits checks that the squad mate still has the same job, and your own Gambits show the set you really use.
@@ -80,6 +72,18 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • A puller that gets stuck on its way back no longer sends the whole camp after a monster far away.
 • Gambits: "Use in turn" on an enemy item, such as Terroanima, now keeps its wait for the whole party or alliance.
 • Corsairs: Quick Draw is a menu, so pick a shot by name, such as Fire Shot. The Gambits lists only offer the shots now. A saved rule with Quick Draw is skipped until you change it.
+• Plan > Support: choose when healers cure the tank, by the tank's jobs and the healer's job, and whether it gets Regen. It follows the tank the monster is really on, so an off tank that takes over gets the cures. Thanks blitz.
+• The same page has two songs for each Bard and two rolls for each Corsair of a party. They stay when you replace the mate, and two Bards in one party can change songs with Swap. For now a song or roll goes to the whole party; use a normal rule with a role as its target to split them.
+• New in Gambits for this: the target Active tank, the condition Plan, and the actions Songs from the plan and Rolls from the plan. Without such a rule nothing changes.
+• Gambits conditions can ask for a main job or a support job, one or several.
+• Squad mages choose the sleeping spot that catches the most adds with Sleepga and Horde Lullaby, and leave the fight alone.
+• A squad Geomancer's luopan reaches the party as far as her other area spells.
+• Gambits: the editor no longer hides conditions and actions when the server answers slowly right after login, and Refresh asks for everything again.
+• Camp: a Summoner, Beastmaster or Puppetmaster can pull with the pet, and the tank can turn the monster away from the party. Both are choices.
+• Mates can run from big area moves and spells such as Meteor, at the distance you choose, and Stand back goes up to 25 and 30 yalms.
+• Gear sets: tick Use the matching elemental staff and the mate wears the staff of the spell's element, for songs and cures too. A Blood Pact rule can name a gear set.
+• Gambits: copy one rule and paste it in another set or job, Best Threnody, a skillchain partner you choose, and conditions about a role or a named member.
+• Food can be set for each job, and a new job starts with the default Range, Attack, Position and Rest.
 
 ### More fixes
 • StinkShell shows each line once, also when two launchers are open.

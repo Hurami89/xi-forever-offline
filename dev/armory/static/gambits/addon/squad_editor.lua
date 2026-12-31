@@ -7929,6 +7929,8 @@ M.SUBJECT_HELP = {
     MAINTANK   = 'True while no main tank fights your enemy, or when this member is the main tank. On a hate rule (Provoke, Flash) it leaves '
         .. 'the main tank\'s monster to the main tank.',
     MAINTANK_YOU = ' You count when your role is Tank.', -- (0.4.64; server cap tankyou1)
+    PLAN       = 'What Plan > Support in the Squads menu says about the active tank. HP: below the plan\'s number for this healer, or below '
+        .. 'the number here when the plan has none. Regen: true when the plan\'s row for that tank says Regen.',
     KILLORDER  = 'The enemy is the first of the kill order (/p kill <t>). False while there is no kill order.',
     FOUGHT     = 'Nobody of your party or alliance fights this monster now (nobody is engaged on it, no damage spell or weapon '
         .. 'skill is on its way to it) and it is not the kill target. The Stock sleep rows use it on "Enemy add": an add that '
@@ -9960,7 +9962,7 @@ M.PLAN_SUBJECT_GROUPS = {
     { 'Job', { 'COOLDOWN', 'SHADOWS', 'ROLL', 'PET', 'TWOHOUR', 'ROLE', 'JOB', 'SAMBA', 'RUNES', 'LUOPAN' } }, -- (0.4.71: the last three, the optional jobs)
     { 'Counts and enemy', { 'PCOUNT', 'ECOUNT', 'FAMILY', 'ECOSYS', 'ENAME', 'IMMUNE', 'DMGIMMUNE', 'WEAKNESS' } },
     { 'Other', { 'LEVEL', 'TIMER', 'RANDOM' } },
-    { 'With others', { 'WATCH', 'EFFECTS', 'MAINTANK', 'KILLORDER', 'FOUGHT' } },
+    { 'With others', { 'WATCH', 'EFFECTS', 'MAINTANK', 'PLAN', 'KILLORDER', 'FOUGHT' } },
 }
 
 -- why a subject can never be true here (nil: it can): not the member's job, or not about this target
