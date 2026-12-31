@@ -111,6 +111,9 @@ local CODE_KIND = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke
                     t = 'pet', w = 'ws', h = 'curefit', a = 'cleanse', z = 'erase', u = 'keepbuffs', d = 'weaken', l = 'regenfit', q = 'curagafit',
                     k = 'sata', -- (0.4.37, server cap sata1) Sneak + Trick Attack, then the weapon skill NAME
                     x = 'shot' } -- (0.4.35, server cap shot1) a ranged attack with the ammunition NAME
+-- (0.4.73, 2026-12-30, server cap thren1) v = threnweak: "Best Threnody for its weakness", no name
+KIND_CODE.threnweak = 'v'
+CODE_KIND.v = 'threnweak'
 M.NAMED_KINDS   = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true, cleanse = true, erase = true, shot = true, sata = true,
                     keepbuffs = true, weaken = true, curagafit = true }
 -- (0.4.28) "Remove ailment": the ailments in the order the server tries them (squad_smart.lua S.AILMENTS), with their bit
@@ -417,6 +420,164 @@ M.F22_SERVER  = 12
 -- (0.4.21, Gambits-only plan) P: the mate's own pet (server capability "pet1")
 M.SUBJECT_SUFFIX = { SELF = 'S', ENEMY = 'E', ENEMY_TARGET = 'T', PET = 'P' }
 M.SUFFIX_SUBJECT = { S = 'SELF', E = 'ENEMY', T = 'ENEMY_TARGET', P = 'PET' }
+-- (0.4.73, 2026-12-30, Discord Yurial; server cap rolesubj1) a party role as the one a condition is about: K Tank, H Healer,
+-- M Melee, G Mage, R Ranged ("MPP_LT.H": a Healer's MP below). True when ANY living member of the party with that role meets
+-- it, this mate included when it has the role; false when nobody has the role. The action still goes on the rule's target.
+M.ROLE_SUBJECTS = { 'ROLE_TANK', 'ROLE_HEALER', 'ROLE_MELEE', 'ROLE_MAGE', 'ROLE_RANGED' }
+M.ROLE_SUBJECT_SUFFIX = { ROLE_TANK = 'K', ROLE_HEALER = 'H', ROLE_MELEE = 'M', ROLE_MAGE = 'G', ROLE_RANGED = 'R' }
+M.ROLE_SUBJECT_WORD = { ROLE_TANK = 'Tank', ROLE_HEALER = 'Healer', ROLE_MELEE = 'Melee', ROLE_MAGE = 'Mage', ROLE_RANGED = 'Ranged' }
+for _, roleSubject in ipairs(M.ROLE_SUBJECTS) do
+    M.SUBJECT_SUFFIX[roleSubject] = M.ROLE_SUBJECT_SUFFIX[roleSubject]
+    M.SUFFIX_SUBJECT[M.ROLE_SUBJECT_SUFFIX[roleSubject]] = roleSubject
+end
+
+-- "Healer: " in the rule list, "a Healer: " in the full wording; '' for any other subject
+function M.role_subject_prefix(of, long)
+    local word = M.ROLE_SUBJECT_WORD[of or '']
+    if word == nil then
+        -- (0.4.73, 2026-12-31) a named member: "Kupipi: ", "You: " ("you: " in the full wording)
+        local member = M.member_label(of)
+        if member ~= nil then
+            return ((long and of == M.MEMBER_YOU) and 'you' or member) .. ': '
+        end
+
+        return ''
+    end
+
+    return long and ((word == 'Tank' or word == 'Healer' or word == 'Mage') and ('a ' .. word .. ': ') or ('a ' .. word .. ' member: ')) or (word .. ': ')
+end
+
+-- (0.4.73, 2026-12-31, the owner: "Kupipi: MP below 35% -> Convert"; server cap namesubj1) one named member of your squad as
+-- the one a condition is about. Kept as the subject 'NAME_' and the member's plain name (M.plain_name: 'NAME_KUPIPI'), or
+-- 'NAME_YOU' for you; on the wire "MPP_LT.N-KUPIPI" (".NO-KUPIPI" joined by "or"). The server looks for that member each time
+-- the rule is tried: nobody of that name in the party (dismissed, renamed, a Rule Set from someone else), or the member
+-- dead or in another zone, and the condition is FALSE - it is never read on somebody else. The action still goes on the
+-- rule's own target. A name never travels in a share code (M.strip_members); "you" does.
+M.MEMBER_PREFIX = 'NAME_'
+M.MEMBER_YOU = 'NAME_YOU'
+-- 'NAME_KUPIPI' -> 'KUPIPI' ('NAME_YOU' -> 'YOU'); nil for any other subject
+function M.member_subject(of)
+    if type(of) ~= 'string' or string.sub(of, 1, #M.MEMBER_PREFIX) ~= M.MEMBER_PREFIX then
+        return nil
+    end
+
+    local name = string.sub(of, #M.MEMBER_PREFIX + 1)
+    return string.match(name, '^[A-Z0-9_]+$') ~= nil and string.match(name, '[A-Z]') ~= nil and name or nil
+end
+
+-- the members a condition can be about: { subject, label }, you first. Not the member the rules are for ("This mate" is
+-- that one), and no "you" in your own character's rules.
+function M.member_choices(mate)
+    local out = {}
+    if not (mate and mate.kind == 'me') then
+        out[#out + 1] = { M.MEMBER_YOU, 'You' }
+    end
+
+    local seen = { YOU = true }
+    for _, m in ipairs(S.mates or {}) do
+        local plain = M.plain_name(m.name or '')
+        if m ~= mate and m.kind ~= 'me' and plain ~= '' and string.match(plain, '[A-Z]') and #plain <= M.ENEMY_NAME_MAX and not seen[plain] then
+            seen[plain] = true
+            out[#out + 1] = { M.MEMBER_PREFIX .. plain, m.name }
+        end
+    end
+
+    return out
+end
+
+-- is the member a subject names one of your members now (you always are; any other subject: true)?
+function M.member_known(of)
+    local name = M.member_subject(of)
+    if name == nil or of == M.MEMBER_YOU then
+        return true
+    end
+
+    for _, m in ipairs(S.mates or {}) do
+        if m.kind ~= 'me' and M.plain_name(m.name or '') == name then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- "You", "Kupipi" (the member's own spelling when it is one of yours, else the plain name made readable); nil for any
+-- other subject
+function M.member_label(of)
+    local name = M.member_subject(of)
+    if name == nil then
+        return nil
+    elseif of == M.MEMBER_YOU then
+        return 'You'
+    end
+
+    for _, m in ipairs(S.mates or {}) do
+        if m.kind ~= 'me' and M.plain_name(m.name or '') == name then
+            return m.name
+        end
+    end
+
+    return M.pretty(name)
+end
+
+-- the server capability a subject needs to be offered and saved, or nil
+function M.subject_cap(of)
+    return M.LATE_SUBJECTS[of or ''] or (M.member_subject(of) ~= nil and 'namesubj1' or nil)
+end
+
+-- (0.4.73) a share code never carries a member's name: it means nobody in another player's squad, and a rule about
+-- Kupipi's MP must not turn into a rule about somebody else's. On such a row the name is taken off (the condition is then
+-- about the rule's target, as a new condition is) and the row is switched off, for whoever takes the code to choose a member
+-- and switch it on. "You" travels. Returns how many rows were changed.
+function M.strip_members(rows)
+    local changed = 0
+    for _, r in ipairs(rows or {}) do
+        local hit = false
+        for _, keys in ipairs(M.COND_SLOTS) do
+            if M.member_subject(r[keys[3]]) ~= nil and r[keys[3]] ~= M.MEMBER_YOU then
+                r[keys[3]] = nil
+                hit = true
+            end
+        end
+
+        if hit then
+            r.on = false
+            changed = changed + 1
+        end
+    end
+
+    return changed
+end
+
+-- (0.4.73) the named members of rules that came in a share code or an older text: "you" and a member of yours are kept with
+-- a server that reads them (cap namesubj1). Any other one - a name that is none of your members, or any named member on a
+-- server without the update - is taken off as on Export: the condition is about the rule's target and the rule is switched
+-- off. Returns what to tell the player; the import is never refused for it.
+function M.import_members(rows)
+    local notes = {}
+    for i, r in ipairs(rows or {}) do
+        local hit = nil
+        for _, keys in ipairs(M.COND_SLOTS) do
+            local of = r[keys[3]]
+            if M.member_subject(of) ~= nil then
+                if not M.cap('namesubj1') then
+                    hit = string.format('Rule %d has a condition about a named member (%s), which needs the server update', i, M.member_label(of))
+                    r[keys[3]] = nil
+                elseif not M.member_known(of) then
+                    hit = string.format('Rule %d has a condition about %s, who is not one of your members', i, M.member_label(of))
+                    r[keys[3]] = nil
+                end
+            end
+        end
+
+        if hit ~= nil then
+            r.on = false
+            notes[#notes + 1] = hit .. ': here it is about the rule\'s target and the rule is switched off. Choose who it is about, then switch it on.'
+        end
+    end
+
+    return notes
+end
 -- conditions that do not read a subject (the same list as squad_rulesets.lua R.SUBJECTLESS)
 M.SUBJECTLESS = { ALWAYS = true, RANDOM = true, TIMER = true, PARTY_COUNT = true, ENEMY_COUNT = true, ENEMY_FAMILY = true,
                   PT_HAS_TANK = true, NOT_PT_HAS_TANK = true, JA_ON_COOLDOWN = true, JA_READY = true, ENEMY_ECOSYSTEM = true, OUT_OF_COMBAT = true,
@@ -558,10 +719,54 @@ function M.subject_order(current)
         end
     end
 
+    -- (0.4.73, 2026-12-31; server cap namesubj1) then you and the members of your squad, by name; one a saved rule names
+    -- that is not there now stays in the list ("Kupipi (not here)")
+    local listed = false
+    if M.cap('namesubj1') then
+        for _, choice in ipairs(M.member_choices(M.mate())) do
+            out[#out + 1] = choice[1]
+            listed = listed or choice[1] == current
+        end
+    end
+
+    if M.member_subject(current) ~= nil and not listed then
+        out[#out + 1] = current
+    end
+
     return out
 end
 function M.subject_label(of)
+    local member = M.member_label(of)
+    if member ~= nil then
+        return member .. (M.member_known(of) and '' or ' (not here)')
+    end
+
     return M.SUBJECT_NAMES[of or 'TARGET'] or tostring(of)
+end
+
+-- the help of a choice in the "who" list
+function M.subject_pick_help(of)
+    if M.member_subject(of) ~= nil then
+        return (of == M.MEMBER_YOU and 'The condition is about you' or ('The condition is about ' .. M.member_label(of)))
+            .. ', whatever the rule\'s target is: "Kupipi: MP below 35% -> Convert". The action still goes on the rule\'s own '
+            .. 'target. False while that member is not in the party, is dead or is in another zone (dismissed, renamed): the '
+            .. 'rule never looks at somebody else instead. A share code keeps "You"; a member\'s name is left out of it and the '
+            .. 'rule is switched off there.'
+    end
+
+    return M.SUBJECT_PICK_HELP[of or 'TARGET']
+end
+
+-- (0.4.73, server cap rolesubj1) the party roles in the "who" list, after the others
+for _, roleSubject in ipairs(M.ROLE_SUBJECTS) do
+    local word = M.ROLE_SUBJECT_WORD[roleSubject]
+    M.SUBJECT_NAMES[roleSubject] = 'Any ' .. word
+    M.SUBJECT_ORDER[#M.SUBJECT_ORDER + 1] = roleSubject
+    M.LATE_SUBJECTS[roleSubject] = 'rolesubj1'
+    M.SUBJECT_PICK_HELP[roleSubject] = 'The condition is about the party members with the role ' .. word .. ' (Party roles, else the main job), '
+        .. 'whatever the rule\'s target is: true when any one of them who is alive meets it, this mate included when it has the '
+        .. 'role; false when nobody has the role. The action still goes on the rule\'s own target: "Party member: HP below 50% '
+        .. 'and Any Healer: MP below 35% -> Cure".'
 end
 
 -- (0.4.41, alliances; server cap ally1) what a rule may carry beside its conditions. In the row:
@@ -1178,8 +1383,10 @@ function M.encode_rule(r)
             return ''
         end
 
-        local suffix = (r[ofKey] and M.SUBJECT_SUFFIX[r[ofKey]] or '') .. ((orKey and r[orKey] == true) and 'O' or '')
-        return tostring(r[key]) .. (suffix ~= '' and ('.' .. suffix) or '')
+        -- (0.4.73, 2026-12-31) a named member: ".N", and after the "or" mark "-" and its plain name ("MPP_LT.N-KUPIPI")
+        local member = M.member_subject(r[ofKey])
+        local suffix = (member and 'N' or (r[ofKey] and M.SUBJECT_SUFFIX[r[ofKey]] or '')) .. ((orKey and r[orKey] == true) and 'O' or '')
+        return tostring(r[key]) .. (suffix ~= '' and ('.' .. suffix) or '') .. (member and ('-' .. member) or '')
     end
 
     local fields = { r.on == false and '0' or '1', M.target_token(r), c('cond', 'of1'), s(r.arg), c('cond2', 'of2', 'or2'), s(r.arg2),
@@ -1283,9 +1490,15 @@ function M.decode_rule(text)
     -- (F22) "MPP_GTE.S" -> cond MPP_GTE, of SELF
     local function c(x)
         -- (0.4.11) ".O": "or" with the condition before (alone or after the subject letter)
-        local base, suffix, orMark = string.match(x or '', '^([A-Z][A-Z0-9_]*)%.([SETP]?)(O?)$')
+        local base, suffix, orMark = string.match(x or '', '^([A-Z][A-Z0-9_]*)%.([SETPKHMGR]?)(O?)$') -- (0.4.73: K H M G R, the party roles)
         if base and (suffix ~= '' or orMark ~= '') then
             return base, M.SUFFIX_SUBJECT[suffix], orMark == 'O' or nil
+        end
+
+        -- (0.4.73, 2026-12-31) ".N-KUPIPI" / ".NO-KUPIPI": about the named member
+        local nBase, nOr, member = string.match(x or '', '^([A-Z][A-Z0-9_]*)%.N(O?)%-([A-Z0-9_]+)$')
+        if nBase and M.member_subject(M.MEMBER_PREFIX .. member) ~= nil then
+            return nBase, M.MEMBER_PREFIX .. member, nOr == 'O' or nil
         end
 
         return v(x), nil, nil
@@ -1770,6 +1983,17 @@ function M.check_draft(d, cat)
             return 'rule ' .. i .. ': a ranged attack goes on an enemy: choose the target Enemy'
         end
 
+        -- (0.4.73) Best Threnody for its weakness is sung on an enemy (the server refuses any other target)
+        if r.kind == 'threnweak' and not M.ENEMY_TARGETS[r.target] then
+            return 'rule ' .. i .. ': a Threnody goes on an enemy: choose the target Enemy'
+        end
+
+        -- (0.4.73) what the server refuses for the Rule Set's job (a rule pasted from another job's set): said here, before the save
+        local jobWhy = M.rule_job_refused(r, d.job)
+        if jobWhy then
+            return 'rule ' .. i .. ': ' .. jobWhy
+        end
+
         -- (0.4.21) a pet command is the mate's own; a weapon skill goes on its enemy (the server refuses any other target)
         if r.kind == 'pet' and r.target ~= 'SELF' then
             return 'rule ' .. i .. ': a pet command is the mate\'s own: choose the target Self'
@@ -1864,7 +2088,8 @@ function M.check_draft(d, cat)
 
         for slot, keys in ipairs(M.COND_SLOTS) do
             local of = r[keys[3]]
-            if of ~= nil and (M.SUFFIX_SUBJECT[M.SUBJECT_SUFFIX[of] or ''] == nil or (r[keys[1]] and M.SUBJECTLESS[r[keys[1]]])) then
+            if of ~= nil and ((M.SUFFIX_SUBJECT[M.SUBJECT_SUFFIX[of] or ''] == nil and M.member_subject(of) == nil) -- (0.4.73: or a named member)
+                or (r[keys[1]] and M.SUBJECTLESS[r[keys[1]]])) then
                 return string.format('rule %d: condition %d cannot be about %s', i, slot, M.subject_label(of))
             end
 
@@ -1881,7 +2106,14 @@ function M.check_draft(d, cat)
             end
 
             if of ~= nil and M.LATE_SUBJECTS[of] and not M.cap(M.LATE_SUBJECTS[of]) then
-                return string.format('rule %d: condition %d about %s needs the server update (2026-12-01)', i, slot, M.subject_label(of))
+                return string.format('rule %d: condition %d about %s needs the server update (%s)', i, slot, M.subject_label(of),
+                    M.ROLE_SUBJECT_WORD[of] and '2026-12-30' or '2026-12-01')
+            end
+
+            -- (0.4.73, 2026-12-31) a named member only with a server that reads it (a member who is not there is no
+            -- problem: the condition is false until it is)
+            if M.member_subject(of) ~= nil and not M.cap('namesubj1') then
+                return string.format('rule %d: condition %d about a named member (%s) needs the server update (2026-12-31)', i, slot, M.member_label(of))
             end
 
             if slot > 1 and r[keys[1]] ~= nil and r[M.COND_SLOTS[slot - 1][1]] == nil then
@@ -1922,6 +2154,12 @@ function M.check_draft(d, cat)
                 local why = M.count_problem(c.kind, pair[2], pair[1]) -- (F1/F2, server version 11; 2026-12-03 i; 0.4.30 k)
                 if why then
                     return string.format('rule %d: %s %s', i, M.cond_label(pair[1]), why)
+                end
+            elseif c and c.kind == 'n' and pair[1] == 'SC_PARTNER_READY' and pair[2] ~= nil and pair[2] ~= '' then
+                -- (0.4.73, server cap scpartner1) the partner it names: you, or a squad mate by its plain name
+                local why = M.partner_problem(pair[2])
+                if why then
+                    return string.format('rule %d: %s', i, why)
                 end
             elseif c and c.kind == 'n' and pair[2] ~= nil and pair[2] ~= '' then
                 return string.format('rule %d: %s takes no value', i, M.cond_label(pair[1]))
@@ -3179,6 +3417,12 @@ function M.open_set(num, copy)
             local modes = S.gear and S.gear.modes[num] or nil
             if modes ~= nil and (modes.fight or modes.idle or modes.rest) then
                 d.gearWant = { fight = modes.fight, idle = modes.idle, rest = modes.rest }
+            end
+
+            -- (0.4.73) and the Summoner settings it carries (M.smnset_draw puts them on the copy once it is saved)
+            local carried = S.smnSet and S.smnSet.modes[num] or nil
+            if carried ~= nil and M.smnset_any(carried) then
+                d.smnWant = { avatar = carried.avatar, engage = carried.engage, between = carried.between }
             end
         end
 
@@ -4723,7 +4967,7 @@ function M.new_from_template(job, index, cat, asStock)
             end
 
             -- (0.4.21) a condition about a subject this server does not have (Its pet without pet1)
-            if p[3] ~= nil and M.LATE_SUBJECTS[p[3]] ~= nil and not M.cap(M.LATE_SUBJECTS[p[3]]) then
+            if p[3] ~= nil and M.subject_cap(p[3]) ~= nil and not M.cap(M.subject_cap(p[3])) then -- (0.4.73: a named member too)
                 return false
             end
         end
@@ -4940,6 +5184,26 @@ function M.export_code(d)
         rows[i] = M.decode_rule(t) -- (exactly what the code will give back)
     end
 
+    -- (0.4.73) a skillchain partner named by a squad mate's name stays here: the code says "anyone" for it
+    S.io = S.io or {}
+    S.io.partnersLeft = M.strip_partners(rows)
+    -- (0.4.73, 2026-12-31) so does a condition about a member named by name: the name is taken off and that rule is
+    -- switched off in the code
+    S.io.membersLeft = M.strip_members(rows)
+    if S.io.membersLeft > 0 then
+        -- a code with no rule switched on is refused by Import ("switch on at least one rule"): say so here, not there
+        local on = 0
+        for _, row in ipairs(rows) do
+            on = on + (row.on ~= false and 1 or 0)
+        end
+
+        if on == 0 then
+            S.io.membersLeft = 0
+            return nil, 'every rule that is switched on names a member of your squad, and a name does not travel: the code would have '
+                .. 'no rule switched on. Share it with "You" or another "who" in those rules'
+        end
+    end
+
     -- (0.4.42) with the names of its gear sets for Fighting, Idle and Resting (a saved set's, else the ones a code brought)
     -- (2026-12-26) not read yet: asked for now, and the code waits; before, it was made without them
     if M.gear_waits(d) then
@@ -4948,7 +5212,14 @@ function M.export_code(d)
     end
 
     local gear = (S.gear and (d.num or 0) > 0 and S.gear.modes[d.num]) or d.gearWant
-    return SC.encode({ job = d.job, name = d.name, rules = rows, gear = gear })
+    -- (0.4.73, server cap smnset1) and the Summoner settings a Summoner's set carries (a saved set's, else the ones a code
+    -- or a copy brought); not read yet: asked for now, and the code waits
+    if M.smnset_waits(d) then
+        M.smnset_get(d.num)
+        return nil, 'the Summoner settings of this Rule Set are still being read, try again in a moment'
+    end
+
+    return SC.encode({ job = d.job, name = d.name, rules = rows, gear = gear, smn = M.smnset_of(d) })
 end
 
 -- the older text format (GRS1|...), kept so the editor can still write it for its own tests and comparisons
@@ -5047,6 +5318,7 @@ function M.parse_import(text, cat, catJob)
     local clean = string.gsub(text, '[%s`]', '')
     local job, name, texts
     local SC = M.share()
+    M.importSmn = nil -- (0.4.73: only a share code carries Summoner settings)
     if SC and SC.looks_like(clean) then
         local set, why = SC.decode(clean)
         if set == nil then
@@ -5055,6 +5327,7 @@ function M.parse_import(text, cat, catJob)
 
         job, name, texts = set.job, set.name, {}
         M.importGear = set.gear -- (0.4.42, format 10) its gear sets for Fighting, Idle and Resting, by name
+        M.importSmn = set.smn   -- (0.4.73, format 18) the Summoner settings it carries
         for i, row in ipairs(set.rules) do
             texts[i] = M.encode_rule(row)
         end
@@ -5116,15 +5389,36 @@ function M.parse_import(text, cat, catJob)
         return nil, problems
     end
 
+    -- (0.4.73) a skillchain partner the code names: kept when it is "you" or one of your own members; anything else is
+    -- "anyone" here, said as a warning, never a reason to refuse the code
+    local partnerNotes = M.import_partners(rules)
+    -- (0.4.73, 2026-12-31) a named member the code or text brings: kept when it is "you" or one of your own members and
+    -- the server reads it; else taken off and the rule switched off, said as a warning
+    local memberNotes = M.import_members(rules)
+    for _, text in ipairs(memberNotes) do
+        partnerNotes[#partnerNotes + 1] = text
+    end
     local d = { num = 0, rev = nil, job = job, name = name, flags = 'o', dirty = true, rules = rules, imported = true }
     d.gearWant = M.importGear -- (0.4.42) the code's gear sets for Fighting, Idle and Resting: put on the Rule Set once it is saved
     M.importGear = nil
+    d.smnWant = (job == 'SMN') and M.importSmn or nil -- (0.4.73) and its Summoner settings, the same way
+    M.importSmn = nil
     local why = M.check_draft(d, (cat and catJob == job) and cat or nil)
+    -- (0.4.73, 2026-12-31) no rule is left switched on because a named member was taken off: that is for the player to put
+    -- right in the draft (Save says the same), not a reason to refuse the code. It is check_draft's last test.
+    if why == 'switch on at least one rule' and #memberNotes > 0 then
+        why = nil
+    end
+
     if why then
         return fail(why)
     end
 
     local warnings = {}
+    for _, text in ipairs(partnerNotes) do
+        warnings[#warnings + 1] = text
+    end
+
     local renamed
     d.name, renamed = import_name(d.name, job)
     if renamed then
@@ -5134,6 +5428,21 @@ function M.parse_import(text, cat, catJob)
     if not (cat and catJob == job) then
         warnings[#warnings + 1] = 'Checked for its form only: the choices of a ' .. job .. ' squad mate are not loaded. Save checks it on '
             .. 'the server; Check shows what a mate would leave out.'
+    end
+
+    -- (0.4.73) a code that carries Summoner settings says so before it is imported: they change what every Summoner on the
+    -- set does. A server that cannot keep them on a Rule Set: left out, and said
+    if d.smnWant ~= nil and not M.smnset_any(d.smnWant) then
+        d.smnWant = nil
+    end
+
+    if d.smnWant ~= nil and M.smnset_ready() then
+        warnings[#warnings + 1] = 'It carries Summoner settings (' .. M.smnset_text(d.smnWant) .. '): set on the Rule Set when you save it, '
+            .. 'for every Summoner that uses it.'
+    elseif d.smnWant ~= nil then
+        warnings[#warnings + 1] = 'It carries Summoner settings (' .. M.smnset_text(d.smnWant) .. '). This server cannot keep them in a '
+            .. 'Rule Set, so they are left out.'
+        d.smnWant = nil
     end
 
     return { draft = d, warnings = warnings }
@@ -5167,8 +5476,20 @@ function M.export_current()
 
     S.io.code, S.io.codeFor = code, S.draft
     say(string.format('Share code for "%s" ready (%d characters)%s. Press Copy Share Code, then paste it into Discord or a '
-        .. 'message.', tostring(S.draft.name), #code, S.draft.dirty and ', with your unsaved changes as shown' or ''))
+        .. 'message.%s', tostring(S.draft.name), #code, S.draft.dirty and ', with your unsaved changes as shown' or '',
+        -- (0.4.73) a skillchain partner named by a squad mate's name does not travel
+        (S.io.partnersLeft or 0) > 0 and ' The skillchain partner\'s name is left out of the code: there it is "anyone".' or ''))
+    if (S.io.membersLeft or 0) > 0 then -- (0.4.73, 2026-12-31) a rule was changed for the code: said in gold, in place of the line above
+        say(string.format('Share code for "%s" ready (%d characters). %s', tostring(S.draft.name), #code, M.members_left_text(S.io.membersLeft)), 'warn')
+    end
+
     return code
+end
+
+-- (0.4.73, 2026-12-31) what Export says when rules name a member of the squad
+function M.members_left_text(count)
+    return string.format('%s a member of your squad by name. A name does not travel: in the code that condition is about the '
+        .. 'rule\'s target and the rule is switched off.', count == 1 and '1 rule names' or (count .. ' rules name'))
 end
 
 -- Copy Share Code: true when the clipboard took it
@@ -6157,6 +6478,7 @@ M.GEAR_WS_KINDS = { ws = true, sata = true }
 -- and the aim time (Snapshot) as they begin. Such a rule may name a second set, worn for that moment only (r.gss).
 M.GEAR_START_KINDS = { regenfit = true, curagafit = true, spell = true, family = true, nuke = true, burst = true, burstcap = true, gaweak = true, enweak = true, curefit = true,
     cleanse = true, erase = true, keepbuffs = true, weaken = true, ranged = true, shot = true }
+M.GEAR_KINDS.threnweak, M.GEAR_START_KINDS.threnweak = true, true -- (0.4.73) a song: both sets go with it
 M.GEAR_EVERY = 20 -- seconds a job's list of names is kept before it is asked for again
 
 function M.gear_ready()
@@ -6492,7 +6814,7 @@ function M.rule_status_text(r, e, cat)
                     local out = {}
                     for _, p in ipairs(group) do
                         out[#out + 1] = (p[3] == 'SELF' and 'this mate: ' or p[3] == 'ENEMY' and 'its enemy: ' or p[3] == 'ENEMY_TARGET' and 'its enemy\'s target: '
-                            or p[3] == 'PET' and 'its pet: ' or '') .. textOf(p[1], p[2], cat)
+                            or p[3] == 'PET' and 'its pet: ' or M.role_subject_prefix(p[3], true)) .. textOf(p[1], p[2], cat)
                     end
 
                     return table.concat(out, ' or ')
@@ -7166,11 +7488,17 @@ M.KIND_LABELS   = { family = 'Best spell of a family', spell = 'Specific spell',
 -- Dragoon or Puppetmaster mate
 M.NEW_KINDS     = { 'family', 'spell', 'curefit', 'curagafit', 'regenfit', 'cleanse', 'erase', 'keepbuffs', 'weaken', 'ja', 'ws', 'sata', 'ranged', 'shot', 'nuke', 'gaweak', 'enweak', 'burst', 'burstcap', 'pact', 'pet', 'item',
                     'rune' } -- (0.4.71: last, as the share code's kinds are: test_gambits_smart_rules.lua goes by this order)
+-- (0.4.73, 2026-12-30, server cap thren1) Best Threnody for its weakness: last, as the share code's kinds are
+M.NEW_KINDS[#M.NEW_KINDS + 1] = 'threnweak'
+M.KIND_LABELS.threnweak = 'Best Threnody for its weakness'
 M.LATE_KINDS    = { burstcap = true } -- offered only when M.f22_ready()
 M.CAP_KINDS     = { gaweak = 'gaweak', pact = 'pact1', enweak = 'healer1', item = 'item1', pet = 'pet1', ws = 'ws1',
                     curefit = 'smart1', cleanse = 'smart1', erase = 'smart2', shot = 'shot1', sata = 'sata1', keepbuffs = 'smart3', weaken = 'smart3', regenfit = 'smart4', curagafit = 'smart4', rune = 'rune1' } -- offered only when the server has this capability word
 M.JOB_KINDS     = { pact = 'SMN', pet = { BST = true, DRG = true, PUP = true, SMN = true }, sata = { THF = true }, rune = 'RUN' } -- offered only for a mate of this main job (one, or a set)
 M.SUB_JOB_KINDS = { sata = true } -- (0.4.37) the support job counts too
+M.CAP_KINDS.threnweak = 'thren1'       -- (0.4.73)
+M.JOB_KINDS.threnweak = { BRD = true } -- (a Bard, main or support job)
+M.SUB_JOB_KINDS.threnweak = true
 function M.kind_job_ok(kind, job, sub)
     local want = M.JOB_KINDS[kind]
     if want == nil then
@@ -7259,6 +7587,11 @@ M.KIND_HELP     = {
         .. '"Runes: none fits what the enemy last cast"), and against the element of the day until then. Fire -> Unda, Ice -> '
         .. 'Ignis, Wind -> Gelus, Earth -> Flabra, Thunder -> Tellus, Water -> Sulpor, Light -> Tenebrae, Dark -> Lux. A new '
         .. 'rune replaces the oldest once the mate holds all it can. "Self: Runes are not at their maximum -> Rune to fit".',
+    -- (0.4.73, 2026-12-30)
+    threnweak = 'The Threnody of the element the enemy resists least (a Threnody lowers its resistance to that element further), '
+        .. 'sung on the enemy. If the Bard cannot sing that one yet, the next weakest element, and so on. It is sung only '
+        .. 'when that Threnody is not on the enemy yet (a Threnody of another element is replaced), so it needs no condition: '
+        .. '"Enemy: Always -> Best Threnody for its weakness". Add "Then wait" when a resisted song should not be tried again at once.',
     enweak = 'The Enspell (Enfire, Enblizzard ...) of the element the mate\'s enemy is weakest to, cast on the mate itself. '
         .. 'It is cast only in a fight and only when that Enspell is not on yet (another element\'s Enspell is replaced), so '
         .. 'it needs no condition: "Self: Always -> Best Enspell for its weakness". (2026-12-06: needs the updated map '
@@ -7734,7 +8067,10 @@ function M.cond_text(id, arg, cat)
 
     local unit = M.cond_unit(id, cat)
     local label = M.cond_label(id)
-    if id == 'JA_ON_COOLDOWN' then
+    if id == 'SC_PARTNER_READY' and arg ~= nil and arg ~= '' then
+        -- (0.4.73) "You are ready to close a skillchain", "Volker is ready to close a skillchain"
+        return M.partner_label(arg, true) .. (arg == M.PARTNER_YOU and ' are' or ' is') .. ' ready to close a skillchain'
+    elseif id == 'JA_ON_COOLDOWN' then
         return (arg and arg ~= '' and M.pretty(arg) or '?') .. ' is on cooldown' -- "Provoke is on cooldown"
     elseif id == 'JA_READY' then
         return (arg and arg ~= '' and M.pretty(arg) or '?') .. ' is ready' -- (0.4.58) "Sneak Attack is ready"
@@ -7894,6 +8230,8 @@ end
 function M.cond_short(id, arg, cat)
     if id == nil then
         return ''
+    elseif id == 'SC_PARTNER_READY' and arg ~= nil and arg ~= '' then
+        return M.partner_label(arg, true) .. ' can close' -- (0.4.73) "You can close", "Volker can close"
     elseif M.COND_SHORT[id] then
         return M.COND_SHORT[id]
     elseif M.COND_SHORT_VALUE[id] then
@@ -7950,7 +8288,7 @@ function M.rule_short(r, cat)
     -- (F22) every condition, each with its subject when that is not the target ("Self MP >= 30")
     local when = M.groups_text(r, function(p)
         local prefix = p[3] == 'SELF' and 'Self ' or (p[3] == 'ENEMY' and 'Enemy ' or (p[3] == 'ENEMY_TARGET' and 'Enemy\'s target '
-            or (p[3] == 'PET' and 'Pet ' or '')))
+            or (p[3] == 'PET' and 'Pet ' or M.role_subject_prefix(p[3], false))))
         return prefix .. M.cond_short(p[1], p[2], cat)
     end, ' + ', ' or ')
     -- (0.4.52) the game-state conditions (stored as built-in tactics) are conditions of the rule, so they stand among them
@@ -8013,7 +8351,7 @@ function M.rule_summary(r, cat)
     -- (F22) every condition, each said about its subject ("this mate: MP at least 30%")
     local when = M.groups_text(r, function(p)
         local prefix = p[3] == 'SELF' and 'this mate: ' or (p[3] == 'ENEMY' and 'its enemy: '
-            or (p[3] == 'ENEMY_TARGET' and 'its enemy\'s target: ' or (p[3] == 'PET' and 'its pet: ' or '')))
+            or (p[3] == 'ENEMY_TARGET' and 'its enemy\'s target: ' or (p[3] == 'PET' and 'its pet: ' or M.role_subject_prefix(p[3], true))))
         return prefix .. M.cond_text(p[1], p[2], cat)
     end, ' and ', ' or ')
     local text = string.format('%s: %s -> %s%s', M.roles_text(r) or M.TARGET_SUMMARY[r.target or ''] or M.target_label(r.target), when ~= '' and when or '(no condition)', M.action_text(r),
@@ -8243,6 +8581,201 @@ function M.toggle_rule(d, sel)
     end
 
     return sel
+end
+
+-- (0.4.73, 2026-12-30, Discord Kupo Nut / Valoredge: "copy one rule, also to another job") one rule, copied to paste after the
+-- selected rule of any Rule Set. S.ruleClip = { rule, job, set } is kept while the add-on runs: another member, another job
+-- or another set does not empty it. A deep copy without the rule's id, as Duplicate makes it.
+-- Copy: true, or false and why. A rule the editor cannot show is never copied (a copy would lose what it does not show).
+function M.copy_rule(d, sel)
+    local r = d and sel and d.rules and d.rules[sel] or nil
+    if r == nil then
+        return false, 'select a rule first'
+    elseif r.opaque then
+        return false, 'this rule uses options this editor cannot show, and a copy would lose them'
+    end
+
+    local copy = copy_value(r)
+    copy.id, copy.pastedFrom = nil, nil
+    S.ruleClip = { rule = copy, job = d.job, set = d.name }
+    return true
+end
+
+function M.rule_clip()
+    return S.ruleClip
+end
+
+-- Paste: the new selected index, or the old one and why not. Not saved until Save, as every change of a rule.
+function M.paste_rule(d, sel)
+    local clip = S.ruleClip
+    if clip == nil or type(clip.rule) ~= 'table' then
+        return sel, 'copy a rule first (More > Copy rule, also in another job\'s Rule Set)'
+    elseif d == nil or type(d.rules) ~= 'table' then
+        return sel, 'open a Rule Set first'
+    elseif d.readonly or d.uneditable then
+        return sel, 'this Rule Set is read-only here'
+    end
+
+    -- (the held rows stay in the set: they count toward the server's limit, as in M.check_draft)
+    local heldCount = d.held and #d.held or 0
+    if #d.rules + heldCount >= M.MAX_RULES then
+        return sel, string.format('a Rule Set holds at most %d rules', M.MAX_RULES)
+    end
+
+    local copy = copy_value(clip.rule)
+    copy.id = nil
+    -- the job it came from, when that is another: such a rule is marked in the rule list while the job cannot use its action
+    -- (M.rule_job_mark). Kept on the row only, never sent or saved (M.encode_rule writes the fields it knows).
+    copy.pastedFrom = (clip.job ~= nil and clip.job ~= d.job) and clip.job or nil
+    local at = math.min((sel or #d.rules) + 1, #d.rules + 1)
+    table.insert(d.rules, at, copy)
+    d.dirty = true
+    return at
+end
+
+-- (0.4.73) what the server refuses for a Rule Set of this job (squad_rulesets.lua R.setProblems), so a rule pasted from
+-- another job's set is named before the save instead of failing in it: a Blood Pact outside a Summoner's set, a pet command
+-- the job does not have, a pet command's choice that is another job's. nil = nothing of that.
+M.JOB_CANNOT = 'change the action or remove the rule'
+function M.rule_job_refused(r, job)
+    if r == nil or r.opaque or job == nil then
+        return nil
+    end
+
+    if r.kind == 'pact' and job ~= 'SMN' then
+        return string.format('%s cannot use this (a Blood Pact needs a Summoner Rule Set): %s', job, M.JOB_CANNOT)
+    elseif r.kind == 'pet' and r.name ~= nil then
+        local cmd, which = M.pet_split(r.name)
+        local mine = M.PET_JOBS[job]
+        if mine == nil or not mine[cmd or ''] then
+            return string.format('%s cannot use this (%s): %s', job, mine == nil and 'its job has no pet commands' or 'its job has no such pet command', M.JOB_CANNOT)
+        end
+
+        -- a named choice (a jug pet, an avatar, a maneuver) that belongs to another job
+        local own, others = false, false
+        for otherJob, list in pairs(which ~= nil and M.PET_WHICH[cmd] or {}) do
+            for _, name in ipairs(otherJob == job and (M.pet_choices(cmd, job) or list) or list) do
+                if name == which then
+                    own, others = own or otherJob == job, others or otherJob ~= job
+                end
+            end
+        end
+
+        if others and not own then
+            return string.format('%s cannot use this (%s is not a choice for its job): %s', job, M.pretty(which), M.JOB_CANNOT)
+        end
+    end
+
+    return nil
+end
+
+-- (0.4.73, 2026-12-30, Discord Yurial; server cap scpartner1) the partner a "Skillchain partner is ready" condition names, as
+-- its value: nothing = anyone (as before), YOU = you, else a squad mate (or bot) by its plain name (M.plain_name: VOLKER).
+-- The server looks for that member each time; a name nobody in the party has means anyone again.
+M.PARTNER_YOU = 'YOU'
+-- the members a partner can be: { value, label }, anyone first. Not the member the rules are for.
+function M.partner_choices(mate)
+    local out = { { '', 'anyone' } }
+    if not (mate and mate.kind == 'me') then
+        out[#out + 1] = { M.PARTNER_YOU, 'you' }
+    end
+
+    local seen = { [M.PARTNER_YOU] = true }
+    for _, m in ipairs(S.mates or {}) do
+        local plain = M.plain_name(m.name or '')
+        if m ~= mate and m.kind ~= 'me' and plain ~= '' and string.match(plain, '[A-Z]') and not seen[plain] then
+            seen[plain] = true
+            out[#out + 1] = { plain, m.name }
+        end
+    end
+
+    return out
+end
+
+-- is this partner one of the members now (you always are)?
+function M.partner_known(arg)
+    if arg == nil or arg == '' or arg == M.PARTNER_YOU then
+        return true
+    end
+
+    for _, m in ipairs(S.mates or {}) do
+        if m.kind ~= 'me' and M.plain_name(m.name or '') == arg then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- "anyone", "you", "Volker" (the member's own spelling when it is one of yours)
+function M.partner_label(arg, capital)
+    local text = M.pretty(arg)
+    if arg == nil or arg == '' then
+        text = 'anyone'
+    elseif arg == M.PARTNER_YOU then
+        text = 'you'
+    else
+        for _, m in ipairs(S.mates or {}) do
+            if m.kind ~= 'me' and M.plain_name(m.name or '') == arg then
+                text = m.name
+            end
+        end
+    end
+
+    return capital and (string.upper(string.sub(text, 1, 1)) .. string.sub(text, 2)) or text
+end
+
+-- why a partner cannot be saved, or nil (a member that is not there is no problem: anyone counts then)
+function M.partner_problem(arg)
+    if arg == nil or arg == '' then
+        return nil
+    elseif not M.cap('scpartner1') then
+        return 'a skillchain partner chosen in the rule needs the server update (2026-12-30)'
+    elseif arg ~= M.PARTNER_YOU and (M.plain_name(arg) ~= arg or string.match(arg, '[A-Z]') == nil or #arg > M.ENEMY_NAME_MAX) then
+        return 'the skillchain partner must be you or a squad mate'
+    end
+
+    return nil
+end
+
+-- (0.4.73) the partners of rules that came in a share code: one this server cannot take (no scpartner1), or a name that is
+-- none of your members, is taken off (the rule then means anyone, as before). Returns what to tell the player.
+function M.import_partners(rows)
+    local notes = {}
+    for i, r in ipairs(rows or {}) do
+        for _, keys in ipairs(M.COND_SLOTS) do
+            local partner = r[keys[1]] == 'SC_PARTNER_READY' and r[keys[2]] or nil
+            if partner ~= nil and partner ~= '' then
+                if not M.cap('scpartner1') then
+                    r[keys[2]] = nil
+                    notes[#notes + 1] = string.format('Rule %d names its skillchain partner (%s), which needs the server update: here any partner counts.',
+                        i, M.partner_label(partner))
+                elseif partner ~= M.PARTNER_YOU and not M.partner_known(partner) then
+                    r[keys[2]] = nil
+                    notes[#notes + 1] = string.format('Rule %d names the skillchain partner %s, who is not one of your members: here any partner counts.',
+                        i, M.partner_label(partner, true))
+                end
+            end
+        end
+    end
+
+    return notes
+end
+
+-- (0.4.73) a share code carries a partner only when it is "you": a squad mate's name means nobody in another player's
+-- squad. Takes such names off the rows (the code then says anyone); returns how many were taken off.
+function M.strip_partners(rows)
+    local dropped = 0
+    for _, r in ipairs(rows or {}) do
+        for _, keys in ipairs(M.COND_SLOTS) do
+            if r[keys[1]] == 'SC_PARTNER_READY' and r[keys[2]] ~= nil and r[keys[2]] ~= M.PARTNER_YOU then
+                r[keys[2]] = nil
+                dropped = dropped + 1
+            end
+        end
+    end
+
+    return dropped
 end
 
 -- ---------------------------------------------------------------- theme
@@ -8714,9 +9247,12 @@ function M.draw_rule_gear(r, d, labelW)
         r.gss, d.dirty = nil, true -- (0.4.46: a weapon skill, an ability: nothing is worked out at a start of their own)
     end
 
-    if not M.GEAR_KINDS[r.kind or ''] then
+    -- (0.4.73, server cap pactgear1) a Blood Pact may name a gear set too: worn as the pact is really used. No set for its
+    -- start: a pact has no cast time
+    local pact = r.kind == 'pact' and M.cap('pactgear1')
+    if not (M.GEAR_KINDS[r.kind or ''] or pact) then
         if r.gs ~= nil then
-            r.gs, d.dirty = nil, true -- (a pet command, a Blood Pact, an item: no set goes with it)
+            r.gs, d.dirty = nil, true -- (a pet command, an item, a Blood Pact on an older server: no set goes with it)
         end
 
         return
@@ -8743,7 +9279,10 @@ function M.draw_rule_gear(r, d, labelW)
         r.gs, d.dirty = picked, true
     end
 
-    tooltip('A squadmate wears this gear set for this rule\'s action and its outfit (or the set of its mode) again afterwards. '
+    tooltip((pact and ('A squadmate puts this gear set on as it uses the Blood Pact (after the avatar was called, when one had to be) '
+        .. 'and wears it until the avatar is done with the pact, then its outfit (or the set of its mode) again. Put Blood Pact '
+        .. 'delay, Summoning skill and Blood Pact damage here. ')
+        or 'A squadmate wears this gear set for this rule\'s action and its outfit (or the set of its mode) again afterwards. ')
         .. 'Your sets are made in the Squads menu: a mate\'s Gear view, the tab Gear sets. Invited bots do not change gear.')
     if starts then
         -- (0.4.46, the owner: "Fast Cast > switch > Cure Potency") a second set for the start of the cast only
@@ -9047,8 +9586,8 @@ function M.set_action(r, kind, name)
             r.target = 'SELF'
         end
 
-        -- (0.4.35) a ranged attack goes on an enemy
-        if kind == 'shot' and not M.ENEMY_TARGETS[r.target] then
+        -- (0.4.35) a ranged attack goes on an enemy; (0.4.73) and so does a Threnody
+        if (kind == 'shot' or kind == 'threnweak') and not M.ENEMY_TARGETS[r.target] then
             r.target = 'TARGET'
         end
 
@@ -9112,7 +9651,8 @@ function M.subject_misfit(subj, target, of)
 
     local key = subj.key
     if key == 'ROLE' then
-        if of == 'SELF' or of == 'ENEMY_TARGET' or (of == nil and M.MEMBER_TARGETS[target or '']) then
+        if of == 'SELF' or of == 'ENEMY_TARGET' or M.ROLE_SUBJECT_WORD[of or ''] or M.member_subject(of) ~= nil -- (review: a role is a member; 2026-12-31: so is a named one)
+            or (of == nil and M.MEMBER_TARGETS[target or '']) then
             return nil
         end
 
@@ -9137,7 +9677,8 @@ end
 -- (0.4.41) a saved skillchain condition about a member: there is never one there (a newer server reads it on the enemy in a
 -- rule on the mate itself). Apart from subject_misfit, which also decides what the list offers.
 function M.chain_misfit(subj, target, of)
-    if subj and subj.key == 'SKILLCHAIN' and (of == 'SELF' or of == nil and not M.READS_ENEMY[target or '']) then
+    if subj and subj.key == 'SKILLCHAIN' and (of == 'SELF' or M.ROLE_SUBJECT_WORD[of or ''] or M.member_subject(of) ~= nil -- (review: a role is a member too; 2026-12-31: and a named one)
+        or of == nil and not M.READS_ENEMY[target or '']) then
         return 'is about a skillchain, which is always on the enemy: choose "Its enemy" before it'
     end
 
@@ -9543,8 +10084,8 @@ local function condition_editor(r, slot, cat, labelW)
     if M.f22_ready() and cond ~= nil then
         width(s(160)) -- (0.4.9: room for "Its enemy's target")
         local who = combo('##gsq-who' .. slot, r[ok] or 'TARGET', M.subject_order(r[ok]), M.subject_label,
-            function(v) return M.SUBJECT_PICK_HELP[v or 'TARGET'] end)
-        tooltip(M.SUBJECT_PICK_HELP[r[ok] or 'TARGET'])
+            function(v) return M.subject_pick_help(v) end) -- (0.4.73, 2026-12-31: the members by name have their own help)
+        tooltip(M.subject_pick_help(r[ok]))
         local of = who ~= 'TARGET' and who or nil
         if of ~= r[ok] then
             r[ok] = of
@@ -9643,6 +10184,12 @@ local function condition_editor(r, slot, cat, labelW)
 
     -- (0.4.9) a saved condition that can never be true here (or reads differently): kept as it is, said in one line
     local misfit = info and (M.subject_misfit(info.subj, r.target, r[ok]) or M.chain_misfit(info.subj, r.target, r[ok]))
+    -- (0.4.73, 2026-12-31) about a named member who is not there now: said the same way (the condition is false until it is)
+    if not misfit and M.member_subject(r[ok]) ~= nil and not M.member_known(r[ok]) then
+        misfit = 'is about ' .. M.member_label(r[ok]) .. ', who is not in your squad or party now (dismissed, renamed, or a Rule Set '
+            .. 'from someone else): it is false until that member is there, and never read on somebody else'
+    end
+
     if misfit then
         same(s(4))
         colored(M.theme.gold, '(!)')
@@ -9670,7 +10217,44 @@ local function condition_editor(r, slot, cat, labelW)
     end
 
     local spec = cat.conds[cond]
-    if spec and spec.kind == 'r' then
+    if cond == 'SC_PARTNER_READY' and (M.cap('scpartner1') or (r[ak] ~= nil and r[ak] ~= '')) then
+        -- (0.4.73, server cap scpartner1) who the partner is: anyone (as before), you, or one squad mate
+        local choices, values, labels = M.partner_choices(M.mate()), {}, {}
+        for _, c in ipairs(choices) do
+            values[#values + 1] = c[1]
+            labels[c[1]] = c[2]
+        end
+
+        local current = r[ak] or ''
+        if labels[current] == nil then
+            values[#values + 1] = current -- (a member that is not there now: kept as saved, said below)
+            labels[current] = M.partner_label(current) .. ' (not here)'
+        end
+
+        same_if_fits(s(150), labelW)
+        width(s(150))
+        local partner = combo('##gsq-partner' .. slot, current, values, function(v) return labels[v or ''] or tostring(v) end, function(v)
+            return (v == nil or v == '') and 'Any party member with 1000 TP whose rules close a skillchain (you and bot players count by their TP).'
+                or v == M.PARTNER_YOU and 'Only you: the mate opens when you have 1000 TP and are near the enemy, whoever else is ready.'
+                or 'Only this member: the mate opens when it is ready to close, whoever else is.'
+        end)
+        if partner ~= current then
+            r[ak] = partner ~= '' and partner or nil
+        end
+
+        tooltip('Who the partner is. Anyone: as before. You, or one squad mate: only that one is looked at. A partner that is not '
+            .. 'in the party (dismissed, renamed) counts as anyone. A share code keeps "you"; a squad mate\'s name is left out of it.')
+        local why = M.partner_problem(r[ak])
+        if why then
+            same()
+            colored(M.theme.bad, '(' .. why .. ')')
+        elseif not M.partner_known(r[ak]) then
+            same()
+            colored(M.theme.gold, '(no such member now: anyone counts)')
+            tooltip('Nobody in your squad or party has this name now (dismissed, renamed, or a Rule Set from someone else). '
+                .. 'Until that member is there, any partner counts, as with "anyone". Choose another partner, or leave it.')
+        end
+    elseif spec and spec.kind == 'r' then
         -- (0.3.9) the field as wide as its largest value needs, with its unit, as one group
         local unit = M.cond_unit(cond, cat)
         r[ak] = num_group('##gsq-val' .. slot, nil, r[ak], #tostring(spec.hi), (unit and unit ~= '' and unit ~= 'effect') and unit or nil, labelW,
@@ -10919,6 +11503,81 @@ function M.spell_note(r, cat, mate)
     return M.action_note(r, cat, mate)
 end
 
+-- (0.4.73, with Copy rule / Paste rule) why the Rule Set's job cannot use a rule's action, as one short line for the rule
+-- list and the selected rule, or nil. -> text, refused (true: the server refuses the save, M.check_draft says so first).
+-- By the same lists as the action's own note (M.action_note): a job ability or a spell of neither of the mate's jobs, a
+-- spell family with no spell for them, an action only another job has (a Blood Pact, a pet command, Sneak + Trick Attack,
+-- Rune to fit, Best Threnody). What the job only learns later, or needs a merit for, is not marked: the action's note says
+-- that. The mate's lists are for the mate's own job, so a set of another job is only checked for the actions of one job.
+function M.rule_job_problem(r, d, cat, mate)
+    if r == nil or r.opaque or r.kind == nil then
+        return nil
+    end
+
+    local job = (d and d.job) or (mate and mate.job)
+    if job == nil then
+        return nil
+    end
+
+    local refused = M.rule_job_refused(r, job)
+    if refused then
+        return refused, true
+    end
+
+    local own = mate ~= nil and mate.job == job
+    local line = string.format('%s cannot use this: %s', job, M.JOB_CANNOT)
+    -- (a kind the support job can bring is only judged for the mate's own job: another set's support job is not known)
+    if M.JOB_KINDS[r.kind] and not M.kind_job_ok(r.kind, job, own and mate.sub or nil) and (own or not M.SUB_JOB_KINDS[r.kind]) then
+        return line, false
+    end
+
+    local plan = own and cat ~= nil and M.plan_for(cat, mate) or nil
+    if plan == nil or r.name == nil then
+        return nil
+    end
+
+    -- (the lists are built once for a catalog, a planning list and a member: the rule list asks at every frame)
+    local memo = S.jobCannot
+    if memo == nil or memo.cat ~= cat or memo.plan ~= plan or memo.mate ~= mate or memo.level ~= mate.level or memo.sub ~= mate.sub then
+        memo = { cat = cat, plan = plan, mate = mate, level = mate.level, sub = mate.sub, known = {} }
+        S.jobCannot = memo
+    end
+
+    local key = r.kind .. ':' .. tostring(r.name)
+    if memo.known[key] == nil then
+        local cannot = false
+        if r.kind == 'ja' then
+            local e = M.ja_saved_entry(r.name, cat, mate, plan)
+            cannot = e ~= nil and e.state == 'other'
+        elseif r.kind == 'spell' then
+            cannot = not (M.TRUSTS and M.TRUSTS[r.name]) and view_entry(M.spell_view(cat, mate, true, plan), r.name) == nil
+        elseif r.kind == 'family' then
+            local e = view_entry(M.family_view(cat, mate, true, plan), r.name)
+            cannot = e ~= nil and e.state == 'other'
+        end
+
+        memo.known[key] = cannot
+    end
+
+    if memo.known[key] then
+        return line, false
+    end
+
+    return nil
+end
+
+-- what the rule list and the selected rule show of it: always what the server refuses; anything else only on a rule pasted
+-- from another job's set (r.pastedFrom). A set's own rows for a support job the mate does not have now (the Stock sets'
+-- Sneak Attack, Utsusemi, Cure rows) are left as they were: the action's own note says it, and Check.
+function M.rule_job_mark(r, d, cat, mate)
+    local line, refused = M.rule_job_problem(r, d, cat, mate)
+    if line ~= nil and (refused or (r ~= nil and r.pastedFrom ~= nil)) then
+        return line, refused
+    end
+
+    return nil
+end
+
 -- (0.4.67) Keep buffs up and Weaken enemy: tick boxes for what the job has, All / None, and what to do about resists. The order
 -- is fixed; who gets it is the rule's target.
 function M.smart_picker(r, labelW)
@@ -12010,6 +12669,14 @@ local function rule_editor(d, r, cat, readonly)
         g.BeginDisabled(true)
     end
 
+    -- (0.4.73) an action the Rule Set's job does not have: said over the rule's fields
+    if not readonly then
+        local cannot, refused = M.rule_job_mark(r, d, cat, M.mate())
+        if cannot then
+            wrapped(refused and M.theme.bad or M.theme.gold, cannot .. (refused and '. The server does not save the Rule Set with it.' or '. It can be saved, but it is never used.'))
+        end
+    end
+
     local before = M.encode_rule(r)
     scoped(nil, function() if disabled then g.EndDisabled() end end, function()
 
@@ -12105,6 +12772,18 @@ local function rule_list(d, cat, readonly, height)
             tooltip(full) -- (the full wording, also when the panel is too narrow for the line)
             if S.checks[i] then
                 wrapped(M.theme.bad, 'Rule ' .. i .. ' is left out for this mate now: ' .. M.readable(S.checks[i]))
+            end
+
+            -- (0.4.73) an action the Rule Set's job does not have (a rule pasted from another job's set, mostly)
+            local cannot, refused = nil, nil
+            if not readonly and r.on ~= false then
+                cannot, refused = M.rule_job_mark(r, d, cat, M.mate())
+            end
+
+            if cannot then
+                colored(refused and M.theme.bad or M.theme.gold, '      ' .. cannot)
+                tooltip(refused and 'The server does not save a Rule Set with this rule: change its action, or remove the rule.'
+                    or 'The rule can be saved, but it is never used: the job has no such action. Change its action, or remove the rule.')
             end
 
             -- (0.4.40) what the rule is doing now, under it (only the set the member runs, without unsaved changes)
@@ -12333,7 +13012,8 @@ function M.code_for_draft(d)
     local key = d and table.concat({ tostring(d.job), tostring(d.name), table.concat(encodings(d.rules or {}), ';') }, '|') or ''
     local gear = d and (S.gear and S.gear.modes[d.num or 0] or d.gearWant) or {}
     key = key .. '|' .. table.concat({ gear.fight or '-', gear.idle or '-', gear.rest or '-' }, '|')
-    if S.io.codeKey ~= key or M.gear_waits(d) then
+    key = key .. '|' .. table.concat({ M.smnset_words(d and M.smnset_of(d) or nil) }, '|') -- (0.4.73)
+    if S.io.codeKey ~= key or M.gear_waits(d) or M.smnset_waits(d) then
         S.io.codeKey = key
         S.io.code, S.io.codeWhy = M.export_code(d)
     end
@@ -12379,6 +13059,13 @@ local function io_panel(mate)
                 end
 
                 tooltip('Copies the code. Paste it into Discord or a message; the other player pastes it into Import.')
+                if (S.io.partnersLeft or 0) > 0 then -- (0.4.73)
+                    wrapped(M.theme.secondary, 'The skillchain partner\'s name is left out of the code: there it is "anyone".')
+                end
+
+                if (S.io.membersLeft or 0) > 0 then -- (0.4.73, 2026-12-31)
+                    wrapped(M.theme.warn or M.theme.gold, M.members_left_text(S.io.membersLeft))
+                end
             end
         end
     else
@@ -13033,6 +13720,50 @@ local function sets_panel(mate, panelH)
     end
 end
 
+-- (0.4.73, 2026-12-30) Copy rule and Paste rule, said in the chat line; and the one button a read-only view has for it
+M.COPY_RULE_TIP = 'Copies the selected rule. Open any Rule Set, also another job\'s, select a rule there and choose More > Paste rule. '
+    .. 'The copy is kept until you copy another rule or unload Gambits.'
+function M.paste_rule_tip()
+    local clip = M.rule_clip()
+    if clip == nil then
+        return 'Nothing is copied yet: choose Copy rule first, here or in another job\'s Rule Set.'
+    end
+
+    return string.format('Puts the copied rule after the selected one, selected: "%s" (from %s"%s"). Saved only when you press Save.',
+        M.rule_short(clip.rule, S.cat), clip.job and (tostring(clip.job) .. ' ') or '', tostring(clip.set or '?'))
+end
+
+function M.copy_rule_said(d, sel)
+    local ok, why = M.copy_rule(d, sel)
+    if ok then
+        say('Rule copied. Open the Rule Set it should go into, also another job\'s, select a rule and choose More > Paste rule.')
+    else
+        say('Not copied: ' .. tostring(why) .. '.', false)
+    end
+
+    return ok
+end
+
+function M.paste_rule_said(d, sel)
+    local at, why = M.paste_rule(d, sel)
+    if why then
+        say('Not pasted: ' .. tostring(why) .. '.', false)
+        return at
+    end
+
+    local cannot = M.rule_job_problem(d.rules[at], d, S.cat, M.mate())
+    say('Pasted after the selected rule. Saved only when you press Save.' .. (cannot and (' ' .. cannot .. '.') or ''), cannot == nil or 'warn')
+    return at
+end
+
+function M.draw_copy_rule(d, sel, id)
+    if button('Copy rule##gsq-copyrule-' .. tostring(id)) then
+        M.copy_rule_said(d, sel)
+    end
+
+    tooltip(M.COPY_RULE_TIP)
+end
+
 -- (0.4.12, the owner: "to see every detail") another job's Rule Set in the editor panel: its rule list and the selected
 -- rule with all its fields, read-only (nothing can be changed or saved), with that job's own choices for the names. The
 -- mate's own draft, selection and Save bar are left as they were; Back shows them again.
@@ -13076,6 +13807,9 @@ local function browse_view()
     end
 
     tooltip('Show this mate\'s own Rule Set again.')
+    -- (0.4.73) the selected rule of this set, to paste into the mate's own (or any other) Rule Set
+    same()
+    M.draw_copy_rule(bd, b.sel, 'browse')
     return nil
 end
 M.browse_view = browse_view
@@ -13328,17 +14062,23 @@ local function list_buttons(d, plan)
         same_if_fits(s(80))
         width(s(80))
         -- (0.4.32) Duplicate: a copy of the selected rule right after it
-        local more = combo('##gsq-rulemore', 0, { 3, 1, 2 }, function(v)
-            return v == 1 and 'Move to top' or v == 2 and 'Move to bottom' or v == 3 and 'Duplicate' or 'More'
+        -- (0.4.73) Copy rule / Paste rule: one rule into any Rule Set, also another job's (M.copy_rule, M.paste_rule)
+        local more = combo('##gsq-rulemore', 0, { 3, 4, 5, 1, 2 }, function(v)
+            return v == 1 and 'Move to top' or v == 2 and 'Move to bottom' or v == 3 and 'Duplicate' or v == 4 and 'Copy rule' or v == 5 and 'Paste rule' or 'More'
         end, function(v)
             return v == 1 and 'The selected rule becomes the first: it is tried first.' or v == 2 and 'The selected rule becomes the last: it is tried last.'
-                or v == 3 and 'A copy of the selected rule right after it, selected: change its action or a condition (one damage-over-time rule copied for Rasp, Choke, ...). Saved only when you press Save.' or nil
+                or v == 3 and 'A copy of the selected rule right after it, selected: change its action or a condition (one damage-over-time rule copied for Rasp, Choke, ...). Saved only when you press Save.'
+                or v == 4 and M.COPY_RULE_TIP or v == 5 and M.paste_rule_tip() or nil
         end)
-        tooltip('More for the selected rule: duplicate it, or move it to the top or to the bottom.')
+        tooltip('More for the selected rule: duplicate it, copy it to paste it into another Rule Set, or move it to the top or to the bottom.')
         if more == 1 or more == 2 then
             S.sel, S.checks = M.move_rule_end(d, S.sel, more == 1), {}
         elseif more == 3 then
             S.sel, S.checks = M.duplicate_rule(d, S.sel), {}
+        elseif more == 4 then
+            M.copy_rule_said(d, S.sel)
+        elseif more == 5 then
+            S.sel, S.checks = M.paste_rule_said(d, S.sel), {}
         end
 
         -- (2026-11-27) ready-made rules, after the selected one
@@ -13400,6 +14140,7 @@ local function editor_panel()
     -- (0.4.42, gear swaps for squads) the gear sets for Fighting, Idle and Resting, and a word about set names that are
     -- no set of yours
     M.draw_set_gear(d, readonly)
+    M.smnset_draw(d) -- (0.4.73) the Summoner settings a Summoner's Rule Set carries
 
     -- (0.4.24) every weapon skill rule waits for a skillchain: without one the TP is never used
     if M.cap('wsonly1') and M.ws_only_chains(d) then
@@ -13464,6 +14205,8 @@ local function editor_panel()
         afterList = cursor_y()
         if not readonly then
             list_buttons(d, true)
+        else
+            M.draw_copy_rule(d, S.sel, 'ro') -- (0.4.73) a read-only set: its rules can still be copied
         end
 
         list_grip(rulesH, true)
@@ -13472,6 +14215,8 @@ local function editor_panel()
         afterList = cursor_y()
         if not readonly then
             list_buttons(d, false)
+        else
+            M.draw_copy_rule(d, S.sel, 'ro') -- (0.4.73)
         end
     end
 
@@ -15064,6 +15809,199 @@ function M.smn_apply_starter(slot, starter)
     return true
 end
 
+-- ---------------------------------------------------------------- (0.4.73, server cap smnset1) Summoner settings in a Rule Set
+-- (2026-12-30, Discord squad-suggestions; the owner: optional in the set) Default avatar, Normal attacks and Between pulls
+-- are each either the mate's own (saved with Save settings, as before) or kept in a Rule Set: then they apply to every
+-- Summoner that uses that set, and travel in its share code. The server keeps them on the set by itself, as it keeps the
+-- gear sets for the modes: requests smnmode <num> and smnmodeset <num> <avatar|-> <1|0|-> <between|-> ("-" = not in the
+-- set). S.smnSet.modes[num] = { avatar, engage, between, at }: what a saved set carries (each may be nil).
+M.SMNSET_FROM = { [0] = 'Mate\'s own', 'This Rule Set' }
+M.SMNSET_HELP = 'Mate\'s own: this mate\'s own setting, stored with Save settings.\nThis Rule Set: kept in the Rule Set open in '
+    .. 'the editor, for every Summoner that uses it, and it goes into its share code. Saved at once.'
+
+function M.smnset_ready()
+    return M.cap('smnset1')
+end
+
+function M.smnset_any(v)
+    return type(v) == 'table' and (v.avatar ~= nil or v.engage ~= nil or v.between ~= nil)
+end
+
+-- "default avatar Garuda, normal attacks Off, between pulls Release it" (only what is there)
+function M.smnset_text(v)
+    local parts = {}
+    v = v or {}
+    if v.avatar ~= nil then parts[#parts + 1] = 'default avatar ' .. (M.SMN_AVATARS[v.avatar] or tostring(v.avatar)) end
+    if v.engage ~= nil then parts[#parts + 1] = 'normal attacks ' .. (v.engage and 'On' or 'Off') end
+    if v.between ~= nil then parts[#parts + 1] = 'between pulls ' .. (M.SMN_BETWEEN[v.between] or tostring(v.between)) end
+    return table.concat(parts, ', ')
+end
+
+-- the three words of the wire ("-" = not in the set)
+function M.smnset_words(v)
+    v = v or {}
+    return v.avatar ~= nil and tostring(v.avatar) or '-', v.engage ~= nil and (v.engage and '1' or '0') or '-',
+        v.between ~= nil and tostring(v.between) or '-'
+end
+
+function M.smnset_take(num, items)
+    local f = items[1]
+    if f == nil or f[3] ~= 'smnmode' then
+        return false, 'the Summoner settings of the Rule Set were not readable'
+    end
+
+    local function number(word)
+        if word == nil or word == '' or word == '-' then
+            return nil
+        end
+
+        return tonumber(word)
+    end
+
+    local engage = nil
+    if f[5] == '1' or f[5] == '0' then
+        engage = f[5] == '1'
+    end
+
+    S.smnSet = S.smnSet or { modes = {} }
+    S.smnSet.modes[num] = { avatar = number(f[4]), engage = engage, between = number(f[6]), at = now() }
+end
+
+-- what a saved Rule Set carries, or nil while it is not known yet (asked for quietly, one question at a time)
+function M.smnset_get(num)
+    if num == nil or num <= 0 or not M.smnset_ready() then
+        return nil
+    end
+
+    S.smnSet = S.smnSet or { modes = {} }
+    local known = S.smnSet.modes[num]
+    local asked = S.smnSet.asked
+    if known == nil and not (S.smnSet.failed or {})[num] and (asked == nil or asked.num ~= num or now() - asked.at > 6) and not T.busy() then
+        S.smnSet.asked = { num = num, at = now() }
+        read_request({ 'smnmode', tostring(num) }, function(items)
+            return M.smnset_take(num, items)
+        end, function()
+            S.smnSet.failed = S.smnSet.failed or {}
+            S.smnSet.failed[num] = true
+        end, nil, true)
+    end
+
+    return known
+end
+
+-- the Rule Set open in the editor when it can carry them: a saved Summoner set (not the Stock view), or nil
+function M.smnset_draft()
+    local d = S.draft
+    if d == nil or not M.smnset_ready() or d.job ~= 'SMN' or (d.num or 0) <= 0 or d.stockView then
+        return nil
+    end
+
+    return d
+end
+
+-- what a draft carries for a share code: a saved set's, else what a code or a copy brought; nil for none
+function M.smnset_of(d)
+    if d == nil or d.job ~= 'SMN' then
+        return nil
+    end
+
+    local v = d.smnWant
+    if (d.num or 0) > 0 and not d.stockView and S.smnSet and S.smnSet.modes[d.num] then
+        v = S.smnSet.modes[d.num]
+    end
+
+    return M.smnset_any(v) and { avatar = v.avatar, engage = v.engage, between = v.between } or nil
+end
+
+-- a saved Summoner set whose settings are not known yet (false once the server could not say)
+function M.smnset_waits(d)
+    if d == nil or d.job ~= 'SMN' or (d.num or 0) <= 0 or d.stockView or not M.smnset_ready() then
+        return false
+    end
+
+    return not (S.smnSet and (S.smnSet.modes[d.num] or (S.smnSet.failed or {})[d.num]))
+end
+
+-- one setting chosen for the set (value nil: taken out of the set): saved on the Rule Set at once, its rules are not touched
+function M.smnset_put(num, key, value)
+    local known = S.smnSet and S.smnSet.modes[num] or {}
+    local want = { avatar = known.avatar, engage = known.engage, between = known.between }
+    want[key] = value
+    if T.busy() then
+        return busy_say()
+    end
+
+    local a, e, b = M.smnset_words(want)
+    read_request({ 'smnmodeset', tostring(num), a, e, b }, function(items)
+        return M.smnset_take(num, items)
+    end, function(_, _, job)
+        say('The Summoner setting was not saved on the Rule Set' .. ((type(job) == 'table' and job.error) and (': ' .. tostring(job.error)) or '.'), 'warn')
+    end)
+    return true
+end
+
+-- under the Rule Set's title (editor_panel): what a code or a copy brought is put on the set once it is saved, and one line
+-- says what the set carries
+function M.smnset_draw(d)
+    if d == nil or d.job ~= 'SMN' or not M.smnset_ready() then
+        return
+    end
+
+    local g = imgui()
+    if (d.num or 0) <= 0 or d.stockView then
+        if d.smnWant ~= nil and not d.stockView then
+            g.TextDisabled((d.imported and 'Summoner settings from the code (' or 'Summoner settings from the copied set (')
+                .. M.smnset_text(d.smnWant) .. '): set when you save the Rule Set.')
+        end
+
+        return
+    end
+
+    if d.smnWant ~= nil and not d.dirty and not T.busy() then
+        local want = d.smnWant
+        d.smnWant = nil
+        local a, e, b = M.smnset_words(want)
+        S.smnSet = S.smnSet or { modes = {} }
+        read_request({ 'smnmodeset', tostring(d.num), a, e, b }, function(items)
+            return M.smnset_take(d.num, items)
+        end, function(_, _, job)
+            say('The Summoner settings were not put on the Rule Set' .. ((type(job) == 'table' and job.error) and (': ' .. tostring(job.error)) or '.'), 'warn')
+        end)
+    end
+
+    local carried = M.smnset_get(d.num)
+    if M.smnset_any(carried) then
+        wrapped(M.theme.secondary, 'For every Summoner that uses this Rule Set: ' .. M.smnset_text(carried) .. ' (Summoner section below).')
+    end
+end
+
+-- the choice beside one of the three settings in the Summoner section: Mate's own / This Rule Set. setD: M.smnset_draft();
+-- carried: what that set carries; own: the mate's own value, which the set takes when it is chosen
+function M.smnset_from(key, setD, carried, own)
+    if setD == nil or carried == nil then
+        return
+    end
+
+    local g = imgui()
+    local cur = carried[key] ~= nil and 1 or 0
+    same(s(8))
+    if setD.readonly then
+        g.TextDisabled(M.SMNSET_FROM[cur])
+        return
+    end
+
+    width(s(130))
+    local picked = combo('##gsq-smn-from-' .. key, cur, { 0, 1 }, function(v) return M.SMNSET_FROM[v] end)
+    tooltip(M.SMNSET_HELP)
+    if picked ~= cur then
+        if picked == 1 then
+            M.smnset_put(setD.num, key, own)
+        else
+            M.smnset_put(setD.num, key, nil)
+        end
+    end
+end
+
 function M.smn_dirty()
     local m = S.smn
     if not (m and m.data and m.edit) then
@@ -15289,14 +16227,37 @@ local function smn_panel(mate)
     -- (0.4.3, 2026-11-30, the owner: "a default avatar is reasonable, the rest should be controlled by Gambits") the chosen Rule
     -- Set has Blood Pact rules: they decide every pact, avatar switches included, so only the avatar's own settings stay here
     local fromSet = (d.setPacts or 0) > 0
+    -- (0.4.73, server cap smnset1) Default avatar, Normal attacks and Between pulls: each the mate's own, or kept in the Rule
+    -- Set open in the editor (a choice beside it, M.smnset_from). A setting the set carries shows and changes the set's
+    -- value (saved at once); the mate's own stays as it is underneath.
+    local setD = M.smnset_draft()
+    local carried = setD ~= nil and M.smnset_get(setD.num) or nil
+    local setLocked = setD ~= nil and setD.readonly == true
     label(fromSet and 'Default avatar' or 'Avatar')
     width(s(180))
-    e.avatar = combo('##gsq-smn-av', e.avatar, M.smn_avatar_values(), function(v) return M.SMN_AVATARS[v] end,
-        function(v) return v == 10 and M.SMN_HELP.none or nil end)
+    if carried ~= nil and carried.avatar ~= nil then
+        local picked = combo('##gsq-smn-av-set', carried.avatar, M.smn_avatar_values(), function(v) return M.SMN_AVATARS[v] end,
+            function(v) return v == 10 and M.SMN_HELP.none or nil end)
+        if picked ~= carried.avatar and not setLocked then
+            M.smnset_put(setD.num, 'avatar', picked)
+        end
+    else
+        e.avatar = combo('##gsq-smn-av', e.avatar, M.smn_avatar_values(), function(v) return M.SMN_AVATARS[v] end,
+            function(v) return v == 10 and M.SMN_HELP.none or nil end)
+    end
     tooltip((fromSet and M.SMN_HELP.defaultAvatar or M.SMN_HELP.avatar) .. (M.cap('smn4') and ('\n\n' .. M.SMN_HELP.none) or ''))
+    M.smnset_from('avatar', setD, carried, e.avatar)
     label('Normal attacks')
     width(s(90))
-    e.engage = onoff('##gsq-smn-eng', e.engage, M.SMN_HELP.engage)
+    if carried ~= nil and carried.engage ~= nil then
+        local picked = onoff('##gsq-smn-eng-set', carried.engage, M.SMN_HELP.engage)
+        if picked ~= carried.engage and not setLocked then
+            M.smnset_put(setD.num, 'engage', picked)
+        end
+    else
+        e.engage = onoff('##gsq-smn-eng', e.engage, M.SMN_HELP.engage)
+    end
+    M.smnset_from('engage', setD, carried, e.engage)
     if not fromSet then
         label('Rage')
         width(s(180))
@@ -15309,8 +16270,16 @@ local function smn_panel(mate)
     end
     label('Between pulls')
     width(s(180))
-    e.between = combo('##gsq-smn-btw', e.between, { 0, 1, 2 }, function(v) return M.SMN_BETWEEN[v] end)
+    if carried ~= nil and carried.between ~= nil then
+        local picked = combo('##gsq-smn-btw-set', carried.between, { 0, 1, 2 }, function(v) return M.SMN_BETWEEN[v] end)
+        if picked ~= carried.between and not setLocked then
+            M.smnset_put(setD.num, 'between', picked)
+        end
+    else
+        e.between = combo('##gsq-smn-btw', e.between, { 0, 1, 2 }, function(v) return M.SMN_BETWEEN[v] end)
+    end
     tooltip(M.SMN_HELP.between)
+    M.smnset_from('between', setD, carried, e.between)
     if not fromSet then
         label('Support out of combat')
         width(s(90))
@@ -15326,7 +16295,31 @@ local function smn_panel(mate)
             M.smn_save_settings(mate.slot, e)
         end
     end)
-    tooltip('Store these for ' .. mate.name .. ' (the server checks them). An out mate uses them at once.')
+    tooltip('Store ' .. mate.name .. '\'s own settings (the server checks them). An out mate uses them at once.')
+    -- (0.4.73) which is which: Save settings is for the mate's own; what a Rule Set carries is saved with that set
+    if M.smnset_ready() then
+        local chosenSet = (mate.chosen or 0) > 0 and mate.chosen or nil
+        if setD ~= nil and M.smnset_any(carried) then
+            wrapped(M.theme.secondary, string.format('From this Rule Set ("%s"): %s. Saved in the Rule Set at once, for every Summoner that '
+                .. 'uses it. Save settings stores only %s\'s own.', tostring(setD.name), M.smnset_text(carried), mate.name))
+        elseif setD ~= nil and carried ~= nil then
+            wrapped(M.theme.secondary, string.format('Save settings stores these for %s. Choose "This Rule Set" beside a setting to keep it in '
+                .. '"%s" instead.', mate.name, tostring(setD.name)))
+        else
+            wrapped(M.theme.secondary, 'Save settings stores these for ' .. mate.name .. '. Default avatar, Normal attacks and Between pulls '
+                .. 'can also be kept in a saved Summoner Rule Set of yours: open it in the editor.')
+        end
+
+        if setD ~= nil and M.smnset_any(carried) and chosenSet ~= setD.num then
+            wrapped(M.theme.gold, mate.name .. ' does not use this Rule Set now: its own settings apply to it.')
+        elseif chosenSet ~= nil and (setD == nil or chosenSet ~= setD.num) then
+            local runs = M.smnset_get(chosenSet)
+            if M.smnset_any(runs) then
+                wrapped(M.theme.gold, string.format('%s\'s own Rule Set (%d) sets: %s. That wins over the settings here.', mate.name,
+                    chosenSet, M.smnset_text(runs)))
+            end
+        end
+    end
 
     g.Separator()
     if fromSet then
@@ -15446,7 +16439,9 @@ local function smn_section(mate)
         open = not open
     end
 
-    tooltip('How ' .. mate.name .. ' uses avatars and Blood Pacts: settings and pact rules, separate from Rule Sets.')
+    tooltip(M.smnset_ready() and ('How ' .. mate.name .. ' uses avatars and Blood Pacts. Its own settings and pact rules are stored here; '
+        .. 'Default avatar, Normal attacks and Between pulls can be kept in a Rule Set instead.')
+        or ('How ' .. mate.name .. ' uses avatars and Blood Pacts: settings and pact rules, separate from Rule Sets.'))
     S.smnOpen = open -- (for this session; not a saved setting, so the settings file stays as it was)
 
     if open then

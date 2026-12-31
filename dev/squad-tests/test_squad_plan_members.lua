@@ -426,6 +426,21 @@ do
     -- turn orders
     check(W.tables['##k3turns'] and anyText(W, 'Tanks') and anyText(W, 'Sleepers') and anyText(W, 'Stunners') and anyText(W, 'Raisers')
           and anyText(W, 'Two-hours') and anyText(W, '1 Oriel - 2 Koten'), 'the five turn orders, the tanks in order')
+    -- (1.95, 2026-12-30) the Dispellers order only with the server's word allydispel1
+    check(not anyText(W, 'Dispellers') and W.button('##k3turndispellers') == nil, 'no allydispel1 (an older server): no Dispellers order')
+    do
+        local caps = plan.K ~= nil and plan.K.X ~= nil and plan.K.X.caps or nil
+        if caps then
+            caps.allydispel1 = true
+            W.frame()
+            check(anyText(W, 'Dispellers') and anyText(W, 'take turns on Dispel and Finale') and W.button('Change...##k3turndispellers') ~= nil,
+                'with allydispel1: the Dispellers order is listed, with its Change... button')
+            caps.allydispel1 = nil
+            W.frame()
+        else
+            check(false, 'the test cannot reach the menu\'s cap words')
+        end
+    end
     W.click('##k3turntanks', 1)
     check(W.opened['##k3turnpoptanks'], 'Change... opens its pop-up')
     W.popupOpen['##k3turnpoptanks'] = true; W.frame()

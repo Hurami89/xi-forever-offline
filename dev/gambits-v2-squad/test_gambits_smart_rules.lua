@@ -253,11 +253,11 @@ for i, kind in ipairs(SC.KINDS) do
     local rule = { on = true, target = 'TARGET', cond = 'HPP_LT', arg = '50', kind = kind, name = NAME[kind] }
     local c = SC.encode({ job = 'WAR', name = 'x', rules = { rule } })
     local b = c and SC.decode(c)
-    local format = i > 22 and 'GSG' or i > 18 and 'GSF' or i > 17 and 'GS7' or i > 7 and 'GS6' or kind == 'burstcap' and 'GS2' or 'GS1'
+    local format = i > 23 and 'GSH' or i > 22 and 'GSG' or i > 18 and 'GSF' or i > 17 and 'GS7' or i > 7 and 'GS6' or kind == 'burstcap' and 'GS2' or 'GS1'
     check(b ~= nil and c:sub(1, 3) == format and Ed.encode_rule(b.rules[1]) == Ed.encode_rule(rule), kind .. ' in ' .. format .. ' - ' .. tostring(c and c:sub(1, 3)))
 end
 for _, kind in ipairs(Ed.NEW_KINDS) do check(shared[kind], kind .. ' can be shared') end
-local none, newer = SC.decode((code or 'GSG'):gsub('^GS.', 'GSH')) -- (2026-12-27: G = 16 is Rune to fit; H is the next)
+local none, newer = SC.decode((code or 'GSG'):gsub('^GS.', 'GSJ')) -- (2026-12-27: G = 16 is Rune to fit; 2026-12-30: H = 17 is Best Threnody, I = 18 the Summoner settings; J is the next)
 check(none == nil and tostring(type(newer) == 'table' and newer[1] or newer):find('newer', 1, true) ~= nil, 'the next format asks for an update - ' .. tostring(type(newer) == 'table' and newer[1] or newer))
 -- (2026-12-27) every row of every Stock set can be written as the rule list's line and as the full sentence. A value
 -- condition among the plain words of M.COND_SHORT stopped the whole rule list ("attempt to concatenate a table value").

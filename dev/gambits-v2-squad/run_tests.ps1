@@ -94,6 +94,8 @@ try {
     @{ n = 'kept drafts, gear in Duplicate and Export, long names in codes 0.4.66 (test_gambits_review_fixes.lua)'; a = @('test_gambits_review_fixes.lua', $lua, $gl, $ja, $add, $Work) },
     @{ n = 'Keep buffs up, Weaken enemy 0.4.67 (test_gambits_smart_rules.lua)'; a = @('test_gambits_smart_rules.lua', $lua, $gl, $ja, $add, $Work, $Server) },
     @{ n = 'Diabolos in the avatar lists 0.4.65 (test_gambits_diabolos.lua)'; a = @('test_gambits_diabolos.lua', $add) },
+    @{ n = 'a Blood Pact''s gear set, Summoner settings in a Rule Set 0.4.73 (test_gambits_smn_set.lua)'; a = @('test_gambits_smn_set.lua', $add, $Server) },
+    @{ n = 'Copy / Paste rule, Best Threnody, role subjects, skillchain partner 0.4.73 (test_gambits_sugg_1230.lua)'; a = @('test_gambits_sugg_1230.lua', $lua, $gl, $ja, $add, $Work, $Server) },
     @{ n = 'squad ability checks and merits (test_squad_ability_checks.lua)'; a = @('test_squad_ability_checks.lua', $Server) },
     @{ n = 'Stock sets as the default, pets and weapon skills as rows (server test_squad_stock_sets.lua)'; a = @((Join-Path $Server 'modules\custom\tests\test_squad_stock_sets.lua'), $Server) }
         )

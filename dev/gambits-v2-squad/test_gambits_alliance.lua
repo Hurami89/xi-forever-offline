@@ -246,9 +246,11 @@ check(SC.decode((wideCode:gsub('^GSC', 'GSD'))) ~= nil, 'GSD (format 13) is read
 check(SC.decode((wideCode:gsub('^GSC', 'GSE'))) ~= nil, 'GSE (format 14) is read')
 check(SC.decode((wideCode:gsub('^GSC', 'GSF'))) ~= nil, 'GSF (format 15) is read')
 check(SC.decode((wideCode:gsub('^GSC', 'GSG'))) ~= nil, 'GSG (format 16) is read')
-local _, future = SC.decode((wideCode:gsub('^GSC', 'GSH')))
-check(tostring(future):find('update Gambits', 1, true) ~= nil, 'a future GSH code asks for an update')
-check(SC.VERSION == 16 and SC.wire(16) == 'G' and SC.wire(15) == 'F' and SC.wire(14) == 'E' and SC.wire(9) == '9' and SC.wire(10) == 'A' and SC.wire(11) == 'B' and SC.wire(12) == 'C' and SC.wire(13) == 'D', 'formats past 9 are one letter (upstream: 10 = A, 11 = B)')
+-- (2026-12-30, Gambits 0.4.73) GSH (format 17) is this Gambits' own: 4 bits a condition subject, so a GSC code renamed to GSH
+-- is not one. GSI (format 18) adds the Summoner settings a set carries. GSJ is the next
+local _, future = SC.decode((wideCode:gsub('^GSC', 'GSJ')))
+check(tostring(future):find('update Gambits', 1, true) ~= nil, 'a future GSJ code asks for an update')
+check(SC.VERSION == 18 and SC.wire(18) == 'I' and SC.wire(17) == 'H' and SC.wire(16) == 'G' and SC.wire(15) == 'F' and SC.wire(14) == 'E' and SC.wire(9) == '9' and SC.wire(10) == 'A' and SC.wire(11) == 'B' and SC.wire(12) == 'C' and SC.wire(13) == 'D', 'formats past 9 are one letter (upstream: 10 = A, 11 = B)')
 check(tostring(select(2, SC.decode('GS01' .. wideCode:sub(4)))):find('before v0.4.27', 1, true) ~= nil, 'a GS01 code of the test build before v0.4.27 is named as such')
 -- (v0.4.27) a set with gear sets and the wide fields: format 12, both come back
 do

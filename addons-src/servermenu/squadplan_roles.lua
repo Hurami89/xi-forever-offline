@@ -7,7 +7,7 @@ calls init; without plans1 nothing here is drawn or sent).
                 !squad plan role <Name> <tank,melee,mage,ranged,healer | auto> (P 5.5, D17). (The Gambits window's own prl / prs
                 lines travel on the Gambits add-on's channel, which this menu does not read; the server writes both into
                 the same store.) "By job" ticked = nothing chosen: the role is read from the main job
-  turn orders   Tanks, Sleepers, Stunners, Raisers, Two-hours: who goes first where one member should act at a time. Read from
+  turn orders   Tanks, Sleepers, Stunners, Raisers, Two-hours, Dispellers (1.95): who goes first where one member should act at a time. Read from
                 alr (named by the player) or alrl (read from jobs and spells); changed with !squad role <role> <names in
                 turn order> | <role> off (squadally.lua M.turnNames / M.setTurn, the same the members' click menu uses)
 ]]
@@ -21,7 +21,10 @@ local M = {
                { 'sleepers', 'Sleepers', 'take turns on adds' },
                { 'stunners', 'Stunners', 'take turns on area moves' },
                { 'raisers', 'Raisers', 'one per fallen member' },
-               { '2hr', 'Two-hours', 'the order "/p 2hr" calls them in' } },
+               { '2hr', 'Two-hours', 'the order "/p 2hr" calls them in' },
+               -- (1.95, 2026-12-30) only from a server with the word allydispel1: rules marked "in turn" that cast Dispel, Magic
+               -- Finale, Blank Gaze or Geist Wall go by this order (before, by the stunners')
+               { 'dispellers', 'Dispellers', 'take turns on Dispel and Finale', cap = 'allydispel1' } },
 };
 
 local plan, K = nil, nil;
@@ -168,7 +171,7 @@ local function turnOrders()
     imgui.SameLine(0, 8);
     K.dimText('who goes first where one member should act at a time');
     plan.table('k3turns', { { 'Order', 80 }, { 'Members, in order', 300, min = 130, grow = true }, { '', 230, min = 200 }, { '', 80, fit = { 'Change...' } } }, { height = 0, freeze = 1 }, function(T)
-        for _, o in ipairs(M.ORDERS) do
+        for _, o in ipairs(M.ORDERS) do if o.cap == nil or (K.X.caps ~= nil and K.X.caps[o.cap] == true) then
             local role, label, note = o[1], o[2], o[3];
             local names, byJob = ally.turnNames(plan, role);
             T.row(); T.col();
@@ -188,7 +191,7 @@ local function turnOrders()
             T.col();
             if K.button('Change...', 'k3turn' .. role, 0, 0) and K.has('OpenPopup') then imgui.OpenPopup('##k3turnpop' .. role); end
             plan.popup('k3turnpop' .. role, function() changeBody(role, label); end);
-        end
+        end end
     end);
 end
 

@@ -24,7 +24,7 @@ VOCABULARY (format 1) must never be reordered or shortened: new words go to a ne
 
 local C = {}
 C.PREFIX = 'GS'
-C.VERSION = 16      -- the newest format this file writes and reads (it reads 1-15 too; 16 "G", 2026-12-27, Gambits 0.4.71: as 12, written only for a set with Rune to fit, a luopan distance or a rune-fit condition); the format is ONE character after GS: 1-9 a digit, 10 "A", 11 "B", 12 "C", 13 "D", 14 "E", 15 "F" (C.wire); 15 (2026-12-26, Gambits 0.4.67): as 12, written only for a set with Keep buffs up, Weaken enemy, Regen to fit or Curaga to fit; 14 (2026-12-17, Gambits 0.4.61): as 12, written only for a set with The main tank is not on this monster; 13 (2026-12-14, alliances, Gambits 0.4.50): as 12, written only for a set with My hate below N% of the tank's, so an older Gambits says "update"; 12 (2026-12-14, alliances): the wide fields, after the start set (upstream's v0.4.29 took 11 for the start set: the alliance branch's 11 and 12 before it are 12 and 13 now; 10 and 11 of the alliance branch before v0.4.27, then written GS01 / GS02, became 11 and 12 there, as upstream's gear sets took 10); 11 (2026-12-15, written "B": a rule's gear set for the start of a cast, r.gss; only a set that has one is written so); 10 (2026-12-14, written "A" in the code: the format is one character): gear sets by name, on rules and for Fighting / Idle / Resting, never their pieces; 9 (2026-12-14): conditions about Its pet, the role Healer as a filter; 8 (2026-12-13): the conditions My hate, Enemy name and Enemy move; 7 (2026-12-12): Sneak + Trick Attack with a weapon skill; 6 (2026-12-12): the newer action kinds; 4 (2026-12-05): Also out of combat; 5 (2026-12-08): Refresh early
+C.VERSION = 18      -- the newest format this file writes and reads (it reads 1-17 too; 18 "I", 2026-12-30, Gambits 0.4.73: as 17, with the Summoner settings a set carries after its gear sets, written only for a set that carries some (C.SMN_FORMAT); 17 "H", 2026-12-30, Gambits 0.4.73: as 12 with 4 bits a condition subject, written only for a set with Best Threnody for its weakness, a condition about a party role or a skillchain partner "you"; 16 "G", 2026-12-27, Gambits 0.4.71: as 12, written only for a set with Rune to fit, a luopan distance or a rune-fit condition); the format is ONE character after GS: 1-9 a digit, 10 "A", 11 "B", 12 "C", 13 "D", 14 "E", 15 "F" (C.wire); 15 (2026-12-26, Gambits 0.4.67): as 12, written only for a set with Keep buffs up, Weaken enemy, Regen to fit or Curaga to fit; 14 (2026-12-17, Gambits 0.4.61): as 12, written only for a set with The main tank is not on this monster; 13 (2026-12-14, alliances, Gambits 0.4.50): as 12, written only for a set with My hate below N% of the tank's, so an older Gambits says "update"; 12 (2026-12-14, alliances): the wide fields, after the start set (upstream's v0.4.29 took 11 for the start set: the alliance branch's 11 and 12 before it are 12 and 13 now; 10 and 11 of the alliance branch before v0.4.27, then written GS01 / GS02, became 11 and 12 there, as upstream's gear sets took 10); 11 (2026-12-15, written "B": a rule's gear set for the start of a cast, r.gss; only a set that has one is written so); 10 (2026-12-14, written "A" in the code: the format is one character): gear sets by name, on rules and for Fighting / Idle / Resting, never their pieces; 9 (2026-12-14): conditions about Its pet, the role Healer as a filter; 8 (2026-12-13): the conditions My hate, Enemy name and Enemy move; 7 (2026-12-12): Sneak + Trick Attack with a weapon skill; 6 (2026-12-12): the newer action kinds; 4 (2026-12-05): Also out of combat; 5 (2026-12-08): Refresh early
 C.MAX_CODE = 6000   -- characters of one code (32 of the longest rules are far below this)
 C.MAX_RULES = 32
 C.MAX_TEXT  = 160  -- characters of one name in the code (2026-12-26: 48 was too short for three long effect names)
@@ -63,6 +63,23 @@ C.KINDS[#C.KINDS + 1] = 'curagafit'
 C.KINDS_15 = #C.KINDS
 C.KINDS[#C.KINDS + 1] = 'rune'
 C.CONDITIONS_16 = { PET_FAR_FROM_ENEMY = true, NO_RUNE_FOR_CAST = true }
+-- (format 17, 2026-12-30, Gambits 0.4.73) one more kind, the party roles as condition subjects (5-9: a subject takes 4 bits
+-- instead of 3, the only change of layout from 12), and a value on SC_PARTNER_READY ("YOU": the skillchain partner is the
+-- player). Only a set with one of them is written as format 17. A partner named by a squad mate's name never travels: the
+-- editor leaves it out of the code (the name means nobody in another player's squad).
+C.KINDS_16 = #C.KINDS
+C.KINDS[#C.KINDS + 1] = 'threnweak'
+C.SUBJECTS_16 = #C.SUBJECTS -- (how many subjects a format 9-16 code can name)
+for _, subject in ipairs({ 'ROLE_TANK', 'ROLE_HEALER', 'ROLE_MELEE', 'ROLE_MAGE', 'ROLE_RANGED' }) do
+    C.SUBJECTS[#C.SUBJECTS + 1] = subject
+end
+C.PARTNER_YOU = 'YOU'
+-- (2026-12-31, Gambits 0.4.73, still format 17: no released Gambits writes or reads it yet) subject 10: the condition is
+-- about the player ("you", the editor's NAME_YOU). A condition about a member named by name never travels: the editor
+-- takes the name off and switches that rule off in the code; a row that still has one is refused here ("unknown condition
+-- subject"), so a name cannot leave by mistake.
+C.SUBJECT_YOU = 'NAME_YOU'
+C.SUBJECTS[#C.SUBJECTS + 1] = C.SUBJECT_YOU
 -- (format 8, 2026-12-13) written as format 7, but only for a set with one of these conditions: an older Gambits does not know them
 -- and must say "update"
 C.CONDITIONS_8 = { HATE_LT = true, HATE_GTE = true, ENEMY_NAMED = true, NOT_ENEMY_NAMED = true, ENEMY_MOVE = true }
@@ -393,6 +410,38 @@ function C.gearName(name)
     return type(name) == 'string' and name ~= '' and #name <= 16 and string.find(name, '[^%w %-%.]') == nil
 end
 
+-- (format 18, 2026-12-30, Discord squad-suggestions) the Summoner settings a Summoner's Rule Set carries, d.smn = { avatar =
+-- 0-11, engage = true | false, between = 0-2 }, each optional: one that is there wins over the mate's own for every Summoner
+-- that uses the set. Written right after the gear sets of the modes: for each of the three one bit "given", then its value
+-- (avatar 4 bits, normal attacks 1 bit, between pulls 2 bits). Only a set that carries one is written as format 18; every
+-- other set keeps its older code, byte for byte, and an older Gambits says "update" to a format 18 code.
+-- The rest of a format 18 code is laid out as format 17 ("H": a condition subject takes 4 bits instead of 3, so that the
+-- party roles fit as subjects 5-9). A subject or an action kind this file does not know, in a code of format 17 or later,
+-- is refused with "update Gambits" (C.decode), never read as something else.
+C.SMN_FORMAT = 18
+-- (format 17 is defined above: the party roles as subjects, Best Threnody, the skillchain partner "you". No format this file
+-- reads is left unwritten; the list stays for a Gambits that has 18 without 17.)
+C.FREE_FORMATS = {}
+C.SMN_AVATAR_MAX = 11
+function C.smnProblem(smn)
+    if smn == nil then
+        return nil
+    elseif type(smn) ~= 'table' then
+        return 'the Summoner settings are not readable'
+    end
+
+    local a, b = smn.avatar, smn.between
+    if a ~= nil and (type(a) ~= 'number' or a ~= math.floor(a) or a < 0 or a > C.SMN_AVATAR_MAX) then
+        return 'the default avatar of the Summoner settings is not one'
+    elseif smn.engage ~= nil and type(smn.engage) ~= 'boolean' then
+        return 'normal attacks of the Summoner settings must be on or off'
+    elseif b ~= nil and (type(b) ~= 'number' or b ~= math.floor(b) or b < 0 or b > 2) then
+        return 'between pulls of the Summoner settings is not a choice'
+    end
+
+    return nil
+end
+
 local function isNumberText(s)
     return type(s) == 'string' and string.match(s, '^[1-9]%d*$') ~= nil and #s <= 9 or s == '0'
 end
@@ -491,6 +540,22 @@ function C.encode(d)
                 version = math.max(version, 16)
             end
         end
+
+        -- (format 17) ... or Best Threnody for its weakness, a condition about a party role, or a skillchain partner
+        if (KIND_IX[r.kind or ''] or 0) > C.KINDS_16 then
+            version = math.max(version, 17)
+        end
+
+        for slot, key in ipairs({ 'of1', 'of2', 'of3', 'of4', 'of5', 'of6', 'of7', 'of8' }) do
+            if (SUBJECT_IX[r[key] or ''] or 0) > C.SUBJECTS_16 then
+                version = math.max(version, 17)
+            end
+
+            local argKey = slot == 1 and 'arg' or ('arg' .. slot)
+            if r[slot == 1 and 'cond' or ('cond' .. slot)] == 'SC_PARTNER_READY' and r[argKey] ~= nil and r[argKey] ~= '' then
+                version = math.max(version, 17)
+            end
+        end
     end
 
     -- (format 10, gear swaps for squads) ... or a gear set: on a rule (r.gs) or for a mode (d.gear = { fight, idle, rest }).
@@ -528,6 +593,20 @@ function C.encode(d)
 
             version = math.max(version, 11) -- (an alliance set stays 12 or 13: the same layout and more)
         end
+    end
+
+    -- (format 18) ... or the Summoner settings the set carries (C.SMN_FORMAT)
+    local smn = nil
+    if type(d.smn) == 'table' and (d.smn.avatar ~= nil or d.smn.engage ~= nil or d.smn.between ~= nil) then
+        local why = C.smnProblem(d.smn)
+        if why then
+            return nil, why
+        elseif d.job ~= 'SMN' then
+            return nil, 'Summoner settings belong to a Summoner\'s Rule Set'
+        end
+
+        smn = d.smn
+        version = math.max(version, C.SMN_FORMAT)
     end
 
     for i, r in ipairs(d.rules) do
@@ -628,6 +707,24 @@ function C.encode(d)
         end
     end
 
+    if version >= C.SMN_FORMAT then -- (format 18) the Summoner settings, each with its "given" bit
+        local s = smn or {}
+        w.bits(1, s.avatar ~= nil and 1 or 0)
+        if s.avatar ~= nil then
+            w.bits(4, s.avatar)
+        end
+
+        w.bits(1, s.engage ~= nil and 1 or 0)
+        if s.engage ~= nil then
+            w.bits(1, s.engage and 1 or 0)
+        end
+
+        w.bits(1, s.between ~= nil and 1 or 0)
+        if s.between ~= nil then
+            w.bits(2, s.between)
+        end
+    end
+
     for i, r in ipairs(d.rules) do
         w.bits(1, r.on == false and 0 or 1)
         token(r.target)
@@ -662,7 +759,7 @@ function C.encode(d)
                 end
 
                 for _, key in ipairs(SUBJECT_KEYS) do
-                    w.bits(version >= 9 and 3 or 2, r[key] and SUBJECT_IX[r[key]] or 0)
+                    w.bits(version >= 17 and 4 or version >= 9 and 3 or 2, r[key] and SUBJECT_IX[r[key]] or 0)
                 end
 
                 w.bits(1, r.wake == true and 1 or 0)
@@ -703,7 +800,7 @@ function C.encode(d)
                 end
 
                 for _, key in ipairs(WIDE_SUBJECTS) do
-                    w.bits(3, r[key] and SUBJECT_IX[r[key]] or 0)
+                    w.bits(version >= 17 and 4 or 3, r[key] and SUBJECT_IX[r[key]] or 0)
                 end
 
                 for _, key in ipairs(WIDE_ORS) do
@@ -778,7 +875,8 @@ function C.decode(text)
         return nil, 'this code was made by an alliance test build of Gambits before v0.4.27: make the code again with this one'
     end
 
-    if format < 1 or format > C.VERSION then
+    -- (format 18) a format this file does not write (C.FREE_FORMATS: 17) is a newer Gambits' too
+    if format < 1 or format > C.VERSION or C.FREE_FORMATS[format] then
         return nil, string.format('this code was made by a newer Gambits (format %d); this one reads formats 1-%d: update Gambits',
             format, C.VERSION)
     end
@@ -880,6 +978,32 @@ function C.decode(text)
             end
         end
 
+        -- (format 18) the Summoner settings the set carries
+        local smn = nil
+        if format >= C.SMN_FORMAT then
+            smn = {}
+            if r.bits(1) == 1 then
+                smn.avatar = r.bits(4)
+            end
+
+            if r.bits(1) == 1 then
+                smn.engage = r.bits(1) == 1
+            end
+
+            if r.bits(1) == 1 then
+                smn.between = r.bits(2)
+            end
+
+            local why = C.smnProblem(smn)
+            if why then
+                error(why, 0)
+            elseif next(smn) == nil then
+                smn = nil
+            elseif job ~= 'SMN' then
+                error('the code has Summoner settings on a set of another job', 0)
+            end
+        end
+
         local rules = {}
         for i = 1, count do
             local row = { on = r.bits(1) == 1 }
@@ -894,7 +1018,7 @@ function C.decode(text)
             end
 
             local kindIx = r.bits(format >= 6 and 5 or 3) + 1
-            row.kind = kindIx <= (format >= 16 and #C.KINDS or format >= 15 and C.KINDS_15 or format >= 7 and C.KINDS_7 or format >= 6 and C.KINDS_6 or C.KINDS_OLD) and C.KINDS[kindIx] or nil
+            row.kind = kindIx <= (format >= 17 and #C.KINDS or format >= 16 and C.KINDS_16 or format >= 15 and C.KINDS_15 or format >= 7 and C.KINDS_7 or format >= 6 and C.KINDS_6 or C.KINDS_OLD) and C.KINDS[kindIx] or nil
             if row.kind == nil or (row.kind == 'burstcap' and format < 2) then
                 error('unknown action kind in rule ' .. i, 0)
             end
@@ -906,8 +1030,8 @@ function C.decode(text)
                 end
 
                 for _, key in ipairs(SUBJECT_KEYS) do
-                    local ix = r.bits(format >= 9 and 3 or 2)
-                    if ix > (format >= 9 and #C.SUBJECTS or format >= 3 and 3 or 2) then
+                    local ix = r.bits(format >= 17 and 4 or format >= 9 and 3 or 2)
+                    if ix > (format >= 17 and #C.SUBJECTS or format >= 9 and C.SUBJECTS_16 or format >= 3 and 3 or 2) then
                         error('unknown condition subject in rule ' .. i, 0)
                     end
 
@@ -944,8 +1068,8 @@ function C.decode(text)
                 end
 
                 for _, key in ipairs(WIDE_SUBJECTS) do
-                    local ix = r.bits(3)
-                    if ix > #C.SUBJECTS then
+                    local ix = r.bits(format >= 17 and 4 or 3)
+                    if ix > (format >= 17 and #C.SUBJECTS or C.SUBJECTS_16) then
                         error('unknown condition subject in rule ' .. i, 0)
                     end
 
@@ -984,10 +1108,16 @@ function C.decode(text)
             error('the code has data left over (it was changed)', 0)
         end
 
-        return { job = job, name = name, rules = rules, gear = gear }
+        return { job = job, name = name, rules = rules, gear = gear, smn = smn }
     end)
 
     if not ok then
+        -- (format 18) a subject or an action kind this file does not know, in a code of format 17 or later: a newer Gambits
+        -- made it (the party roles as subjects, Best Threnody ...). Said so; nothing of it is read.
+        if format >= 17 and string.find(tostring(result), '^unknown ') then
+            return nil, string.format('this code was made by a newer Gambits (%s): update Gambits', tostring(result))
+        end
+
         return nil, tostring(result)
     end
 

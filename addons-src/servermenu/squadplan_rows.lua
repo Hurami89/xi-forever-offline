@@ -51,6 +51,9 @@ R.KIND_TIPS = {
     bring = 'Bring the enemy to: once the monster is on it, the main tank (or the members named) walks it to the mark.',
     support = 'Support a party: healers look at that party first with cures and buffs that reach the alliance (Cure, Haste, Protect, Shell, -na, Raise).',
     mb = 'Burst element: their magic bursts use only that element; if the skillchain does not allow it, they do not burst. Only for rules with the action Magic burst: a rule that names a spell is not changed.',
+    -- (1.95, 2026-12-30, blitz) only from a server whose order list has it
+    holdhate = 'Hold at hate: a member stops its damage (melee, magic, normal attacks) while its hate is that % of the tank\'s or more, and starts again 20 lower. Tanks are never held; cures, support and hate moves go on. With no tank, or before the tank has hate, nobody is held.',
+    dodgespells = 'Run from area spells: when a monster they fight starts a wide area spell (King Behemoth\'s Meteor), they run clear of it, the main tank too, and come back after the cast. A member breaks its own spell to run. Auto: as far as the spell asks (Meteor 31 yalms: past 28.5 the cast fails for everyone). A number: that far from the monster; at 25 or less Meteor is not interrupted and may still hit. Run yourself: you are told when it starts.',
     attack = 'Attack my target: They fight it, also beyond the camp. Lifts their holds for it, not Hold two-hours. Ends when it dies, at Stop, Follow, Position here, or when you engage another.',
     stop = 'Stop: They stop and take no monster by themselves, until you order an attack or put your weapon away and engage again.',
     twohour = 'Two-hour now: the next member of the 2hr role whose two-hour is ready uses it; with nobody in the role, the first who can.',
@@ -127,6 +130,8 @@ R.KIND_TIPS3 = {
     weakness = 'Weakness: After a Raise, until the weakness is over. Rest: it stays out of the fight and sits, at the recovery mark if there is one. Its cures and Raises go on. When you walk on it gets up, comes along, and rests again where you stop. Act normally: it fights on.',
     raisewait = 'Wait for Raise: With no Raise after this many minutes it goes to its Home Point, also when you have left the area. 0 = Don\'t wait: it goes to its Home Point at once. A Raise already on its way still holds it. In a battlefield or an instance you are in it stays down.',
     support = 'Support a party: Cures and buffs go to that party first, also for rules on the lowest HP.',
+    holdhate = 'Hold at hate: A member stops its damage (melee, magic, normal attacks) while its hate is that % of the tank\'s or more, and starts again 20 lower. Tanks are never held; cures, support and hate moves go on. With no tank, or before the tank has hate, nobody is held.',
+    dodgespells = 'Run from area spells: when a monster they fight starts a wide area spell (King Behemoth\'s Meteor), they run clear of it, the main tank too, and come back after the cast. A member breaks its own spell to run. Auto: as far as the spell asks (Meteor 31 yalms: past 28.5 the cast fails for everyone). A number: that far from the monster; at 25 or less Meteor is not interrupted and may still hit. Run yourself: you are told when it starts.',
     attack = 'Attack my target: Everyone fights it until it is dead, also beyond the Engage distance and when you turn to another one. Ends at Stop, Follow, Position here or a new attack. Lifts their holds for this monster, not Hold two-hours.',
 };
 R.VALUE_TIPS3 = {
@@ -270,6 +275,12 @@ function R.valueTip(e, v, job)
             n, math.min(100, n + 20));
     end
     if e.id == 'standback' then return string.format('They keep at least %s yalms from the monster in fights.', v); end
+    -- (1.95, 2026-12-31, the owner) Run from area spells: how far
+    if e.id == 'dodgespells' and v == 'auto' then return 'As far as the spell asks: its radius and a little more (about 20 yalms for a 15 yalm spell). Meteor: 31 yalms, past the 28.5 at which the cast is interrupted for everyone.'; end
+    if e.id == 'dodgespells' and v == 'off' then return 'Ends it: they stand where they are when a monster casts.'; end
+    if e.id == 'dodgespells' and tonumber(v) then
+        return string.format('They run %s yalms from the monster.%s', v, tonumber(v) <= 28 and ' That close Meteor is not interrupted, and it may still hit them: it reaches 25 yalms round the one it is cast on.' or '');
+    end
     if e.id == 'support' then return string.format('Healers look at party %s first, then their own (pt2 and pt3 need a formed alliance).', v:sub(3)); end
     if e.id == 'mb' then return string.format('Their magic bursts use only %s; if the skillchain does not allow it, they do not burst.', v); end
     if e.id == 'tomark' then return string.format('They go to the mark %s and hold it: ' .. R.markTip(), v); end
@@ -311,6 +322,8 @@ function R.valueLabel(e, v, job)
     if id == 'restfight' and v ~= 'off' then return string.format('below %s%% MP', v); end
     if id == 'rest' and tonumber(v) then return string.format('below %s%%', v); end   -- (HP or MP)
     if id == 'standback' and v ~= 'off' then return string.format('%s yalms', v); end
+    if id == 'dodgespells' and v == 'auto' then return 'Auto'; end
+    if id == 'dodgespells' and tonumber(v) then return string.format('%s yalms', v); end
     return (v:gsub('_', ' '));
 end
 

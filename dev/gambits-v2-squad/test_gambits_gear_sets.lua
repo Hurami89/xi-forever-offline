@@ -77,7 +77,7 @@ check(src:find("or r.early == true or r.gs ~= nil or r.gss ~= nil then", 1, true
 check(src:find("fields[18] = (string.gsub(tostring(r.gss), ' ', '_'))", 1, true) ~= nil and src:find("M.gear_combo('##gsq-rulegearstart', d.job, r.gss)", 1, true) ~= nil, 'the start set is written as the 18th field and drawn')
 check(src:find("M.draw_rule_gear(r, S.draft, labelW)", 1, true) ~= nil and src:find("M.draw_set_gear(d, readonly)", 1, true) ~= nil, 'the two choices are drawn')
 check(src:find("'No gear set named ' .. name", 1, true) ~= nil, 'a name that is no set of yours is said on the rule')
-check(src:find("M.importGear = set.gear", 1, true) ~= nil and src:find("gear = gear })", 1, true) ~= nil, 'import and export carry the modes\' sets')
+check(src:find("M.importGear = set.gear", 1, true) ~= nil and src:find("gear = gear, smn = M.smnset_of(d) })", 1, true) ~= nil, 'import and export carry the modes\' sets') -- (0.4.73: and the Summoner settings)
 
 section('the 0 TP warning goes by the server\'s answer (0.4.44)')
 -- the function itself, read out of the editor and run with a stand-in M

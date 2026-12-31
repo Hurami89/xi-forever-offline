@@ -586,7 +586,8 @@ H.altw = function(f)
     if n then tacticNamed(f[1] or '').once[n] = num(f[3]); end
 end
 H.alin = function(f)
-    row('chips', { ends = f[1], text = f[2] or '', who = dash(f[3]), kind = dash(f[4]) });
+    -- (servermenu 1.95) a fifth field "kill": an attack order on the primary target, one chip for the two (its end ends both)
+    row('chips', { ends = f[1], text = f[2] or '', who = dash(f[3]), kind = dash(f[4]), both = f[5] == 'kill' or nil });
 end
 H.alst = function(f)
     incoming.st = true;
