@@ -29,6 +29,14 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • Moogle Tennis joins Crystal Boy. Scout seven rivals and play for the trophy in Ru'Lude Gardens. Bluffnix gives you the Rally Recollection for The Gobbiebag Part VII. If you finished it earlier, check your delivery box.
 • After three hours of play, log back in for 35,000 gil, a Page from the Dragon Chronicles, an Anniversary Ring and another 1% experience under Signet.
 
+### Squadmates
+• Plan > Support: choose when healers cure the tank, by the tank's jobs and the healer's job, and whether it gets Regen. It follows the tank the monster is really on, so an off tank that takes over gets the cures. Thanks blitz.
+• The same page has two songs for each Bard and two rolls for each Corsair of a party. They stay when you replace the mate, and two Bards in one party can change songs with Swap.
+• New in Gambits for this: the target Active tank, the condition Plan, and the actions Songs from the plan and Rolls from the plan. Without such a rule nothing changes.
+• Gambits conditions can ask for a main job or a support job, one or several.
+• Squad mages choose the sleeping spot that catches the most adds with Sleepga and Horde Lullaby, and leave the fight alone.
+• A squad Geomancer's luopan reaches the party as far as her other area spells.
+
 ### PS2 menu
 • An old question left on the screen no longer undoes what you did after it, and it waits while a cutscene plays.
 • Applying Gambits checks that the squad mate still has the same job, and your own Gambits show the set you really use.

@@ -25,7 +25,7 @@ local B = {
     CODE_PART = 80,      -- characters of a share code in one line to the server (a line holds 120 bytes)
     MAX_CODE = 64000,
     -- the Plan parts a Check line can open (P 4.1 alck part words)
-    PARTS = { members = 'Members', defaults = 'Defaults', tactics = 'Tactics', marks = 'Marks', roles = 'Roles', camp = 'Camp' },
+    PARTS = { members = 'Members', defaults = 'Defaults', tactics = 'Tactics', marks = 'Marks', roles = 'Roles', support = 'Support', camp = 'Camp' },
 };
 
 local plan, K = nil, nil;

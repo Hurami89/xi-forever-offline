@@ -24,7 +24,7 @@ VOCABULARY (format 1) must never be reordered or shortened: new words go to a ne
 
 local C = {}
 C.PREFIX = 'GS'
-C.VERSION = 18      -- the newest format this file writes and reads (it reads 1-17 too; 18 "I", 2026-12-30, Gambits 0.4.73: as 17, with the Summoner settings a set carries after its gear sets, written only for a set that carries some (C.SMN_FORMAT); 17 "H", 2026-12-30, Gambits 0.4.73: as 12 with 4 bits a condition subject, written only for a set with Best Threnody for its weakness, a condition about a party role or a skillchain partner "you"; 16 "G", 2026-12-27, Gambits 0.4.71: as 12, written only for a set with Rune to fit, a luopan distance or a rune-fit condition); the format is ONE character after GS: 1-9 a digit, 10 "A", 11 "B", 12 "C", 13 "D", 14 "E", 15 "F" (C.wire); 15 (2026-12-26, Gambits 0.4.67): as 12, written only for a set with Keep buffs up, Weaken enemy, Regen to fit or Curaga to fit; 14 (2026-12-17, Gambits 0.4.61): as 12, written only for a set with The main tank is not on this monster; 13 (2026-12-14, alliances, Gambits 0.4.50): as 12, written only for a set with My hate below N% of the tank's, so an older Gambits says "update"; 12 (2026-12-14, alliances): the wide fields, after the start set (upstream's v0.4.29 took 11 for the start set: the alliance branch's 11 and 12 before it are 12 and 13 now; 10 and 11 of the alliance branch before v0.4.27, then written GS01 / GS02, became 11 and 12 there, as upstream's gear sets took 10); 11 (2026-12-15, written "B": a rule's gear set for the start of a cast, r.gss; only a set that has one is written so); 10 (2026-12-14, written "A" in the code: the format is one character): gear sets by name, on rules and for Fighting / Idle / Resting, never their pieces; 9 (2026-12-14): conditions about Its pet, the role Healer as a filter; 8 (2026-12-13): the conditions My hate, Enemy name and Enemy move; 7 (2026-12-12): Sneak + Trick Attack with a weapon skill; 6 (2026-12-12): the newer action kinds; 4 (2026-12-05): Also out of combat; 5 (2026-12-08): Refresh early
+C.VERSION = 19      -- the newest format this file writes and reads (it reads 1-18 too; 19 "J", 2026-12-31, Gambits 0.4.74: as 18, written only for a set with a main job or support job condition or something that asks the plan (C.CONDITIONS_19, C.TARGETS_19, Songs / Rolls from the plan); 18 "I", 2026-12-30, Gambits 0.4.73: as 17, with the Summoner settings a set carries after its gear sets, written only for a set that carries some (C.SMN_FORMAT); 17 "H", 2026-12-30, Gambits 0.4.73: as 12 with 4 bits a condition subject, written only for a set with Best Threnody for its weakness, a condition about a party role or a skillchain partner "you"; 16 "G", 2026-12-27, Gambits 0.4.71: as 12, written only for a set with Rune to fit, a luopan distance or a rune-fit condition); the format is ONE character after GS: 1-9 a digit, 10 "A", 11 "B", 12 "C", 13 "D", 14 "E", 15 "F" (C.wire); 15 (2026-12-26, Gambits 0.4.67): as 12, written only for a set with Keep buffs up, Weaken enemy, Regen to fit or Curaga to fit; 14 (2026-12-17, Gambits 0.4.61): as 12, written only for a set with The main tank is not on this monster; 13 (2026-12-14, alliances, Gambits 0.4.50): as 12, written only for a set with My hate below N% of the tank's, so an older Gambits says "update"; 12 (2026-12-14, alliances): the wide fields, after the start set (upstream's v0.4.29 took 11 for the start set: the alliance branch's 11 and 12 before it are 12 and 13 now; 10 and 11 of the alliance branch before v0.4.27, then written GS01 / GS02, became 11 and 12 there, as upstream's gear sets took 10); 11 (2026-12-15, written "B": a rule's gear set for the start of a cast, r.gss; only a set that has one is written so); 10 (2026-12-14, written "A" in the code: the format is one character): gear sets by name, on rules and for Fighting / Idle / Resting, never their pieces; 9 (2026-12-14): conditions about Its pet, the role Healer as a filter; 8 (2026-12-13): the conditions My hate, Enemy name and Enemy move; 7 (2026-12-12): Sneak + Trick Attack with a weapon skill; 6 (2026-12-12): the newer action kinds; 4 (2026-12-05): Also out of combat; 5 (2026-12-08): Refresh early
 C.MAX_CODE = 6000   -- characters of one code (32 of the longest rules are far below this)
 C.MAX_RULES = 32
 C.MAX_TEXT  = 160  -- characters of one name in the code (2026-12-26: 48 was too short for three long effect names)
@@ -69,11 +69,21 @@ C.CONDITIONS_16 = { PET_FAR_FROM_ENEMY = true, NO_RUNE_FOR_CAST = true }
 -- editor leaves it out of the code (the name means nobody in another player's squad).
 C.KINDS_16 = #C.KINDS
 C.KINDS[#C.KINDS + 1] = 'threnweak'
+-- (format 19, 2026-12-31, Gambits 0.4.74) and Songs from the plan and Rolls from the plan
+C.KINDS_18 = #C.KINDS
+C.KINDS[#C.KINDS + 1] = 'plansongs'
+C.KINDS[#C.KINDS + 1] = 'planrolls'
 C.SUBJECTS_16 = #C.SUBJECTS -- (how many subjects a format 9-16 code can name)
 for _, subject in ipairs({ 'ROLE_TANK', 'ROLE_HEALER', 'ROLE_MELEE', 'ROLE_MAGE', 'ROLE_RANGED' }) do
     C.SUBJECTS[#C.SUBJECTS + 1] = subject
 end
 C.PARTNER_YOU = 'YOU'
+-- (2026-12-31, Gambits 0.4.73, still format 17: no released Gambits writes or reads it yet) subject 10: the condition is
+-- about the player ("you", the editor's NAME_YOU). A condition about a member named by name never travels: the editor
+-- takes the name off and switches that rule off in the code; a row that still has one is refused here ("unknown condition
+-- subject"), so a name cannot leave by mistake.
+C.SUBJECT_YOU = 'NAME_YOU'
+C.SUBJECTS[#C.SUBJECTS + 1] = C.SUBJECT_YOU
 -- (format 8, 2026-12-13) written as format 7, but only for a set with one of these conditions: an older Gambits does not know them
 -- and must say "update"
 C.CONDITIONS_8 = { HATE_LT = true, HATE_GTE = true, ENEMY_NAMED = true, NOT_ENEMY_NAMED = true, ENEMY_MOVE = true }
@@ -81,6 +91,11 @@ C.CONDITIONS_8 = { HATE_LT = true, HATE_GTE = true, ENEMY_NAMED = true, NOT_ENEM
 C.CONDITIONS_13 = { HATE_LT_TANK = true }
 -- (format 14, 2026-12-17) and one that an editor of format 13 does not know
 C.CONDITIONS_14 = { MAIN_TANK_NOT_ON = true }
+-- (format 19, 2026-12-31, Gambits 0.4.74) the subject's main / support job is one of the ticked jobs; the value ("J2080", a bit per
+-- job) travels as a text of the pool. The same layout as 18
+C.CONDITIONS_19 = { MAIN_JOB_IN = true, SUB_JOB_IN = true,
+                    PLAN_HP_LT = true, PLAN_REGEN = true } -- (what the plan says about healing the target Active tank, C.TARGETS_19)
+C.TARGETS_19 = { ACTIVE_TANK = true }
 C.ROLES = { 'TANK', 'MELEE', 'CASTER', 'RANGED', 'HEALER' }
 -- (format 9, 2026-12-14) a condition's subject takes 3 bits instead of 2 and each role list 5 bits instead of 4; only a set with a
 -- condition about Its pet or the role Healer as a filter is written so. The format is ONE digit: the next one can be called GS0,
@@ -533,11 +548,20 @@ function C.encode(d)
             if C.CONDITIONS_16[r[key] or ''] then
                 version = math.max(version, 16)
             end
+
+            if C.CONDITIONS_19[r[key] or ''] then
+                version = math.max(version, 19)
+            end
         end
 
         -- (format 17) ... or Best Threnody for its weakness, a condition about a party role, or a skillchain partner
         if (KIND_IX[r.kind or ''] or 0) > C.KINDS_16 then
             version = math.max(version, 17)
+        end
+
+        -- (format 19) ... or what asks the plan: Songs / Rolls from the plan, the target Active tank
+        if (KIND_IX[r.kind or ''] or 0) > C.KINDS_18 or C.TARGETS_19[r.target or ''] then
+            version = math.max(version, 19)
         end
 
         for slot, key in ipairs({ 'of1', 'of2', 'of3', 'of4', 'of5', 'of6', 'of7', 'of8' }) do
@@ -1012,7 +1036,7 @@ function C.decode(text)
             end
 
             local kindIx = r.bits(format >= 6 and 5 or 3) + 1
-            row.kind = kindIx <= (format >= 17 and #C.KINDS or format >= 16 and C.KINDS_16 or format >= 15 and C.KINDS_15 or format >= 7 and C.KINDS_7 or format >= 6 and C.KINDS_6 or C.KINDS_OLD) and C.KINDS[kindIx] or nil
+            row.kind = kindIx <= (format >= 19 and #C.KINDS or format >= 17 and C.KINDS_18 or format >= 16 and C.KINDS_16 or format >= 15 and C.KINDS_15 or format >= 7 and C.KINDS_7 or format >= 6 and C.KINDS_6 or C.KINDS_OLD) and C.KINDS[kindIx] or nil
             if row.kind == nil or (row.kind == 'burstcap' and format < 2) then
                 error('unknown action kind in rule ' .. i, 0)
             end

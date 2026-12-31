@@ -114,6 +114,9 @@ local CODE_KIND = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke
 -- (0.4.73, 2026-12-30, server cap thren1) v = threnweak: "Best Threnody for its weakness", no name
 KIND_CODE.threnweak = 'v'
 CODE_KIND.v = 'threnweak'
+-- (0.4.74, 2026-12-31, server cap plansup1) m = plansongs, o = planrolls: the songs / rolls the plan names for the mate's party, no name
+KIND_CODE.plansongs, KIND_CODE.planrolls = 'm', 'o'
+CODE_KIND.m, CODE_KIND.o = 'plansongs', 'planrolls'
 M.NAMED_KINDS   = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true, cleanse = true, erase = true, shot = true, sata = true,
                     keepbuffs = true, weaken = true, curagafit = true }
 -- (0.4.28) "Remove ailment": the ailments in the order the server tries them (squad_smart.lua S.AILMENTS), with their bit
@@ -435,10 +438,148 @@ end
 function M.role_subject_prefix(of, long)
     local word = M.ROLE_SUBJECT_WORD[of or '']
     if word == nil then
+        -- (0.4.73, 2026-12-31) a named member: "Kupipi: ", "You: " ("you: " in the full wording)
+        local member = M.member_label(of)
+        if member ~= nil then
+            return ((long and of == M.MEMBER_YOU) and 'you' or member) .. ': '
+        end
+
         return ''
     end
 
     return long and ((word == 'Tank' or word == 'Healer' or word == 'Mage') and ('a ' .. word .. ': ') or ('a ' .. word .. ' member: ')) or (word .. ': ')
+end
+
+-- (0.4.73, 2026-12-31, the owner: "Kupipi: MP below 35% -> Convert"; server cap namesubj1) one named member of your squad as
+-- the one a condition is about. Kept as the subject 'NAME_' and the member's plain name (M.plain_name: 'NAME_KUPIPI'), or
+-- 'NAME_YOU' for you; on the wire "MPP_LT.N-KUPIPI" (".NO-KUPIPI" joined by "or"). The server looks for that member each time
+-- the rule is tried: nobody of that name in the party (dismissed, renamed, a Rule Set from someone else), or the member
+-- dead or in another zone, and the condition is FALSE - it is never read on somebody else. The action still goes on the
+-- rule's own target. A name never travels in a share code (M.strip_members); "you" does.
+M.MEMBER_PREFIX = 'NAME_'
+M.MEMBER_YOU = 'NAME_YOU'
+-- 'NAME_KUPIPI' -> 'KUPIPI' ('NAME_YOU' -> 'YOU'); nil for any other subject
+function M.member_subject(of)
+    if type(of) ~= 'string' or string.sub(of, 1, #M.MEMBER_PREFIX) ~= M.MEMBER_PREFIX then
+        return nil
+    end
+
+    local name = string.sub(of, #M.MEMBER_PREFIX + 1)
+    return string.match(name, '^[A-Z0-9_]+$') ~= nil and string.match(name, '[A-Z]') ~= nil and name or nil
+end
+
+-- the members a condition can be about: { subject, label }, you first. Not the member the rules are for ("This mate" is
+-- that one), and no "you" in your own character's rules.
+function M.member_choices(mate)
+    local out = {}
+    if not (mate and mate.kind == 'me') then
+        out[#out + 1] = { M.MEMBER_YOU, 'You' }
+    end
+
+    local seen = { YOU = true }
+    for _, m in ipairs(S.mates or {}) do
+        local plain = M.plain_name(m.name or '')
+        if m ~= mate and m.kind ~= 'me' and plain ~= '' and string.match(plain, '[A-Z]') and #plain <= M.ENEMY_NAME_MAX and not seen[plain] then
+            seen[plain] = true
+            out[#out + 1] = { M.MEMBER_PREFIX .. plain, m.name }
+        end
+    end
+
+    return out
+end
+
+-- is the member a subject names one of your members now (you always are; any other subject: true)?
+function M.member_known(of)
+    local name = M.member_subject(of)
+    if name == nil or of == M.MEMBER_YOU then
+        return true
+    end
+
+    for _, m in ipairs(S.mates or {}) do
+        if m.kind ~= 'me' and M.plain_name(m.name or '') == name then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- "You", "Kupipi" (the member's own spelling when it is one of yours, else the plain name made readable); nil for any
+-- other subject
+function M.member_label(of)
+    local name = M.member_subject(of)
+    if name == nil then
+        return nil
+    elseif of == M.MEMBER_YOU then
+        return 'You'
+    end
+
+    for _, m in ipairs(S.mates or {}) do
+        if m.kind ~= 'me' and M.plain_name(m.name or '') == name then
+            return m.name
+        end
+    end
+
+    return M.pretty(name)
+end
+
+-- the server capability a subject needs to be offered and saved, or nil
+function M.subject_cap(of)
+    return M.LATE_SUBJECTS[of or ''] or (M.member_subject(of) ~= nil and 'namesubj1' or nil)
+end
+
+-- (0.4.73) a share code never carries a member's name: it means nobody in another player's squad, and a rule about
+-- Kupipi's MP must not turn into a rule about somebody else's. On such a row the name is taken off (the condition is then
+-- about the rule's target, as a new condition is) and the row is switched off, for whoever takes the code to choose a member
+-- and switch it on. "You" travels. Returns how many rows were changed.
+function M.strip_members(rows)
+    local changed = 0
+    for _, r in ipairs(rows or {}) do
+        local hit = false
+        for _, keys in ipairs(M.COND_SLOTS) do
+            if M.member_subject(r[keys[3]]) ~= nil and r[keys[3]] ~= M.MEMBER_YOU then
+                r[keys[3]] = nil
+                hit = true
+            end
+        end
+
+        if hit then
+            r.on = false
+            changed = changed + 1
+        end
+    end
+
+    return changed
+end
+
+-- (0.4.73) the named members of rules that came in a share code or an older text: "you" and a member of yours are kept with
+-- a server that reads them (cap namesubj1). Any other one - a name that is none of your members, or any named member on a
+-- server without the update - is taken off as on Export: the condition is about the rule's target and the rule is switched
+-- off. Returns what to tell the player; the import is never refused for it.
+function M.import_members(rows)
+    local notes = {}
+    for i, r in ipairs(rows or {}) do
+        local hit = nil
+        for _, keys in ipairs(M.COND_SLOTS) do
+            local of = r[keys[3]]
+            if M.member_subject(of) ~= nil then
+                if not M.cap('namesubj1') then
+                    hit = string.format('Rule %d has a condition about a named member (%s), which needs the server update', i, M.member_label(of))
+                    r[keys[3]] = nil
+                elseif not M.member_known(of) then
+                    hit = string.format('Rule %d has a condition about %s, who is not one of your members', i, M.member_label(of))
+                    r[keys[3]] = nil
+                end
+            end
+        end
+
+        if hit ~= nil then
+            r.on = false
+            notes[#notes + 1] = hit .. ': here it is about the rule\'s target and the rule is switched off. Choose who it is about, then switch it on.'
+        end
+    end
+
+    return notes
 end
 -- conditions that do not read a subject (the same list as squad_rulesets.lua R.SUBJECTLESS)
 M.SUBJECTLESS = { ALWAYS = true, RANDOM = true, TIMER = true, PARTY_COUNT = true, ENEMY_COUNT = true, ENEMY_FAMILY = true,
@@ -581,10 +722,42 @@ function M.subject_order(current)
         end
     end
 
+    -- (0.4.73, 2026-12-31; server cap namesubj1) then you and the members of your squad, by name; one a saved rule names
+    -- that is not there now stays in the list ("Kupipi (not here)")
+    local listed = false
+    if M.cap('namesubj1') then
+        for _, choice in ipairs(M.member_choices(M.mate())) do
+            out[#out + 1] = choice[1]
+            listed = listed or choice[1] == current
+        end
+    end
+
+    if M.member_subject(current) ~= nil and not listed then
+        out[#out + 1] = current
+    end
+
     return out
 end
 function M.subject_label(of)
+    local member = M.member_label(of)
+    if member ~= nil then
+        return member .. (M.member_known(of) and '' or ' (not here)')
+    end
+
     return M.SUBJECT_NAMES[of or 'TARGET'] or tostring(of)
+end
+
+-- the help of a choice in the "who" list
+function M.subject_pick_help(of)
+    if M.member_subject(of) ~= nil then
+        return (of == M.MEMBER_YOU and 'The condition is about you' or ('The condition is about ' .. M.member_label(of)))
+            .. ', whatever the rule\'s target is: "Kupipi: MP below 35% -> Convert". The action still goes on the rule\'s own '
+            .. 'target. False while that member is not in the party, is dead or is in another zone (dismissed, renamed): the '
+            .. 'rule never looks at somebody else instead. A share code keeps "You"; a member\'s name is left out of it and the '
+            .. 'rule is switched off there.'
+    end
+
+    return M.SUBJECT_PICK_HELP[of or 'TARGET']
 end
 
 -- (0.4.73, server cap rolesubj1) the party roles in the "who" list, after the others
@@ -613,8 +786,8 @@ M.SCOPE_ORDER  = { 'OWN', 'A', '1', '2', '3' }
 -- (0.4.52, the owner could not find it) shown as "Reach", right under the target: whom a party target may mean
 M.SCOPE_LABELS = { OWN = 'Own party', A = 'Whole alliance', ['1'] = 'Party 1', ['2'] = 'Party 2', ['3'] = 'Party 3' }
 M.SCOPE_TARGETS = { PARTY = true, PARTY_LOWEST_HPP = true, TANK = true, MELEE = true, RANGED = true, CASTER = true, HEALER = true,
-                    TOP_ENMITY = true, PARTY_FALLEN = true, MAIN_TANK = true, OFF_TANK = true }
-M.ALLY_TARGETS = { MAIN_TANK = true, OFF_TANK = true } -- (0.4.56) offered with Show alliance fields (M.ally_fields)
+                    TOP_ENMITY = true, PARTY_FALLEN = true, MAIN_TANK = true, OFF_TANK = true, ACTIVE_TANK = true }
+M.ALLY_TARGETS = { MAIN_TANK = true, OFF_TANK = true, ACTIVE_TANK = true } -- (0.4.56) offered with Show alliance fields (M.ally_fields)
 M.MAX_TACTICS = 32
 function M.needs_wide(r)
     for slot = M.LONG_CONDS + 1, M.MAX_CONDS do
@@ -1213,8 +1386,10 @@ function M.encode_rule(r)
             return ''
         end
 
-        local suffix = (r[ofKey] and M.SUBJECT_SUFFIX[r[ofKey]] or '') .. ((orKey and r[orKey] == true) and 'O' or '')
-        return tostring(r[key]) .. (suffix ~= '' and ('.' .. suffix) or '')
+        -- (0.4.73, 2026-12-31) a named member: ".N", and after the "or" mark "-" and its plain name ("MPP_LT.N-KUPIPI")
+        local member = M.member_subject(r[ofKey])
+        local suffix = (member and 'N' or (r[ofKey] and M.SUBJECT_SUFFIX[r[ofKey]] or '')) .. ((orKey and r[orKey] == true) and 'O' or '')
+        return tostring(r[key]) .. (suffix ~= '' and ('.' .. suffix) or '') .. (member and ('-' .. member) or '')
     end
 
     local fields = { r.on == false and '0' or '1', M.target_token(r), c('cond', 'of1'), s(r.arg), c('cond2', 'of2', 'or2'), s(r.arg2),
@@ -1321,6 +1496,12 @@ function M.decode_rule(text)
         local base, suffix, orMark = string.match(x or '', '^([A-Z][A-Z0-9_]*)%.([SETPKHMGR]?)(O?)$') -- (0.4.73: K H M G R, the party roles)
         if base and (suffix ~= '' or orMark ~= '') then
             return base, M.SUFFIX_SUBJECT[suffix], orMark == 'O' or nil
+        end
+
+        -- (0.4.73, 2026-12-31) ".N-KUPIPI" / ".NO-KUPIPI": about the named member
+        local nBase, nOr, member = string.match(x or '', '^([A-Z][A-Z0-9_]*)%.N(O?)%-([A-Z0-9_]+)$')
+        if nBase and M.member_subject(M.MEMBER_PREFIX .. member) ~= nil then
+            return nBase, M.MEMBER_PREFIX .. member, nOr == 'O' or nil
         end
 
         return v(x), nil, nil
@@ -1629,8 +1810,59 @@ function M.name_matches(which, plain)
     return first, total
 end
 
+-- (0.4.74, 2026-12-31, Discord blitz; server cap jobcond1) MAIN_JOB_IN / SUB_JOB_IN: the ticked jobs, on the wire "J" and a bit per
+-- job (1 << its number, WAR 1 ... RUN 22) in capital hexadecimal: Ninja alone "J2000", Paladin and Ninja "J2080"
+M.JOB_CONDS = { MAIN_JOB_IN = true, SUB_JOB_IN = true }
+M.JOB_CONDS_SHOWN = 5 -- (jobs named in the short line of the rule list; more: "+3")
+
+-- "J2080" -> 8320; nil when it is no such value (none ticked, a bit that is no job, another spelling)
+function M.job_mask(arg)
+    local hex = string.match(tostring(arg or ''), '^J([1-9A-F][0-9A-F]*)$')
+    local mask = hex and #hex <= 6 and tonumber(hex, 16) or nil
+    return mask and mask % 2 == 0 and mask < 2 ^ (#M.BROWSE_JOBS + 1) and mask or nil
+end
+
+-- 8320 -> "J2080"; nil with nothing ticked
+function M.job_arg(mask)
+    return mask and mask > 0 and string.format('J%X', mask) or nil
+end
+
+-- "J2080" -> { 'PLD', 'NIN' }
+function M.job_names(arg)
+    local mask, out = M.job_mask(arg) or 0, {}
+    for id, job in ipairs(M.BROWSE_JOBS) do
+        if M.ailment_has(mask, 2 ^ id) then
+            out[#out + 1] = job
+        end
+    end
+
+    return out
+end
+
+-- "NIN", "PLD or NIN", "PLD, NIN or DRK"; "?" with none
+function M.job_list_text(arg)
+    local names = M.job_names(arg)
+    if #names < 2 then
+        return names[1] or '?'
+    end
+
+    return table.concat(names, ', ', 1, #names - 1) .. ' or ' .. names[#names]
+end
+
+-- "PLD, NIN"; many: the first ones and how many more
+function M.job_list_short(arg)
+    local names = M.job_names(arg)
+    if #names <= M.JOB_CONDS_SHOWN + 1 then
+        return #names > 0 and table.concat(names, ', ') or '?'
+    end
+
+    return string.format('%s +%d', table.concat(names, ', ', 1, M.JOB_CONDS_SHOWN), #names - M.JOB_CONDS_SHOWN)
+end
+
 function M.count_problem(kind, arg, cond)
-    if kind == 'w' then
+    if kind == 'b' then
+        return M.job_mask(arg) == nil and 'needs at least one job' or nil -- (0.4.74)
+    elseif kind == 'w' then
         local name = tostring(arg or '')
         if name == '' or M.plain_name(name) ~= name or string.match(name, '[A-Z]') == nil then
             return cond == 'ENEMY_WATCH' and 'needs the name of a watchlist' -- (0.4.41, alliances: the same kind, another name)
@@ -1810,6 +2042,18 @@ function M.check_draft(d, cat)
             return 'rule ' .. i .. ': a Threnody goes on an enemy: choose the target Enemy'
         end
 
+        -- (0.4.74) songs and rolls from the plan are the mate's own (the server refuses any other target)
+        if M.PLAN_KINDS[r.kind] and r.target ~= 'SELF' then
+            return 'rule ' .. i .. ': songs and rolls from the plan reach the party: choose the target Self'
+        end
+
+        for slot = 1, M.MAX_CONDS do
+            local keys = M.COND_SLOTS[slot]
+            if M.PLAN_CONDS[r[keys[1]] or ''] and (r.target ~= 'ACTIVE_TANK' or r['of' .. slot] ~= nil) then
+                return 'rule ' .. i .. ': the plan\'s values are about the active tank: choose the target Active tank'
+            end
+        end
+
         -- (0.4.73) what the server refuses for the Rule Set's job (a rule pasted from another job's set): said here, before the save
         local jobWhy = M.rule_job_refused(r, d.job)
         if jobWhy then
@@ -1910,7 +2154,8 @@ function M.check_draft(d, cat)
 
         for slot, keys in ipairs(M.COND_SLOTS) do
             local of = r[keys[3]]
-            if of ~= nil and (M.SUFFIX_SUBJECT[M.SUBJECT_SUFFIX[of] or ''] == nil or (r[keys[1]] and M.SUBJECTLESS[r[keys[1]]])) then
+            if of ~= nil and ((M.SUFFIX_SUBJECT[M.SUBJECT_SUFFIX[of] or ''] == nil and M.member_subject(of) == nil) -- (0.4.73: or a named member)
+                or (r[keys[1]] and M.SUBJECTLESS[r[keys[1]]])) then
                 return string.format('rule %d: condition %d cannot be about %s', i, slot, M.subject_label(of))
             end
 
@@ -1931,6 +2176,12 @@ function M.check_draft(d, cat)
                     M.ROLE_SUBJECT_WORD[of] and '2026-12-30' or '2026-12-01')
             end
 
+            -- (0.4.73, 2026-12-31) a named member only with a server that reads it (a member who is not there is no
+            -- problem: the condition is false until it is)
+            if M.member_subject(of) ~= nil and not M.cap('namesubj1') then
+                return string.format('rule %d: condition %d about a named member (%s) needs the server update (2026-12-31)', i, slot, M.member_label(of))
+            end
+
             if slot > 1 and r[keys[1]] ~= nil and r[M.COND_SLOTS[slot - 1][1]] == nil then
                 return string.format('rule %d: condition %d comes after an empty one', i, slot)
             end
@@ -1938,6 +2189,14 @@ function M.check_draft(d, cat)
 
         for _, pair in ipairs(M.cond_pairs(r)) do
             local c = pair[1] and cat and cat.conds[pair[1]]
+            if M.JOB_CONDS[pair[1] or ''] then
+                -- (0.4.74) judged also without the server's list (a share code of another job)
+                local why = not M.cap('jobcond1') and 'needs the server update (2026-12-31)' or M.count_problem('b', pair[2], pair[1])
+                if why then
+                    return string.format('rule %d: %s %s', i, M.cond_label(pair[1]), why)
+                end
+            end
+
             if pair[1] and cat and c == nil then
                 return 'rule ' .. i .. ': unknown condition ' .. pair[1]
             end
@@ -2166,6 +2425,7 @@ end
 local function read_request(words, on_items, on_fail, what, quiet)
     local id = next_id()
     local items = {}
+    local caps = {} -- (0.4.75) the server's caps lines: kept over a resend (on_retry), see M.refresh
     local job
     job = {
         id = id,
@@ -2200,8 +2460,12 @@ local function read_request(words, on_items, on_fail, what, quiet)
 
                 return 'done'
             elseif f[3] == 'hello' or f[3] == 'pong' then
-                on_items({ f }, nil, items) -- (0.4.13) the lines before it, e.g. the server's caps line
+                on_items({ f }, nil, caps) -- (0.4.13) the lines before it, e.g. the server's caps line
                 return 'done'
+            end
+
+            if f[3] == 'caps' then
+                caps[#caps + 1] = f
             end
 
             items[#items + 1] = f
@@ -2287,7 +2551,15 @@ function M.ping_summary(count, why)
     return text
 end
 
-function M.refresh()
+-- (0.4.75, the owner on DEV r234: half the conditions and actions were gone, rules locked, "the server did not describe the
+-- condition NOT_IMMUNE_TO") the caps lines were lost: the server stood still for more than the timeout between them and the
+-- hello line (a world catching up its bots right after its start), the question was sent again and what had come so far was
+-- thrown away; the rest of the first answer then ended the question. The caps lines are kept over a resend now, and a hello
+-- line of a server that sends caps lines (version 12) without any is asked again, twice at most.
+M.CAPS_SERVER = 12
+M.CAPS_ASKS   = 2
+function M.refresh(asks)
+    asks = tonumber(asks) or 0
     read_request({ 'hello' }, function(items, _, before)
         local f = items[1]
         local version = tonumber(f[4]) or 1
@@ -2296,6 +2568,11 @@ function M.refresh()
             S.server, S.serverWhy = false, string.format('the server has gambits_squad.lua version %d; this editor needs version %d',
                 version, M.MIN_SERVER)
             say('The Squad editor needs the server update: ' .. S.serverWhy .. '.', false)
+            return
+        end
+
+        if version >= M.CAPS_SERVER and #(before or {}) == 0 and asks < M.CAPS_ASKS then
+            M.refresh(asks + 1)
             return
         end
 
@@ -2315,11 +2592,25 @@ function M.refresh()
             end
         end
 
+        -- (0.4.75) asked again by Refresh: words that were not known before mean another list of choices
+        local had = type(S.server) == 'table' and S.server.caps or caps
+        for word in pairs(caps) do
+            if not had[word] then
+                S.catJob, S.catCache = nil, {}
+                break
+            end
+        end
+
         S.server = { version = version, maxRules = tonumber(f[5]) or M.MAX_RULES, maxLine = tonumber(f[6]) or 120,
                      maxChunks = tonumber(f[7]) or M.MAX_CHUNKS, caps = caps }
         M.MAX_RULES = math.min(S.server.maxRules, 32)
         M.load_mates()
     end, function(why)
+        if type(S.server) == 'table' then -- (0.4.75: Refresh without an answer keeps the window)
+            say('Could not ask the server again: ' .. why, false)
+            return
+        end
+
         S.server = false
         say('The Squad editor needs the server update (!gsq): ' .. why, false)
     end)
@@ -2825,6 +3116,10 @@ function M.parse_catalog(items, endFields)
 
         table.insert(lists.t, at, 'OFF_TANK')
         table.insert(lists.t, at, 'MAIN_TANK')
+        -- (0.4.74, server cap plansup1) the tank the monster is really on
+        if M.cap('plansup1') then
+            table.insert(lists.t, at, 'ACTIVE_TANK')
+        end
     end
 
     -- perMate: the server's own list for one mate (catm): its abilities and spells are already exactly the mate's
@@ -2841,6 +3136,22 @@ function M.parse_catalog(items, endFields)
             cat.conds[p[1]] = spec
             cat.condNames[#cat.condNames + 1] = p[1]
         end
+    end
+
+    -- (0.4.74, server cap jobcond1) one of the ticked main / support jobs (kind b): not in the server's list (an older editor does
+    -- not know that kind of value)
+    if M.cap('jobcond1') then
+        for _, name in ipairs({ 'MAIN_JOB_IN', 'SUB_JOB_IN' }) do
+            cat.conds[name] = { kind = 'b' }
+            cat.condNames[#cat.condNames + 1] = name
+        end
+    end
+
+    -- (0.4.74, server cap plansup1) what the plan says about healing the active tank (Squads > Plan > Support)
+    if M.cap('plansup1') then
+        cat.conds.PLAN_HP_LT, cat.conds.PLAN_REGEN = { kind = 'r', lo = 1, hi = 100 }, { kind = 'n' }
+        cat.condNames[#cat.condNames + 1] = 'PLAN_HP_LT'
+        cat.condNames[#cat.condNames + 1] = 'PLAN_REGEN'
     end
 
     for _, pair in ipairs({ { lists.j, cat.jas }, { lists.s, cat.spells }, { lists.u, cat.unconfirmed } }) do
@@ -4782,7 +5093,7 @@ function M.new_from_template(job, index, cat, asStock)
             end
 
             -- (0.4.21) a condition about a subject this server does not have (Its pet without pet1)
-            if p[3] ~= nil and M.LATE_SUBJECTS[p[3]] ~= nil and not M.cap(M.LATE_SUBJECTS[p[3]]) then
+            if p[3] ~= nil and M.subject_cap(p[3]) ~= nil and not M.cap(M.subject_cap(p[3])) then -- (0.4.73: a named member too)
                 return false
             end
         end
@@ -5002,6 +5313,22 @@ function M.export_code(d)
     -- (0.4.73) a skillchain partner named by a squad mate's name stays here: the code says "anyone" for it
     S.io = S.io or {}
     S.io.partnersLeft = M.strip_partners(rows)
+    -- (0.4.73, 2026-12-31) so does a condition about a member named by name: the name is taken off and that rule is
+    -- switched off in the code
+    S.io.membersLeft = M.strip_members(rows)
+    if S.io.membersLeft > 0 then
+        -- a code with no rule switched on is refused by Import ("switch on at least one rule"): say so here, not there
+        local on = 0
+        for _, row in ipairs(rows) do
+            on = on + (row.on ~= false and 1 or 0)
+        end
+
+        if on == 0 then
+            S.io.membersLeft = 0
+            return nil, 'every rule that is switched on names a member of your squad, and a name does not travel: the code would have '
+                .. 'no rule switched on. Share it with "You" or another "who" in those rules'
+        end
+    end
 
     -- (0.4.42) with the names of its gear sets for Fighting, Idle and Resting (a saved set's, else the ones a code brought)
     -- (2026-12-26) not read yet: asked for now, and the code waits; before, it was made without them
@@ -5191,12 +5518,24 @@ function M.parse_import(text, cat, catJob)
     -- (0.4.73) a skillchain partner the code names: kept when it is "you" or one of your own members; anything else is
     -- "anyone" here, said as a warning, never a reason to refuse the code
     local partnerNotes = M.import_partners(rules)
+    -- (0.4.73, 2026-12-31) a named member the code or text brings: kept when it is "you" or one of your own members and
+    -- the server reads it; else taken off and the rule switched off, said as a warning
+    local memberNotes = M.import_members(rules)
+    for _, text in ipairs(memberNotes) do
+        partnerNotes[#partnerNotes + 1] = text
+    end
     local d = { num = 0, rev = nil, job = job, name = name, flags = 'o', dirty = true, rules = rules, imported = true }
     d.gearWant = M.importGear -- (0.4.42) the code's gear sets for Fighting, Idle and Resting: put on the Rule Set once it is saved
     M.importGear = nil
     d.smnWant = (job == 'SMN') and M.importSmn or nil -- (0.4.73) and its Summoner settings, the same way
     M.importSmn = nil
     local why = M.check_draft(d, (cat and catJob == job) and cat or nil)
+    -- (0.4.73, 2026-12-31) no rule is left switched on because a named member was taken off: that is for the player to put
+    -- right in the draft (Save says the same), not a reason to refuse the code. It is check_draft's last test.
+    if why == 'switch on at least one rule' and #memberNotes > 0 then
+        why = nil
+    end
+
     if why then
         return fail(why)
     end
@@ -5266,7 +5605,17 @@ function M.export_current()
         .. 'message.%s', tostring(S.draft.name), #code, S.draft.dirty and ', with your unsaved changes as shown' or '',
         -- (0.4.73) a skillchain partner named by a squad mate's name does not travel
         (S.io.partnersLeft or 0) > 0 and ' The skillchain partner\'s name is left out of the code: there it is "anyone".' or ''))
+    if (S.io.membersLeft or 0) > 0 then -- (0.4.73, 2026-12-31) a rule was changed for the code: said in gold, in place of the line above
+        say(string.format('Share code for "%s" ready (%d characters). %s', tostring(S.draft.name), #code, M.members_left_text(S.io.membersLeft)), 'warn')
+    end
+
     return code
+end
+
+-- (0.4.73, 2026-12-31) what Export says when rules name a member of the squad
+function M.members_left_text(count)
+    return string.format('%s a member of your squad by name. A name does not travel: in the code that condition is about the '
+        .. 'rule\'s target and the rule is switched off.', count == 1 and '1 rule names' or (count .. ' rules name'))
 end
 
 -- Copy Share Code: true when the clipboard took it
@@ -6256,6 +6605,7 @@ M.GEAR_WS_KINDS = { ws = true, sata = true }
 M.GEAR_START_KINDS = { regenfit = true, curagafit = true, spell = true, family = true, nuke = true, burst = true, burstcap = true, gaweak = true, enweak = true, curefit = true,
     cleanse = true, erase = true, keepbuffs = true, weaken = true, ranged = true, shot = true }
 M.GEAR_KINDS.threnweak, M.GEAR_START_KINDS.threnweak = true, true -- (0.4.73) a song: both sets go with it
+M.GEAR_KINDS.plansongs, M.GEAR_START_KINDS.plansongs, M.GEAR_KINDS.planrolls = true, true, true -- (0.4.74)
 M.GEAR_EVERY = 20 -- seconds a job's list of names is kept before it is asked for again
 
 function M.gear_ready()
@@ -7183,6 +7533,7 @@ M.TARGET_LABELS = { SELF = 'Self', PARTY = 'Party member (first match)', PARTY_L
                     TRIGGER_SELF_ACTION_TARGET = 'Enemy, checked on this mate (old)', ENEMY_ADD = 'Add (another enemy, awake)',
                     PARTY_FALLEN = 'Fallen party member', -- (0.4.38, server cap fallen1)
                     MAIN_TANK = 'Main tank', OFF_TANK = 'Off tank', -- (0.4.41, server cap ally1)
+                    ACTIVE_TANK = 'Active tank', -- (0.4.74, server cap plansup1)
                     HEALER = 'Healer' } -- (0.4.13, 2026-12-03: the party role Healer; only offered with the server's healer1)
 -- what each target really means in the engine (gambits_container.cpp), shown as a tooltip
 M.TARGET_HELP = {
@@ -7190,6 +7541,10 @@ M.TARGET_HELP = {
         .. 'tanks role: the members with the party role Tank. Set Reach to Whole alliance so healers of every party look after it: Cure IV '
         .. 'on Main tank, Reach: Whole alliance.',
     OFF_TANK = 'The off tanks: the others of the tanks role, in their order. Nobody without a tanks role.',
+    ACTIVE_TANK = 'The tank the monster is really on, whichever tank that is. It changes when another tank has held the monster for a few '
+        .. 'seconds, and at once when the tank dies. While the monster is on someone who is no tank, it stays the last tank; before a fight it '
+        .. 'is the main tank. With the condition "Plan" it goes by the rows of Squads > Plan > Support. Set Reach to Whole alliance so healers '
+        .. 'of every party look after it.',
     HEALER = 'A party member whose main job is WHM, or one given the role healer (Party roles below). '
         .. 'E.g. "Healer: MP below 30% -> Refresh".',
     PARTY_FALLEN = 'A party member who is knocked out (you, a squad mate, another player), for a Raise: "Fallen party member: Always -> '
@@ -7276,6 +7631,15 @@ M.SUB_JOB_KINDS = { sata = true } -- (0.4.37) the support job counts too
 M.CAP_KINDS.threnweak = 'thren1'       -- (0.4.73)
 M.JOB_KINDS.threnweak = { BRD = true } -- (a Bard, main or support job)
 M.SUB_JOB_KINDS.threnweak = true
+-- (0.4.74, 2026-12-31, Discord blitz; server cap plansup1) the songs and rolls the plan names for the mate's party (Squads > Plan > Support)
+M.PLAN_KINDS = { plansongs = true, planrolls = true }
+M.PLAN_CONDS = { PLAN_HP_LT = true, PLAN_REGEN = true }
+M.NEW_KINDS[#M.NEW_KINDS + 1] = 'plansongs'
+M.NEW_KINDS[#M.NEW_KINDS + 1] = 'planrolls'
+M.KIND_LABELS.plansongs, M.KIND_LABELS.planrolls = 'Songs from the plan', 'Rolls from the plan'
+M.CAP_KINDS.plansongs, M.CAP_KINDS.planrolls = 'plansup1', 'plansup1'
+M.JOB_KINDS.plansongs, M.JOB_KINDS.planrolls = { BRD = true }, { COR = true }
+M.SUB_JOB_KINDS.plansongs, M.SUB_JOB_KINDS.planrolls = true, true
 function M.kind_job_ok(kind, job, sub)
     local want = M.JOB_KINDS[kind]
     if want == nil then
@@ -7369,6 +7733,11 @@ M.KIND_HELP     = {
         .. 'sung on the enemy. If the Bard cannot sing that one yet, the next weakest element, and so on. It is sung only '
         .. 'when that Threnody is not on the enemy yet (a Threnody of another element is replaced), so it needs no condition: '
         .. '"Enemy: Always -> Best Threnody for its weakness". Add "Then wait" when a resisted song should not be tried again at once.',
+    -- (0.4.74, 2026-12-31)
+    plansongs = 'The two songs the plan names for this mate in its party (Squads > Plan > Support; a second Bard has two of its own), each one while a party member lacks it. '
+        .. 'Choose them there, not here: they stay when the Bard is replaced. "Self: Always -> Songs from the plan". Nothing named: it does nothing.',
+    planrolls = 'The two rolls the plan names for this mate in its party (Squads > Plan > Support; a second Corsair has two of its own), each one while a party member lacks it. '
+        .. 'Choose them there, not here: they stay when the Corsair is replaced. "Self: Always -> Rolls from the plan". Nothing named: it does nothing.',
     enweak = 'The Enspell (Enfire, Enblizzard ...) of the element the mate\'s enemy is weakest to, cast on the mate itself. '
         .. 'It is cast only in a fight and only when that Enspell is not on yet (another element\'s Enspell is replaced), so '
         .. 'it needs no condition: "Self: Always -> Best Enspell for its weakness". (2026-12-06: needs the updated map '
@@ -7471,6 +7840,8 @@ M.SUBJECTS = {
                                                      -- (0.4.13, 2026-12-03) with the server's capability healer1
                                                      { 'is a Healer', 'IN_ROLE_HEALER', late = true },
                                                      { 'is not a Healer', 'NOT_IN_ROLE_HEALER', late = true } } },
+    -- (0.4.74, 2026-12-31, Discord blitz; server cap jobcond1) the main / support job is one of the ticked jobs
+    { key = 'JOB',     label = 'Job', ops = { { 'Main job is', 'MAIN_JOB_IN' }, { 'Support job is', 'SUB_JOB_IN' } } },
     -- (0.4.13, 2026-12-03, Discord Jaymz / Tetsu) a monster's immunity to an effect (Slow, Blind, Sleep ...), and whether it
     -- takes physical / magic damage at all. Mostly "Its enemy: is not immune to Slow -> Slow". Capability healer1.
     { key = 'IMMUNE',  label = 'Immunity', ops = { { 'is immune to', 'IMMUNE_TO' }, { 'is not immune to', 'NOT_IMMUNE_TO' } },
@@ -7514,6 +7885,8 @@ M.SUBJECTS = {
     { key = 'EFFECTS', label = 'Enemy effects', ops = { { 'the enemy has one of', 'ENEMY_EFFECTS' } }, default = 'CHAINSPELL.MANAFONT', ally = true },
     -- (0.4.61, 2026-12-17; server cap maintank1) the hate rows of the Stock Alliance sets use it
     { key = 'MAINTANK', label = 'Main tank', ops = { { 'is not on this monster', 'MAIN_TANK_NOT_ON' } }, ally = true },
+    -- (0.4.74, 2026-12-31; server cap plansup1) what the plan says about healing the active tank
+    { key = 'PLAN', label = 'Plan', ops = { { 'HP is below its value, else', 'PLAN_HP_LT' }, { 'says Regen', 'PLAN_REGEN' } }, unit = '%', default = 50, ally = true },
     { key = 'KILLORDER', label = 'Kill order', ops = { { 'the enemy is the kill target', 'ENEMY_KILL_NEXT' } }, ally = true },
     -- (0.4.42, alliances; server cap ally2) what a sleep on an add waits for: nobody fights that monster
     { key = 'FOUGHT', label = 'Fought by', ops = { { 'nobody of your party or alliance (and not the kill target)', 'NOT_FOUGHT' } }, ally = true },
@@ -7632,6 +8005,10 @@ M.SUBJECT_HELP = {
     ROLE       = 'The party role of the one the condition is about: the role set in Party roles (below), else the main job '
         .. '(Tank: PLD, RUN; Ranged: RNG, COR; Mage and Melee by job; a WHM is Mage and Healer). Use it with the subject "Its enemy\'s target": '
         .. 'Its enemy\'s target is a Mage -> Provoke. A monster has no role.',
+    JOB        = 'The main job, or the support job, of the one the condition is about is one of the jobs you tick. With a party target the '
+        .. 'rule goes on to the next member when it does not hold: "Party member: Party role is a Tank, Main job is PLD or NIN, '
+        .. 'Support job is DRK, HP below 70% -> Cure to fit". You count too. A member without a support job never '
+        .. 'has the right one; a monster or a pet has no job here.',
     IMMUNE     = 'Whether a monster can be given this effect at all (its immunities in the game data). Use it with the subject '
         .. 'Its enemy: "Its enemy: is not immune to Slow -> Slow", so a mate does not keep casting what never lands. A party member '
         .. 'is never immune here.',
@@ -7777,6 +8154,10 @@ M.COND_LABELS = {
     NOT_ENEMY_NAMED    = { 'Enemy is not', 'name' },
     ENEMY_MOVE         = { 'Enemy move:', 'name' },
     UNDER_TWO_HOUR     = { 'Under', 'twohour' },               -- (0.4.30) "Under Chainspell", "Under Any 2-hour"
+    MAIN_JOB_IN        = { 'Main job is', 'jobs' },            -- (0.4.74) "Main job is PLD or NIN"
+    SUB_JOB_IN         = { 'Support job is', 'jobs' },
+    PLAN_HP_LT         = { 'HP below the plan\'s value, else', '%' }, -- (0.4.74) "HP below the plan's value, else 50%"
+    PLAN_REGEN         = { 'The plan says Regen' },
 }
 
 function M.dmg_type_label(v)
@@ -7863,6 +8244,8 @@ function M.cond_text(id, arg, cat)
         return label .. ' ' .. (arg and arg ~= '' and M.pretty(arg) or '?') -- (0.4.40) "Enemy is Goblin Thug"
     elseif unit == 'twohour' then
         return label .. ' ' .. M.two_hour_label(arg) -- (0.4.30) "Under Chainspell"
+    elseif unit == 'jobs' then
+        return label .. ' ' .. M.job_list_text(arg) -- (0.4.74) "Main job is PLD or NIN"
     elseif unit == 'watchlist' then
         -- (0.4.41, alliances) "Enemy starts something on the watchlist stun" (a list is named in lower case: !squad watchlist stun ...)
         return label .. ' ' .. (arg and arg ~= '' and string.lower(tostring(arg)) or '?')
@@ -7962,8 +8345,9 @@ end
 M.TARGET_SHORT = { SELF = 'Self', PARTY = 'Party', PARTY_LOWEST_HPP = 'Lowest HP', TANK = 'Tank', CASTER = 'Mage', MELEE = 'Melee',
                    RANGED = 'Ranged', TOP_ENMITY = 'Aggro ally', TARGET = 'Enemy', MASTER = 'You',
                    TRIGGER_SELF_ACTION_TARGET = 'Self->Enemy', ENEMY_ADD = 'Add', PARTY_FALLEN = 'Fallen',
-                   MAIN_TANK = 'Main tank', OFF_TANK = 'Off tank' }
+                   MAIN_TANK = 'Main tank', OFF_TANK = 'Off tank', ACTIVE_TANK = 'Active tank' }
 M.COND_SHORT = {
+    PLAN_REGEN = 'Plan says Regen', -- (0.4.74)
     ERASABLE = 'Erasable debuff', -- (F20)
     HAS_PET = 'Pet out', NOT_HAS_PET = 'No pet', PET_FIGHTS_ENEMY = 'Pet on enemy', NOT_PET_FIGHTS_ENEMY = 'Pet not on enemy',
     NO_RUNE_FOR_CAST = 'No fitting rune', -- (0.4.71)
@@ -8029,6 +8413,8 @@ function M.cond_short(id, arg, cat)
         return (name and short[name] or '?') .. ' < ' .. tostring(n or '?')
     elseif id == 'ENEMY_FAMILY' or id == 'PARTY_COUNT' or id == 'ENEMY_COUNT' or id == 'ENEMY_ECOSYSTEM' or id == 'NOT_ENEMY_ECOSYSTEM' then
         return M.count_short(id, arg) -- (F1/F2; 2026-11-29 ecosystem)
+    elseif M.JOB_CONDS[id] then -- (0.4.74) "Main job PLD, NIN"
+        return (id == 'SUB_JOB_IN' and 'Support job ' or 'Main job ') .. M.job_list_short(arg)
     elseif id == 'ENEMY_WATCH' then -- (0.4.41, alliances)
         return 'Starts ' .. (arg and string.lower(tostring(arg)) or '?') .. ' list'
     elseif id == 'ENEMY_EFFECTS' then
@@ -9368,6 +9754,11 @@ function M.set_action(r, kind, name)
             r.target = 'TARGET'
         end
 
+        -- (0.4.74) songs and rolls from the plan: the mate's own, they reach the party
+        if M.PLAN_KINDS[kind] then
+            r.target = 'SELF'
+        end
+
         -- (0.4.37) Sneak + Trick Attack with a weapon skill: the mate's own, the best weapon skill until another is chosen, and
         -- no condition about the two abilities (a Sneak Attack rule changed to this action has one)
         if kind == 'sata' then
@@ -9419,7 +9810,7 @@ end
 -- enemy's target, where it reads as something else. nil when it fits, else why (a saved rule keeps it and shows why).
 M.MEMBER_TARGETS = { SELF = true, PARTY = true, PARTY_LOWEST_HPP = true, TANK = true, CASTER = true, MELEE = true, RANGED = true,
                      TOP_ENMITY = true, MASTER = true, TRIGGER_SELF_ACTION_TARGET = true, PARTY_FALLEN = true,
-                     MAIN_TANK = true, OFF_TANK = true }
+                     MAIN_TANK = true, OFF_TANK = true, ACTIVE_TANK = true }
 M.SELF_TARGETS = { SELF = true, TRIGGER_SELF_ACTION_TARGET = true } -- (the rule's "Target" is the mate itself)
 function M.subject_misfit(subj, target, of)
     if subj == nil then
@@ -9427,12 +9818,17 @@ function M.subject_misfit(subj, target, of)
     end
 
     local key = subj.key
-    if key == 'ROLE' then
-        if of == 'SELF' or of == 'ENEMY_TARGET' or M.ROLE_SUBJECT_WORD[of or ''] or (of == nil and M.MEMBER_TARGETS[target or '']) then -- (review: a role is a member)
+    if key == 'PLAN' then -- (0.4.74)
+        return (target ~= 'ACTIVE_TANK' or of ~= nil) and 'the plan\'s values are about the active tank: choose the target Active tank' or nil
+    end
+
+    if key == 'ROLE' or key == 'JOB' then -- (0.4.74: Job, about the same ones)
+        if of == 'SELF' or of == 'ENEMY_TARGET' or M.ROLE_SUBJECT_WORD[of or ''] or M.member_subject(of) ~= nil or (of == nil and M.MEMBER_TARGETS[target or '']) then -- (review: a role is a member, and so is a named one)
             return nil
         end
 
-        return 'a monster has no party role: this is always false here'
+        return key == 'JOB' and 'a monster or a pet has no job to look at: this is always false here'
+            or 'a monster has no party role: this is always false here'
     elseif key == 'ROLL' then
         if of == 'SELF' or (of == nil and M.SELF_TARGETS[target or '']) then
             return nil
@@ -9453,7 +9849,8 @@ end
 -- (0.4.41) a saved skillchain condition about a member: there is never one there (a newer server reads it on the enemy in a
 -- rule on the mate itself). Apart from subject_misfit, which also decides what the list offers.
 function M.chain_misfit(subj, target, of)
-    if subj and subj.key == 'SKILLCHAIN' and (of == 'SELF' or M.ROLE_SUBJECT_WORD[of or ''] or of == nil and not M.READS_ENEMY[target or '']) then -- (review: a role is a member too)
+    if subj and subj.key == 'SKILLCHAIN' and (of == 'SELF' or M.ROLE_SUBJECT_WORD[of or ''] or M.member_subject(of) ~= nil -- (review: a role is a member too; 2026-12-31: and a named one)
+        or of == nil and not M.READS_ENEMY[target or '']) then
         return 'is about a skillchain, which is always on the enemy: choose "Its enemy" before it'
     end
 
@@ -9463,7 +9860,7 @@ end
 -- (0.4.9, second review) the groups of the condition list, in order; a type not named here goes to Other
 M.SUBJECT_GROUPS = {
     { 'Basics', { 'ALWAYS', 'HP', 'MP', 'TP', 'STATUS' } },
-    { 'Fight', { 'ENEMY', 'AGGRO', 'PTTANK', 'ROLE', 'ERASE', 'DISPEL', 'OOC' } },
+    { 'Fight', { 'ENEMY', 'AGGRO', 'PTTANK', 'ROLE', 'JOB', 'ERASE', 'DISPEL', 'OOC' } },
     { 'Job', { 'ROLL', 'SHADOWS', 'COOLDOWN', 'SAMBA', 'RUNES', 'LUOPAN' } },
     { 'Counts and enemy', { 'FAMILY', 'ECOSYS', 'PCOUNT', 'ECOUNT' } },
     { 'Other', { 'MISSING', 'SKILLCHAIN', 'LEVEL', 'TIMER', 'RANDOM' } },
@@ -9559,7 +9956,7 @@ end
 M.PLAN_SUBJECT_GROUPS = {
     { 'Basics', { 'ALWAYS', 'HP', 'MP', 'TP', 'MISSING', 'STATUS' } },
     { 'Fight', { 'ENEMY', 'EMOVE', 'AGGRO', 'HATE', 'PTTANK', 'OOC', 'ERASE', 'DISPEL', 'SKILLCHAIN', 'SCPARTNER', 'REACH' } },
-    { 'Job', { 'COOLDOWN', 'SHADOWS', 'ROLL', 'PET', 'TWOHOUR', 'ROLE', 'SAMBA', 'RUNES', 'LUOPAN' } }, -- (0.4.71: the last three, the optional jobs)
+    { 'Job', { 'COOLDOWN', 'SHADOWS', 'ROLL', 'PET', 'TWOHOUR', 'ROLE', 'JOB', 'SAMBA', 'RUNES', 'LUOPAN' } }, -- (0.4.71: the last three, the optional jobs)
     { 'Counts and enemy', { 'PCOUNT', 'ECOUNT', 'FAMILY', 'ECOSYS', 'ENAME', 'IMMUNE', 'DMGIMMUNE', 'WEAKNESS' } },
     { 'Other', { 'LEVEL', 'TIMER', 'RANDOM' } },
     { 'With others', { 'WATCH', 'EFFECTS', 'MAINTANK', 'KILLORDER', 'FOUGHT' } },
@@ -9848,6 +10245,41 @@ function M.song_tier_picker(r, ak, st, base, tier, slot, labelW)
     end
 end
 
+-- (0.4.74, server cap jobcond1) the jobs of a main / support job condition as tick boxes, in columns under the row (as Remove
+-- ailment's). An optional job only a newer world has (M.OPTIONAL_JOB_CAP) is shown with its server word, or when it is ticked
+function M.job_ticks(r, slot, ak, labelW)
+    local g = imgui()
+    local mask = M.job_mask(r[ak]) or 0
+    if mask == 0 then
+        same()
+        colored(M.theme.bad, '(tick at least one job)')
+    end
+
+    local left, colW, index = labelW or 0, s(64), 0
+    local perRow = math.max(3, math.min(8, math.floor((available() - left) / colW)))
+    for id, job in ipairs(M.BROWSE_JOBS) do
+        local word, bit = M.OPTIONAL_JOB_CAP[job], 2 ^ id
+        if word == nil or M.cap(word) or M.ailment_has(mask, bit) then
+            local col = index % perRow
+            index = index + 1
+            if col > 0 then
+                g.SameLine(left + col * colW)
+            elseif g.SetCursorPosX and left > 0 then
+                g.SetCursorPosX(left)
+            end
+
+            local on = { M.ailment_has(mask, bit) }
+            if g.Checkbox(string.format('%s##gsq-job%d-%s', job, slot, job), on) then
+                mask = on[1] and (mask + bit) or (mask - bit)
+            end
+
+            tooltip('One of the ticked jobs is enough. Untick it to leave it out.')
+        end
+    end
+
+    r[ak] = M.job_arg(mask)
+end
+
 -- one condition slot: subject, comparison, value
 local function condition_editor(r, slot, cat, labelW)
     local g = imgui()
@@ -9859,8 +10291,8 @@ local function condition_editor(r, slot, cat, labelW)
     if M.f22_ready() and cond ~= nil then
         width(s(160)) -- (0.4.9: room for "Its enemy's target")
         local who = combo('##gsq-who' .. slot, r[ok] or 'TARGET', M.subject_order(r[ok]), M.subject_label,
-            function(v) return M.SUBJECT_PICK_HELP[v or 'TARGET'] end)
-        tooltip(M.SUBJECT_PICK_HELP[r[ok] or 'TARGET'])
+            function(v) return M.subject_pick_help(v) end) -- (0.4.73, 2026-12-31: the members by name have their own help)
+        tooltip(M.subject_pick_help(r[ok]))
         local of = who ~= 'TARGET' and who or nil
         if of ~= r[ok] then
             r[ok] = of
@@ -9959,6 +10391,12 @@ local function condition_editor(r, slot, cat, labelW)
 
     -- (0.4.9) a saved condition that can never be true here (or reads differently): kept as it is, said in one line
     local misfit = info and (M.subject_misfit(info.subj, r.target, r[ok]) or M.chain_misfit(info.subj, r.target, r[ok]))
+    -- (0.4.73, 2026-12-31) about a named member who is not there now: said the same way (the condition is false until it is)
+    if not misfit and M.member_subject(r[ok]) ~= nil and not M.member_known(r[ok]) then
+        misfit = 'is about ' .. M.member_label(r[ok]) .. ', who is not in your squad or party now (dismissed, renamed, or a Rule Set '
+            .. 'from someone else): it is false until that member is there, and never read on somebody else'
+    end
+
     if misfit then
         same(s(4))
         colored(M.theme.gold, '(!)')
@@ -10093,6 +10531,8 @@ local function condition_editor(r, slot, cat, labelW)
             same()
             colored(M.theme.bad, '(' .. why .. ')')
         end
+    elseif spec and spec.kind == 'b' then
+        M.job_ticks(r, slot, ak, labelW) -- (0.4.74) MAIN_JOB_IN / SUB_JOB_IN
     elseif spec and spec.kind == 'y' then
         -- (F1, server version 11) ENEMY_FAMILY: one monster family; a saved name outside the list stays
         local names = {}
@@ -12830,6 +13270,10 @@ local function io_panel(mate)
                 tooltip('Copies the code. Paste it into Discord or a message; the other player pastes it into Import.')
                 if (S.io.partnersLeft or 0) > 0 then -- (0.4.73)
                     wrapped(M.theme.secondary, 'The skillchain partner\'s name is left out of the code: there it is "anyone".')
+                end
+
+                if (S.io.membersLeft or 0) > 0 then -- (0.4.73, 2026-12-31)
+                    wrapped(M.theme.warn or M.theme.gold, M.members_left_text(S.io.membersLeft))
                 end
             end
         end
@@ -16914,7 +17358,7 @@ local function refresh_button()
         S.roles = nil -- (0.3.2: and the party roles, when their section is open)
         S.setCache, S.catCache = {}, {} -- (0.3.4: and everything kept from earlier answers)
         S.planCache, S.listAt = {}, {} -- (0.4.58j: the planning lists and when each set list was read)
-        M.load_mates()
+        M.refresh() -- (0.4.75: and what the server can do; then the members, as before)
     end
     tooltip('Ask the server again for your squad and its Rule Sets.')
     return pressed

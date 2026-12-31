@@ -6,21 +6,21 @@ menu and nothing here draws, sends or keeps anything. Contract: PROTOCOL-plans1.
 What is here: the capability words, ONE reader for every panel line of the protocol and a store keyed by row, the send
 helpers (a value shown at once, queued edits of one member merged into one command, alok / alno, the 120-byte limit), the
 tab row (Squad | Friends | Plan | Dualbox | Auto, the Orders bar button, Options), the Plan tab's part switch (Members |
-Defaults | Tactics | Marks | Roles | Camp), the polls, and the shared widgets. The screens themselves are drawn by other
+Defaults | Tactics | Marks | Roles | Support | Camp), the polls, and the shared widgets. The screens themselves are drawn by other
 files that register with this one.
 
 ================================================================ THE REGISTRATION API (read this, not the code below)
 Files. After its own start this file loads each of these beside servermenu.lua when it is there (a missing file is
 skipped; one that fails is skipped and named in plan.loadErrors):
     squadplan_bar.lua  squadplan_orders.lua  squadplan_members.lua  squadplan_roles.lua
-    squadplan_rows.lua  squadplan_parts.lua  squadplan_squad.lua  squadplan_friends.lua
+    squadplan_support.lua  squadplan_rows.lua  squadplan_parts.lua  squadplan_squad.lua  squadplan_friends.lua
 Each returns a table with init(plan); plan is this module. init registers drawers; it must not draw or send.
 
 Registering (call from init; a later call for the same name replaces the earlier one):
     plan.registerTab(name, fn)      name: 'Squad' | 'Friends' (also 'Plan', 'Dualbox', 'Auto'). fn() draws the tab body.
                                     Not registered: Squad, Dualbox, Auto draw the release's tab; Friends a one-line
                                     placeholder ("not on this server" without friends1).
-    plan.registerPart(name, fn)     name: 'Members' | 'Defaults' | 'Tactics' | 'Marks' | 'Roles' | 'Camp'. fn() draws
+    plan.registerPart(name, fn)     name: 'Members' | 'Defaults' | 'Tactics' | 'Marks' | 'Roles' | 'Support' | 'Camp'. fn() draws
                                     the part under the plan bar and the part switch. Not registered: a one-line placeholder.
     plan.registerPlanBar(fn)        fn() draws the plan bar at the top of the Plan tab (above the part switch).
     plan.registerBar(fn)            fn() is called once a frame while plans1 is on (menu open or not): it draws the orders
@@ -108,6 +108,9 @@ THE STORE (plan.data; numbers as numbers, text as text, '-' fields as nil unless
                 once = { [n] = 0/1 } } } with on rows as aldf's; byName
     chips       alin: { { ends, text, who, kind } }
     st, pt      alst, alpt (state for the orders bar; not drawn by the menu: rule 10)
+    heal, healTank, music, supportNotes   (1.96) alhl: { { n, job, sub, whm, rdm, other, regen } } as the menu's words ('any', '55',
+                '0' the Gambit's own, 'on'); alhn: { name, job, sub }; almu, almx: [party] = { song1-4, roll1-4 }; alsw: { { party, text } }
+    performers  almp: [party] = { song = { name, name }, roll = { .. } }: its Bards and Corsairs ('*' after one that is not out)
     roles, rl   alr: { { role, who } };  alrl: [role] = { byJob, names }
     parties     [n] = { assist, place (alas), mark (alpm) }
     marks, markd, layouts, mates   alk, alkd ({ name, d, dir }), all, alx
@@ -119,8 +122,10 @@ THE STORE (plan.data; numbers as numbers, text as text, '-' fields as nil unless
 
 local P = {
     TABS = { 'Squad', 'Friends', 'Plan', 'Dualbox', 'Auto' },
-    PARTS = { 'Members', 'Defaults', 'Tactics', 'Marks', 'Roles', 'Camp', 'Orders bar' },   -- (1.83c, F14: Orders bar, squadplan_orders.lua)
-    FILES = { 'squadplan_bar', 'squadplan_orders', 'squadplan_members', 'squadplan_roles', 'squadplan_rows',
+    -- (1.96) Support: squadplan_support.lua, from a server with the word allysupport1 only (P.partsNow)
+    PARTS = { 'Members', 'Defaults', 'Tactics', 'Marks', 'Roles', 'Support', 'Camp', 'Orders bar' },   -- (1.83c, F14: Orders bar, squadplan_orders.lua)
+    PART_CAPS = { Support = 'allysupport1' },
+    FILES = { 'squadplan_bar', 'squadplan_orders', 'squadplan_members', 'squadplan_roles', 'squadplan_support', 'squadplan_rows',
               'squadplan_parts', 'squadplan_squad', 'squadplan_friends' },
     -- the window on this path: first use 860 x 600; one minimum for every tab (1.83p, the owner: Members forced the window wider).
     -- 640 is the narrowest where nothing of any tab is cut off (test_squad_plan_width.lua); a wider table scrolls sideways
@@ -160,6 +165,7 @@ local function fresh()
              check = { lines = {}, count = 0 }, members = { byName = {}, list = {} }, sets = {}, avail = {},
              orders = { list = {}, byId = {} }, defaults = { list = {} }, tactics = { list = {}, byName = {} },
              chips = {}, st = nil, pt = {}, roles = {}, rl = {}, parties = {}, marks = {}, markd = {}, layouts = {},
+             heal = {}, healTank = nil, music = {}, performers = {}, supportNotes = {},
              mates = {}, fill = nil, getUp = nil, getUpChosen = nil, getUpOwn = {},
              live = { members = {}, open = {}, detail = {} },
              friends = { list = {}, byName = {}, party = {}, know = {}, counts = {}, page = 0, pages = 0, at = nil },
@@ -257,7 +263,8 @@ end
 
 -- the lists a whole plan ui answer replaces, and where each is kept: a list the answer had no line for is empty after it
 local UI_LISTS = { 'chips', 'roles', 'avail', 'marks', 'markd', 'layouts', 'mates', 'rl', 'parties', 'getUpOwn', 'pt',
-                   'liveMembers', 'liveOpen', 'detail' };
+                   'liveMembers', 'liveOpen', 'detail', 'heal', 'music', 'performers', 'supportNotes' };
+local SUPPORT_LISTS = { 'heal', 'music', 'performers', 'supportNotes' };   -- (1.96: a support edit's answer says all of them again)
 local function place(name, list)
     local D = P.data;
     if name == 'liveMembers' then D.live.members = list;
@@ -297,6 +304,8 @@ local function endUi()
     end
     if not incoming.st then D.st = nil; end
     incoming.st = nil;
+    if not incoming.healTank then D.healTank = nil; end
+    incoming.healTank = nil;
 end
 
 -- ---------------------------------------------------------------- edits on their way (shown at once, P 7)
@@ -412,7 +421,7 @@ H.al = function(f)
     P.answerAsked = table.remove(P.uiAsks, 1);
     -- (a ui answer that was cut off, no alend: its lists must not run on into this one)
     for _, name in ipairs(UI_LISTS) do incoming[name] = nil; end
-    incoming.st = nil;
+    incoming.st, incoming.healTank = nil, nil;
     -- (a plan ui answer starts with it: what its rows name is counted from here; the server says a command's lines together)
     seen.defaults, seen.tactics = {}, {};
     return 'plan';
@@ -601,6 +610,35 @@ H.alpt = function(f)
                      magic = num(f[7]) or 0, sleepers = num(f[8]) or 0, asleep = num(f[9]) or 0, placed = num(f[10]) or 0,
                      light = f[11], ready = table.concat(f, '|', 12) }) do pt[k] = v; end
 end
+-- (1.96, alliance_support.lua) Plan > Support
+H.alhl = function(f)
+    local n = num(f[1]);
+    if not n or #f < 7 then return; end
+    row('heal', { n = n, job = dash(f[2]) or 'any', sub = dash(f[3]) or 'any', whm = tostring(num(f[4]) or 0), rdm = tostring(num(f[5]) or 0),
+                  other = tostring(num(f[6]) or 0), regen = f[7] == '1' and 'on' or 'off' });
+end
+H.alhn = function(f)
+    incoming.healTank = true;
+    P.data.healTank = { name = f[1] or '?', job = dash(f[2]), sub = dash(f[3]) };
+end
+H.almu = function(f)
+    local n = num(f[1]);
+    if not (n and n >= 1 and n <= 3) then return; end
+    local m = keyed('music', n);
+    m.song1, m.song2, m.roll1, m.roll2 = dash(f[2]), dash(f[3]), dash(f[4]), dash(f[5]);
+end
+H.almx = function(f)
+    local n = num(f[1]);
+    if not (n and n >= 1 and n <= 3) then return; end
+    local m = keyed('music', n);
+    m.song3, m.song4, m.roll3, m.roll4 = dash(f[2]), dash(f[3]), dash(f[4]), dash(f[5]);
+end
+H.almp = function(f)
+    local n = num(f[1]);
+    if not (n and n >= 1 and n <= 3 and (f[2] == 'song' or f[2] == 'roll')) then return; end
+    keyed('performers', n)[f[2]] = { dash(f[3]), dash(f[4]) };
+end
+H.alsw = function(f) row('supportNotes', { party = num(f[1]) or 0, text = f[2] or '' }); end
 H.alr = function(f) row('roles', { role = f[1], who = f[2] or '' }); end
 H.alrl = function(f, rest)
     local role, by, more, who = rest:match('^(%a+)|([jn])(%+?)|(.*)$');
@@ -686,6 +724,14 @@ H.alok = function(f)
         if incoming.roles == nil then D.roles = {}; end
         if incoming.rl == nil then D.rl = {}; end
         incoming.roles, incoming.rl = nil, nil;
+    elseif what == 'support' then
+        -- (1.96) its answer names every row, party and note again
+        for _, name in ipairs(SUPPORT_LISTS) do
+            if incoming[name] == nil then place(name, {}); end
+            incoming[name] = nil;
+        end
+        if not incoming.healTank then D.healTank = nil; end
+        incoming.healTank = nil;
     elseif what == 'inforce' then
         if incoming.chips == nil then D.chips = {}; end
         incoming.chips = nil;
@@ -1198,14 +1244,24 @@ end
 
 function P.tab() return K.S.tab; end
 
+-- (1.96) the parts this server has
+function P.partsNow()
+    local out = {};
+    for _, name in ipairs(P.PARTS) do
+        local cap = P.PART_CAPS[name];
+        if cap == nil or (K.X.caps ~= nil and K.X.caps[cap] == true) then out[#out + 1] = name; end
+    end
+    return out;
+end
+
 function P.part()
     local p = K.S.cfg.plan_part;
-    for _, name in ipairs(P.PARTS) do if name == p then return p; end end
+    for _, name in ipairs(P.partsNow()) do if name == p then return p; end end
     return P.PARTS[1];
 end
 
 function P.setPart(name)
-    for _, p in ipairs(P.PARTS) do
+    for _, p in ipairs(P.partsNow()) do
         if p == name then K.setCfg('plan_part', name); return true; end
     end
     return false;
@@ -1516,7 +1572,7 @@ end
 
 -- (1.83a) the parts as real tabs (squadstyle.lua Y.tabs)
 local function partSwitch()
-    local pick = P.style.tabs('planpart', P.PARTS, P.part(), { compact = true });
+    local pick = P.style.tabs('planpart', P.partsNow(), P.part(), { compact = true });
     if pick then P.setPart(pick); end
     K.gap(K.X.sv(3));
 end
@@ -1564,7 +1620,7 @@ function P.command(sub, args)
     if sub == 'plan' then
         local want = tostring(args and args[3] or ''):lower();
         local part = nil;
-        for _, name in ipairs(P.PARTS) do
+        for _, name in ipairs(P.partsNow()) do
             local short = name:lower():gsub(' ', '');
             if name:lower() == want or short == want or (want ~= '' and short:sub(1, #want) == want and #want >= 5) then part = name; end
         end

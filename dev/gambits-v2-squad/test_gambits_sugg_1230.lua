@@ -71,7 +71,7 @@ server()
 setup(fakeGui(), 3, nil) -- (Bard, a Bard 28)
 server()
 check(M.KIND_LABELS.threnweak == 'Best Threnody for its weakness' and M.KIND_HELP.threnweak ~= nil, 'its name and its help')
-check(M.NEW_KINDS[#M.NEW_KINDS] == 'threnweak' and SC.KINDS[#SC.KINDS] == 'threnweak', 'the last kind, in the editor and in the share code')
+check(M.NEW_KINDS[#M.NEW_KINDS - 2] == 'threnweak' and SC.KINDS[SC.KINDS_18] == 'threnweak', 'the last kind of format 17, in the editor and in the share code')
 check(M.CAP_KINDS.threnweak == 'thren1', 'offered with the server word thren1')
 check(M.kind_job_ok('threnweak', 'BRD') and M.kind_job_ok('threnweak', 'WHM', 'BRD') and not M.kind_job_ok('threnweak', 'WAR', 'NIN'), 'for a Bard, main or support job')
 check(M.GEAR_KINDS.threnweak and M.GEAR_START_KINDS.threnweak, 'a song: a gear set and a start set go with it')
@@ -113,8 +113,8 @@ do
     local plain = SC.encode({ job = 'BRD', name = 'X', rules = { { on = true, target = 'TARGET', cond = 'ALWAYS', kind = 'family', name = 'ELEGY' } } })
     check(plain and plain:sub(1, 3) == 'GS1', 'a set without it keeps its older format - ' .. tostring(plain and plain:sub(1, 3)))
     check(SC.VERSION >= 17 and SC.wire(17) == 'H', 'format 17 is written H') -- (18, "I": the Summoner settings a set carries, test_gambits_smn_set.lua)
-    local _, newer = SC.decode('GSJ' .. (code or 'GSHxxxxxxxx'):sub(4))
-    check(tostring(newer):find('newer Gambits', 1, true) ~= nil, 'GSJ (the next format) asks for an update')
+    local _, newer = SC.decode('GSK' .. (code or 'GSHxxxxxxxx'):sub(4))
+    check(tostring(newer):find('newer Gambits', 1, true) ~= nil, 'GSK (the next format) asks for an update')
 end
 
 -- ================================================================= 2. a party role as the one a condition is about

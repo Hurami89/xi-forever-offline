@@ -39,7 +39,7 @@ for _, smn in ipairs({ { avatar = 0 }, { avatar = 5 }, { avatar = 9 }, { avatar 
         and SC.encode(back) == code and back.rules[1].gs == 'BP damage' and #back.rules == 2,
         string.format('avatar %s, attacks %s, between %s: written "I", read back the same (%s)', tostring(smn.avatar), tostring(smn.engage), tostring(smn.between), tostring(why)))
 end
-check(SC.VERSION == 18 and SC.SMN_FORMAT == 18 and SC.wire(18) == 'I', 'this file writes and reads format 18')
+check(SC.VERSION >= 18 and SC.SMN_FORMAT == 18 and SC.wire(18) == 'I', 'this file writes and reads format 18')
 check(select(2, SC.encode({ job = 'SMN', name = 'x', rules = rules, smn = { avatar = 12 } })) ~= nil and SC.encode({ job = 'SMN', name = 'x', rules = rules, smn = { avatar = 12 } }) == nil,
     'an avatar that is none is refused, not sent wrong')
 check(SC.encode({ job = 'SMN', name = 'x', rules = rules, smn = { between = 3 } }) == nil and SC.encode({ job = 'SMN', name = 'x', rules = rules, smn = { engage = 1 } }) == nil,
@@ -49,8 +49,8 @@ check(SC.encode({ job = 'WHM', name = 'x', rules = { { on = true, target = 'PART
 local full = trip({ avatar = 5, engage = false, between = 1 })
 local broken = full:sub(1, #full - 3) .. (full:sub(-3, -3) == 'z' and 'y' or 'z') .. full:sub(-2)
 check(SC.decode(broken) == nil, 'a changed code is refused (the check number)')
-local _, future = SC.decode((full:gsub('^GSI', 'GSJ')))
-check(tostring(future):find('update Gambits', 1, true) ~= nil, 'GSJ (the next format) asks for an update')
+local _, future = SC.decode((full:gsub('^GSI', 'GSK')))
+check(tostring(future):find('update Gambits', 1, true) ~= nil, 'GSK (the next format) asks for an update')
 -- format 17 ("H": the party roles as condition subjects) was made at the same time by another change. Without that change
 -- this file does not write it and a GSH code asks for an update; with it, 17 is one of this file's own formats
 local ROLES = SC.SUBJECTS[5] ~= nil
@@ -119,7 +119,7 @@ end
 
 section('an older Gambits and the new codes; this Gambits and the old codes')
 -- the share_code.lua of before, as far as the format goes: it knows 1-16
-local olderText = readAll(ADDON .. '/share_code.lua'):gsub('C%.VERSION = 18', 'C.VERSION = 16', 1)
+local olderText = readAll(ADDON .. '/share_code.lua'):gsub('C%.VERSION = %d+', 'C.VERSION = 16', 1)
 local Older = assert((loadstring or load)(olderText, '=share_code.lua of 0.4.72'))()
 local none, why16 = Older.decode(full)
 check(Older.VERSION == 16 and none == nil and tostring(why16):find('newer Gambits', 1, true) ~= nil and tostring(why16):find('update Gambits', 1, true) ~= nil,
@@ -306,7 +306,7 @@ check(src:find("M.smnset_from('avatar', setD, carried, e.avatar)", 1, true) ~= n
     and src:find("M.smnset_from('between', setD, carried, e.between)", 1, true) ~= nil, 'the choice stands beside each of the three settings')
 check(src:find("e.avatar = combo('##gsq-smn-av', e.avatar, M.smn_avatar_values()", 1, true) ~= nil and src:find("e.between = combo('##gsq-smn-btw', e.between, { 0, 1, 2 }", 1, true) ~= nil,
     'the mate\'s own fields are the ones of before')
-check(readAll(ADDON .. '/Gambits.lua'):find("addon.version = '0.4.73'", 1, true) ~= nil, 'Gambits 0.4.73')
+check(readAll(ADDON .. '/Gambits.lua'):find("(0.4.73, 2026-12-30", 1, true) ~= nil, 'Gambits 0.4.73 or later')
 
 section('the Summoner section itself, drawn (the real smn_panel with stand-ins for the window)')
 do
