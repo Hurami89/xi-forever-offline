@@ -467,6 +467,10 @@ class Window(unittest.TestCase):
         self.assertNotIn("theme_rebuild", close[:close.index("ERASING.is_set()") + 40], "no way around it")
         self.assertIn("ERASING.is_set()", self.body("rebuild_for_theme"), "a theme change waits too")
         self.assertIn("ERASING.is_set()", self.body("setup_again"), "and Run setup again (it closes the launcher)")
+        # (2026-12-29) nor while a backup is being restored
+        self.assertLess(close.index("restoring()"), close.index("self.running and not"))
+        self.assertIn("restoring()", self.body("rebuild_for_theme"))
+        self.assertIn("restoring()", self.body("setup_again"))
         erase = self.body("player_erase")
         self.assertIn("ERASING.set()", erase)
         self.assertIn("ERASING.clear()", erase)

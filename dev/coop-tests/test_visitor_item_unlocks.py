@@ -102,6 +102,25 @@ class VisitorItems(unittest.TestCase):
             pp.come_home(self.db, self.return_file())
         self.assertEqual(list(self.db.iterdump()), before)
 
+    def test_an_older_checkpoint_cannot_roll_back_traded_inventory(self):
+        self.arrive()
+        checkpoint = self.return_file("checkpoint")
+        self.db.execute("UPDATE coop_away SET generation=3")
+        self.db.commit()
+        before = list(self.db.iterdump())
+        with self.assertRaisesRegex(pp.PassportError, "predates"):
+            pp.take_back(self.db, 1, checkpoint)
+        self.assertEqual(list(self.db.iterdump()), before)
+
+    def test_an_old_confirmation_cannot_end_a_new_visit_or_discard_a_newer_copy(self):
+        before = list(self.db.iterdump())
+        for expected in (("another", 1), ("trip", 0)):
+            with self.assertRaisesRegex(pp.PassportError, "changed"):
+                pp.take_back(self.db, 1, expected_visit=expected)
+            self.assertEqual(list(self.db.iterdump()), before)
+        self.assertFalse(pp.take_back(self.db, 1, expected_visit=("trip", 1))["already"])
+        self.assertEqual(self.db.execute("SELECT state FROM coop_away").fetchone(), ("home",))
+
     def test_orphan_equipment_or_job_never_silently_drops(self):
         self.arrive()
         before = list(self.db.iterdump())

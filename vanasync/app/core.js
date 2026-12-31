@@ -265,6 +265,7 @@ export function hudSettings(raw = {}) {
     badge: raw.badge !== false,                   // one small context badge in Game Sync
     glow: raw.glow === true,                      // a soft glow while music plays (off)
     toast: raw.toast === true,                    // Now Playing note on a track change (off)
+    mini: raw.mini === true,                      // (0.23.0) a small arrow on the icon opens a mini player (off)
     toastSeconds: number(raw.toastSeconds, 4, 2, 10),
     artist: raw.artist !== false,                 // the artist in the note and the tooltip
     quietInCombat: raw.quietInCombat !== false,   // no note during a fight

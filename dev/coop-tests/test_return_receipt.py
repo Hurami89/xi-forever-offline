@@ -86,6 +86,20 @@ class ReturnTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), b"bad")
         self.assertFalse((self.path.parent / "guest-Aster-fixture-8.zip").exists())
 
+    def test_locked_final_is_left_intact_and_a_new_generation_can_be_sent(self):
+        original = self.saved()
+        read = open
+
+        def locked(path, mode="r", *args, **kwargs):
+            if mode == "rb" and str(path).endswith("guest-Aster-fixture-7.zip"):
+                raise PermissionError("locked")
+            return read(path, mode, *args, **kwargs)
+
+        with patch("builtins.open", side_effect=locked):
+            data, generation = self.retry_export(original)
+        self.assertEqual((generation, pp.unpack(data)["generation"]), (8, 8))
+        self.assertEqual(self.path.read_bytes(), original)
+
     def test_duplicate_guest_request_cannot_reopen_a_reserved_place(self):
         db = Mock()
         row = (12, 14, "locker", "visit", 7, "home", 31, "Aster", "{}", "")
@@ -96,6 +110,100 @@ class ReturnTests(unittest.TestCase):
         db.cursor.return_value.execute.assert_not_called()
         db.commit.assert_not_called()
         self.assertFalse(list(Path(self.kit).iterdir()))
+
+    def test_a_failed_take_back_keeps_the_visit_and_checkpoint(self):
+        self.row.update(nonce="visit", generation=7)
+        self.host.update(checkpoint_at=10, checkpoint_gen=7)
+        path = Path(co.checkpoint_file(self.kit, 12))
+        checkpoint = self.saved(kind="checkpoint", home={"world": "home", "charid": 12})
+        path.write_bytes(checkpoint)
+        with patch.object(pp, "take_back", side_effect=[pp.PassportError("unmatched mate"), {"name": "Aster"}]) as take:
+            with self.assertRaises(co.CoopError):
+                co.take_back({}, self.kit, 12, connect=self.connect, log=self.log)
+            take.assert_called_once()
+        self.assertEqual(path.read_bytes(), checkpoint)
+        self.log.assert_not_called()
+
+    def test_missing_and_empty_promised_checkpoints_do_not_unlock_the_old_character(self):
+        self.row.update(nonce="visit", generation=7)
+        self.host.update(checkpoint_at=10, checkpoint_gen=7, gone=True)
+        path = Path(co.checkpoint_file(self.kit, 12))
+        with patch.object(pp, "take_back", return_value={"name": "Aster"}) as take:
+            for payload in (None, b"", b"PK"):
+                if payload is not None:
+                    path.write_bytes(payload)
+                with self.assertRaises(co.CheckpointUnavailable):
+                    co.take_back({}, self.kit, 12, connect=self.connect, log=self.log)
+            take.assert_not_called()
+            result = co.take_back({}, self.kit, 12, connect=self.connect, log=self.log,
+                                  before_visit=True, expected_visit=("visit", 7))
+            self.assertFalse(result["from_checkpoint"])
+            self.assertEqual(take.call_args.kwargs["expected_visit"], ("visit", 7))
+            self.assertIsNone(take.call_args.kwargs["checkpoint"])
+            self.assertEqual([p.read_bytes() for p in (Path(self.kit) / "backups" / "coop").glob("checkpoint-*.zip")],
+                             [b"PK"])
+
+    def test_no_checkpoint_was_ever_promised(self):
+        self.row.update(nonce="visit", generation=1)
+        with patch.object(pp, "take_back", return_value={"name": "Aster"}) as take:
+            result = co.take_back({}, self.kit, 12, connect=self.connect, log=self.log)
+            self.assertFalse(result["from_checkpoint"])
+            self.assertIsNone(take.call_args.kwargs["checkpoint"])
+
+    def test_open_visit_never_relaxes_validation_or_falls_back_on_a_trove_refusal(self):
+        self.row.update(nonce="visit", generation=7)
+        self.host.update(checkpoint_at=10, checkpoint_gen=7, open=True)
+        path = Path(co.checkpoint_file(self.kit, 12))
+        data = self.saved(kind="checkpoint", home={"world": "home", "charid": 12})
+        path.write_bytes(data)
+        with patch.object(pp, "take_back", side_effect=pp.TroveBlocked("stale")) as take:
+            with self.assertRaises(pp.TroveBlocked):
+                co.take_back({}, self.kit, 12, connect=self.connect, log=self.log)
+            take.assert_called_once()
+            self.assertIs(take.call_args.kwargs["strict"], True)
+        self.assertEqual(path.read_bytes(), data)
+
+    def test_pre_visit_choice_is_separate_defaults_to_no_and_uses_the_selected_visit(self):
+        self.row.update(nonce="visit", generation=7)
+        self.host.update(checkpoint_at=10, checkpoint_gen=7, gone=True)
+        script = KIT / "launcher_coop_gui.py"
+        fn = next(n for n in ast.walk(ast.parse(script.read_text(encoding="utf8")))
+                  if isinstance(n, ast.FunctionDef) and n.name == "take_back")
+        for accepted in (False, True):
+            tab, dialog = Mock(), Mock()
+            tab.picked_away.return_value = self.row
+            tab.job.side_effect = lambda job, callback, *_: callback(job())
+            dialog.askyesno.side_effect = [True, accepted]
+            scope = {"co": co, "messagebox": dialog, "when": str}
+            exec(compile(ast.Module(body=[fn], type_ignores=[]), str(script), "exec"), scope)
+            with patch.object(co, "take_back", side_effect=[co.CheckpointUnavailable("unreadable"), {"name": "Aster"}]) as take:
+                scope["take_back"](tab)
+                self.assertEqual(dialog.askyesno.call_args.kwargs["default"], "no")
+                self.assertEqual(take.call_count, 2 if accepted else 1)
+                self.assertEqual(take.call_args.kwargs["expected_visit"], ("visit", 7))
+                self.assertEqual(take.call_args.kwargs["before_visit"], accepted)
+                self.assertEqual(tab.welcome_home.call_count, int(accepted))
+                self.assertEqual(tab.refresh.call_count, int(not accepted))
+
+    def test_misdirected_checkpoint_never_replaces_the_good_one(self):
+        self.row.update(nonce="visit", generation=6)
+        self.host.update(checkpoint_at=10, checkpoint_gen=6)
+        path = Path(co.checkpoint_file(self.kit, 12))
+        path.write_bytes(b"previous")
+        status = ({"state": "active", "online": True}, b"")
+        good = dict(kind="checkpoint", home={"world": "home", "charid": 12})
+        with patch.object(co, "_save_host") as save:
+            for invalid in (b"PK", self.saved(**dict(good, nonce="other")), self.saved(**dict(good, generation=5)),
+                            self.saved(kind="checkpoint"), self.saved(**dict(good, kind="return"))):
+                self.request.side_effect = [status, ({"generation": 7}, invalid)]
+                co.keep_visit({}, self.kit, self.row, now=1500, log=self.log, connect=self.connect)
+                self.assertEqual(path.read_bytes(), b"previous")
+                self.assertEqual(self.host["checkpoint_gen"], 6)
+            data = self.saved(**good)
+            self.request.side_effect = [status, ({"generation": 7}, data)]
+            self.assertEqual(co.keep_visit({}, self.kit, self.row, now=1500, log=self.log, connect=self.connect), "checkpoint")
+            self.assertEqual(path.read_bytes(), data)
+            self.assertEqual(save.call_args.kwargs["generation"], 7)
 
     def test_automatic_home_preserves_warnings_and_requests_the_right_visit(self):
         self.row["nonce"] = "trip"

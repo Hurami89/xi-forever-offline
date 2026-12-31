@@ -239,7 +239,7 @@ S("main.ENABLE_GEO_RUN", "rules", "Optional jobs", FLAG, "Geomancer and Rune Fen
       "characters never have them. Applied at server start.",
   info="HOW TO GET THEM (in the game, !af shows where you are)\n"
        "The jobs: from level 30 trade Guslam in Upper Jeuno a Petrified Log (Geomancer; he adds a Matre Bell) or a Mythril "
-       "Ingot (Rune Fencer). Indi and Geo spells and Foil are learned at their level. At level 40 Guslam gives the "
+       "Ingot (Rune Fencer; he adds a Sowilo Claymore). Indi and Geo spells and Foil are learned at their level. At level 40 Guslam gives the "
        "Geomancer a Dowser's Wand and the Rune Fencer a Beorc Sword.\n"
        "Artifact armour: at level 50 talk to Guslam in Upper Jeuno. Find the Old Gauntlets in a treasure coffer (Geomancer: "
        "Crawlers' Nest, Rune Fencer: Castle Oztroja), then Borghertz in Port Jeuno gives the hands. The other pieces lie in "

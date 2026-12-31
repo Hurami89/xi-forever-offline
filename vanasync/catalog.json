@@ -1369,6 +1369,68 @@
    ]
   },
   {
+   "id": "A010",
+   "group": "album",
+   "name": "Before the World Awoke | 世界が目覚める前に",
+   "artist": "J-NULL × NØX",
+   "size": 5,
+   "about": "(0.22.0, J-NULL and NØX's Before the World Awoke handoff, 30 Dec) A five-track EP, Beta Testers' Edition. On Radio since 0.23.0 (J-NULL and Hurami, 30 Dec); it was left out of 0.22.0's Radio. 01 and 05, and 02 and 04, are different recordings. Files: battle-pack\\BEFORE THE WORLD AWOKE NN - Name.mp3, the handoff's MP3s unchanged; each id is the first 32 hex digits of the manifest's sha256. Cover and one picture per song: J's WebP files unchanged (app/art/A010, a song's picture at its id). A010 is the next unused album id.",
+   "tracks": [
+    {
+     "no": 1,
+     "id": "8087955f9503006b39e5819f32e7daed",
+     "title": "The Shore That Waited — 帰る場所 (Chamber Overture)",
+     "artist": "J-NULL × NØX",
+     "aliases": [
+      "The Shore That Waited",
+      "帰る場所",
+      "Chamber Overture"
+     ]
+    },
+    {
+     "no": 2,
+     "id": "e68811cdb05ec36435a7a611ca3d2237",
+     "title": "The Sun Goes Down Twice",
+     "artist": "J-NULL × NØX",
+     "aliases": [
+      "Lost on Purpose",
+      "Lost on Purpose (XI Finalized Version)"
+     ]
+    },
+    {
+     "no": 3,
+     "id": "0543cc542fe9de6f89100ff1b835e811",
+     "title": "帰り道",
+     "artist": "J-NULL × NØX",
+     "aliases": [
+      "Kaerimichi"
+     ]
+    },
+    {
+     "no": 4,
+     "id": "a0b0eedb8dc96f5e3da8ef12759033b2",
+     "title": "The Sun Goes Down Twice (Remix)",
+     "artist": "J-NULL × NØX",
+     "aliases": [
+      "Lost on Purpose (Opening Mix II)",
+      "The Sun Goes Down Twice Remix"
+     ]
+    },
+    {
+     "no": 5,
+     "id": "383b64b9ceb3cb8d60e0b5939d074696",
+     "title": "The Shore That Waited — 帰る場所 (Piano Reprise)",
+     "artist": "J-NULL × NØX",
+     "aliases": [
+      "The Shore That Waited",
+      "帰る場所",
+      "Concert Grand Piano",
+      "Piano Reprise"
+     ]
+    }
+   ]
+  },
+  {
    "id": "P001",
    "group": "podcast",
    "series": "out-of-sync",

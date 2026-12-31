@@ -353,6 +353,8 @@ function B.line(text)
         T.sync = T.sync or { ids = {}, race = {} };
         parseRanges(f[2] or '', T.sync.ids);
     elseif kind == 'k' then
+        -- Race limits can be the first lines of a full sync with no owned gear.
+        if T.syncAsked and not T.sync then T.sync = { ids = {}, race = {} }; end
         if T.sync then
             local locked = {};
             parseRanges(f[3] or '', locked);
@@ -365,6 +367,11 @@ function B.line(text)
         local count, sum, mode = tonumber(f[2]) or 0, tonumber(f[3]) or 0, f[4] or 'given';
         if tonumber(f[6]) then T.serverEra = { count = tonumber(f[6]), sum = tonumber(f[7]) or 0 }; end
         local sy = T.sync;
+        -- With no owned items or race limits the full reply is just the stamp.
+        -- Accept the verified empty set instead of requesting it again forever.
+        if not sy and T.syncAsked and tonumber(f[2]) == 0 and sum == checksum({}) then
+            sy = { ids = {}, race = {} };
+        end
         T.sync, T.syncAsked = nil, false;
         if sy then
             table.sort(sy.ids);
@@ -504,6 +511,18 @@ function B.init(host)
     guard('sheet');
     ashita.events.register('text_in', 'servermenu_gearlab_text_in', function (e)
         local text = tostring(e.message_modified or e.message or ''):gsub('%z', ''):gsub('[\30\31].', '');
+        -- Shared gear changes for every mate. Invalidate both the slot lists and
+        -- the ownership check, even when Squad Trade has hidden the confirmation.
+        -- Check again on the next Gear view, never send a command from chat text.
+        if tonumber(e.mode) == 6 and (
+            text:find('Use the Squad tab in the launcher, or !squad equip, to dress your squad.', 1, true)
+            or text:find('Every squad mate can wear it now.', 1, true)
+            or text:find('Every mate can wear it.', 1, true)
+        ) then
+            T.stampAt = -1000;
+            H.X.dropGear();
+            H.S.gear = nil;
+        end
         local at = text:find('squadown:', 1, true);
         if at == nil then return; end
         e.blocked = true;                                   -- (read here even when another add-on hid the line first)

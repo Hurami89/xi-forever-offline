@@ -21,6 +21,7 @@ One menu for XI: Forever Offline, opened from a small Squads button on the scree
   /menu opacity menu <10-100>   how see-through the menu's background is
   /sq                open the menu on the Squad tab              /sq refresh         ask the server again
   /sq sheet [slot]   open a mate's profile window (also the Profile button on their row)
+  /sq sheet close    close the profile, asking first about unsaved gear
   /menu gambits      open the menu on Dualbox with its Gambits section showing
 
 It is loaded in BOTH game windows. In the second window the Squad tab shows that character's own squad, and the
@@ -2978,7 +2979,7 @@ for _, k in ipairs({ '20', '30', '40', '50', '60' }) do
     X.REST_FIGHT_HELP[k] = 'Below ' .. k .. '% MP, with nothing attacking it, it stays out of the fight and rests (first recovery '
         .. 'after 20 s, then every 10 s). Up again at ' .. math.min(100, tonumber(k) + X.REST_FIGHT_BAND) .. '% MP, when hit or moved, when you go '
         .. 'away, or when the fight ends. Only Gambits rules marked "Wake to act" run meanwhile (it stands up for one, then rests '
-        .. 'again); with the default job rules, or none marked, it does nothing while it rests.';
+        .. 'again); with none marked for a fight, as in the default job rules, it does nothing while it rests.';
 end
 function X.restFightRow(mate, opt)
     -- (the short label fits the Settings column, as wide as "Position"; the tooltip names it in full)
@@ -3014,8 +3015,8 @@ function X.restFightRow(mate, opt)
         local onSet = rs ~= nil and rs.state == 'set';
         imgui.SameLine(0, 8);
         colorText((opt.rf or 0) > 0 and C.warn or C.dim, onSet and 'No Wake to act rule' or 'Default job rules: no Wake');
-        tooltip((onSet and 'Its Gambits Rule Set has no rule marked "Wake to act".'
-                or 'This mate runs its default job rules, which have no "Wake to act" rules.')
+        tooltip((onSet and 'Its Gambits Rule Set has no rule marked "Wake to act" for a fight.'
+                or 'This mate runs its default job rules, which have no "Wake to act" rules for a fight.')
             .. ' While it rests in a fight it then only rests: no Cure, no buffs, nothing, until it is up again. To let it act, '
             .. 'give it a Rule Set in Gambits and mark the rules it may use while resting (e.g. its Cure rules) "Wake to act".');
     end
@@ -6699,7 +6700,11 @@ local LOOK_SLOTS = { [0] = true, [1] = true, [2] = true, [4] = true, [5] = true,
 
 -- the gear list of one mate and slot: from the lists kept (two minutes; dropped after a job change, an Apply, Refresh
 -- or Reload), else asked from the server
-function X.askGear(slot, eq)
+function X.askGear(slot, eq, forceServer)
+    if forceServer then
+        X.dropGear();
+        if X.lab and X.lab.state then X.lab.state.stampAt = -1000; end
+    end
     local hit = X.gearCache[slot .. ':' .. eq];
     if hit and now() - hit.at < 120 then
         -- (1.67) its own copy and the ids it holds: a late line of an earlier answer is not added twice
@@ -6709,7 +6714,7 @@ function X.askGear(slot, eq)
         return false;
     end
     -- SQUADKEEP begin (1.59: the list from the kept owned set and the game's own item data, nothing asked, no cut at 150)
-    if X.lab and X.lab.gear(slot, eq) then return false; end
+    if not forceServer and X.lab and X.lab.gear(slot, eq) then return false; end
     -- SQUADKEEP end
     S.gear = { slot = slot, eq = eq, items = {}, done = false };
     enqueue(string.format('/say !squad gearlist %d %d', slot, eq));
@@ -7670,8 +7675,8 @@ function X.gearView(slot, d)
     tooltip('How the list is ordered. "Searched stat" puts the pieces with the most of the stat you searched for first.');
     X.fit(64);
     if button('Reload', 'gpreload' .. slot, 64, 0) then
-        X.gearCache[slot .. ':' .. e] = nil;
-        X.askGear(slot, e);
+        -- Ask the server even if the local ownership stamp is less than two minutes old.
+        X.askGear(slot, e, true);
         g = S.gear;
     end
     tooltip('Ask the server for this list again (after you gave the squad a new piece).');
@@ -9534,14 +9539,17 @@ end
 
 local function renderSheet()
     if not imgui or not S.sheetOpen[1] then return; end
+    local sw, sh = X.display();
     if S.sheetFresh then
         -- Opened from the menu, the sheet used to appear wherever ImGui felt like it - often behind the menu,
         -- which looks like the button did nothing. Open it centred and focused.
         S.sheetFresh = false;
-        if has('SetNextWindowPos') and has('GetMainViewport') then
+        if has('SetNextWindowPos') then
             local ok, center = pcall(function() return imgui.GetMainViewport():GetCenter(); end);
-            if ok and center then
+            if ok and center and center.x and center.y then
                 imgui.SetNextWindowPos({ center.x, center.y }, G('ImGuiCond_Appearing') or 8, { 0.5, 0.5 });
+            elseif sw and sh then
+                imgui.SetNextWindowPos({ sw / 2, sh / 2 }, G('ImGuiCond_Appearing') or 8, { 0.5, 0.5 });
             end
         end
         if has('SetNextWindowFocus') then imgui.SetNextWindowFocus(); end
@@ -9551,10 +9559,10 @@ local function renderSheet()
     -- about is its first row (until 1.27 the title, a coloured band and the Mate list all said the name)
     local title = 'Profile###sm_sheet';
     if has('SetNextWindowSize') and G('ImGuiCond_FirstUseEver') then
-        imgui.SetNextWindowSize({ px(580), px(660) }, G('ImGuiCond_FirstUseEver'));
+        imgui.SetNextWindowSize({ math.min(px(580), sw or math.huge), math.min(px(660), sh or math.huge) }, G('ImGuiCond_FirstUseEver'));
     end
     if has('SetNextWindowSizeConstraints') then
-        X.sizeLimits(px(540), px(420), px(800), px(900));
+        X.sizeLimits(px(540), px(420), math.min(px(800), sw or math.huge), math.min(px(900), sh or math.huge));
     end
     local colors = X.windowColors('sheet', function ()
         return { { 'ImGuiCol_WindowBg', C.panel }, { 'ImGuiCol_Border', C.line }, { 'ImGuiCol_Separator', C.line }, { 'ImGuiCol_Text', C.text } };
@@ -9564,17 +9572,27 @@ local function renderSheet()
     local fontPushed = X.pushFont();   -- (1.34) the text at this Size, laid out for it (see X.pushFont)
     local shown = imgui.Begin(title, S.sheetOpen, flags);
     U.esc.window(imgui, 'sheet', S.sheetOpen);   -- (1.94; before the question about unsaved gear changes, as its X)
-    -- (1.80) closed with unsaved gear changes: the window stays and asks (Save and close, Close without saving, Keep editing)
-    if not S.sheetOpen[1] and X.draft and X.draft:count() > 0 then
-        S.sheetOpen[1] = true;
-        X.draftAsk = true;
-    end
     local ok, err = pcall(function ()
-        if not shown then return; end
-        scaleWindow();
+        if shown then scaleWindow(); end
+        -- A touchscreen may have no Escape and the title-bar X can be unreachable.
+        -- Offer a normal button even when the server never answers the sheet request.
+        if S.sheetCloseRequested or (shown and S.sheetOpen[1] and not X.draftAsk
+            and button('Close', 'sheetclose', 76, 30)) then
+            S.sheetCloseRequested = nil;
+            S.sheetOpen[1] = false;
+        end
+        -- The title bar, Escape, button and command all honour unsaved gear.
+        if not S.sheetOpen[1] and X.draft and X.draft:count() > 0 then
+            S.sheetOpen[1] = true;
+            X.draftAsk = true;
+            if shown and has('SetScrollY') then pcall(imgui.SetScrollY, 0); end
+        end
+        if not shown or not S.sheetOpen[1] then return; end
+        if not X.draftAsk then X.fit(170, 8); end
         if X.draft then
             X.draftTick(now());
             if X.draftAsk and X.draft:count() > 0 then X.draftPrompt(); else X.draftAsk = nil; end
+            if not S.sheetOpen[1] then return; end
         end
         -- the first row, right below the title bar (the Gambits window has the same): the mate, as a list to pick
         -- another one from, then its jobs. The name in the list is the selected slot's; the jobs are the sheet's, and
@@ -10045,6 +10063,10 @@ ashita.events.register('command', 'servermenu_command', function (e)
     end
     if first == '/sq' or first == '/squadpanel' then
         e.blocked = true;
+        if (sub == 'sheet' or sub == 'gear') and string.lower(tostring(args[3] or '')) == 'close' then
+            if S.sheetOpen[1] then S.sheetCloseRequested = true; end
+            return;
+        end
         setTab('Squad');
         if sub == 'sheet' or sub == 'gear' then   -- (1.27) /sq gear [slot]: the profile window on its Gear view
             setOpen(true);

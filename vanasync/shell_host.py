@@ -225,6 +225,19 @@ def main(argv):
             user32.SetWindowLongW(hwnd, -16, style | 0x00020000 | 0x00080000)   # WS_MINIMIZEBOX | WS_SYSMENU
         except Exception:
             pass
+        # (0.23.0, J-NULL and NØX's Signature UX proposal) the player's own icon on the taskbar; the launcher keeps its own
+        try:
+            from System import Action
+            from System.Drawing import Icon
+            path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "app", "branding", "vanasync.ico")
+            form = window.native
+
+            def wear():
+                form.Icon = Icon(path)
+
+            form.Invoke(Action(wear))
+        except Exception as error:
+            print(f"VanaSync themed window: its icon could not be set ({error})", file=sys.stderr)
         clear_background()
 
     window.events.shown += on_shown

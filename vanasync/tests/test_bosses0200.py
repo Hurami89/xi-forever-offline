@@ -27,13 +27,15 @@ if WITHBOSS then package.preload['boss'] = function() return dofile(DIR .. '/bos
 else package.preload['boss'] = function() error('no boss.lua') end end
 addon = {}; handlers = {}
 ashita = { events = { register = function(ev, _, fn) handlers[ev] = fn end } }
-GetPlayerEntity = function() return { Status = PSTATUS, TargetIndex = TARGET } end
+GetPlayerEntity = function() return { Status = PSTATUS, TargetIndex = 0x400 } end
 local party = { GetMemberIsActive=function(_, i) return i < 3 and 1 or 0 end, GetMemberServerId=function(_, i) return 1000 + i end,
-  GetMemberZone=function() return ZONE end, GetMemberName=function() return 'Tester' end }
+  GetMemberZone=function() return ZONE end, GetMemberTargetIndex=function(_, i) return 0x400 + i end, GetMemberName=function() return 'Tester' end }
 local function f(k, none) return function(_, i) local m = mobs[i]; if not m then return none end; return m[k] end end
 local ent = { GetSpawnFlags=function(_, i) looked = looked + 1; return mobs[i] and 0x10 or 0 end, GetStatus=f('status', 0),
-  GetHPPercent=f('hp', 0), GetClaimStatus=f('claim', 0), GetServerId=f('id', 0), GetRenderFlags0=f('render', 0), GetDistance=f('dist', 0) }
+  GetHPPercent=f('hp', 0), GetClaimStatus=f('claim', 0), GetServerId=f('id', 0), GetRenderFlags0=f('render', 0), GetDistance=f('dist', 0),
+  GetPetTargetIndex=function() return 0 end }
 local MM = { GetParty=function() return party end, GetEntity=function() return ent end,
+  GetTarget=function() return { GetTargetIndex=function(_, slot) return slot == 0 and TARGET or 0 end } end,
   GetPlayer=function() return { GetLoginStatus=function() return 2 end, GetBuffs=function() return BUFFS end } end }
 AshitaCore = { GetMemoryManager=function() return MM end, GetInstallPath=function() return '' end,
   GetPacketManager=function() return { AddIncomingPacket=function(_, id, b) vols[#vols+1] = b[7] end } end }
@@ -305,7 +307,7 @@ class HostTest(unittest.TestCase):
             self.assertEqual(self.parse(boss=odd), old)
 
     def test_versions(self):
-        self.assertTrue(re.search(r"addon\.version = '0\.8\.1'", (ADDON / "vanasync.lua").read_text(encoding="utf-8")))
+        self.assertTrue(re.search(r"addon\.version = '0\.9\.0'", (ADDON / "vanasync.lua").read_text(encoding="utf-8")))
 
 
 if __name__ == "__main__":

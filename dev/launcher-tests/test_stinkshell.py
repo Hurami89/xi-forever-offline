@@ -180,6 +180,59 @@ class BridgeTests(unittest.TestCase):
         self.assertIn("|say|Hurami|same|", lines[-1])
         self.assertEqual(self.read(bridge.path("people.txt")).splitlines()[:2], ["#me|Hurami", "#me|Kurami"])
 
+    def test_one_writer_per_folder_and_handover_after_a_long_poll(self):
+        old = self.make("same", start=False)
+        touched, release = threading.Event(), threading.Event()
+        old.hello("Hurami")
+
+        def waiting(_method, _path, _body):
+            touched.set()
+            release.wait(5)
+            return {"seq": 1, "lines": [{"seq": 1, "screen": "Kaza", "text": "late", "t": 8}]}
+
+        old.opener = waiting
+        old.start()
+        self.addCleanup(old.stop)
+        self.addCleanup(release.set)
+        self.assertTrue(touched.wait(3))
+        with open(old.path("in.txt"), "a") as f:
+            f.write("1|say|Kaza|first|7\n")
+        fresh = stink.Bridge(old.kit, os.path.join(old.ashita, "."), url=self.url)
+        self.addCleanup(fresh.stop)
+        fresh.start()
+        self.assertTrue(old.stop_flag.is_set())
+        self.assertEqual(self.read(old.path("in.txt")).splitlines(), ["1|say|Kaza|first|7"])
+        other = self.make("separate")
+        self.addCleanup(other.stop)
+        self.assertFalse(fresh.stop_flag.is_set())
+        with open(fresh.path("out.txt"), "a") as f:
+            f.write("keep|Hurami|\nsay|Hurami|after handover\n")
+        release.set()
+        self.assertTrue(self.wait_for(fresh.path("in.txt"), "|say|Hurami|after handover|"))
+        self.assertFalse(old.thread.is_alive())
+        self.assertNotIn("|late|", self.read(fresh.path("in.txt")))
+        self.assertEqual(self.read(fresh.path("in.txt")).count("|after handover|"), 1)
+        self.assertFalse(other.stop_flag.is_set())
+
+    def test_a_held_folder_lock_defers_start_without_clearing_the_queue(self):
+        bridge = self.make("busy", start=False)
+        held = bridge._try_lock()
+        self.assertIsNotNone(held)
+        self.addCleanup(held.close)
+        self.assertIsNone(bridge._try_lock())
+        with open(bridge.path("out.txt"), "a") as f:
+            f.write("keep|Hurami|\nsay|Hurami|preserve me\n")
+        bridge.start()
+        self.addCleanup(bridge.stop)
+        self.assertIn("preserve me", self.read(bridge.path("out.txt")))
+        held.close()
+        self.assertTrue(self.wait_for(bridge.path("in.txt"), "|say|Hurami|preserve me|"))
+        bridge.stop()
+        bridge.thread.join(4)
+        self.assertFalse(bridge.thread.is_alive())
+        with bridge._try_lock() as again:
+            self.assertFalse(again.closed)
+
     @staticmethod
     def send(bridge, *lines):
         with open(bridge.path("out.txt"), "w") as out:
@@ -454,6 +507,21 @@ class PearlTests(unittest.TestCase):
         self.assertEqual([l["text"] for l in self.room.lines if l["screen"] == "Hurami2" and l["kind"] == "say"],
                          ["first", "second", "manual"])
 
+    def test_second_bridge_replays_native_and_other_lines_26_seconds_later(self):
+        self.lua.execute("equip(1,9); step(); assert(send(5,'first')); printed = {}")
+        self.bridge.send_waiting()
+        self.room.say(relay.keyhash("other"), "Kaza", "second")
+        self.bridge.poll_once()
+        self.lua.execute("step()")
+        self.assertEqual(list(self.lua.eval("printed").values()), ["14 <Kaza> second"])
+        self.bridge.write_in(list(self.room.lines))
+        self.lua.execute("step(26)")
+        self.assertEqual(list(self.lua.eval("printed").values()), ["14 <Kaza> second"])
+        self.room.say(relay.keyhash("other"), "Kaza", "second")
+        self.bridge.poll_once()
+        self.lua.execute("step()")
+        self.assertEqual(list(self.lua.eval("printed").values()), ["14 <Kaza> second"] * 2)
+
     def test_pearl_worn_from_the_mog_satchel(self):
         self.lua.execute(r"""
             function reply(text)
@@ -667,6 +735,12 @@ class AddonLogTests(unittest.TestCase):
                                         "4|hardcore||Hurami reached 75 (Iron)|0"])
         self.assertEqual(plain, ["14 <Kaza> hello", "14 <Hurami> yo",
                                  "[Stinkshell] Hurami reached 75 (Iron)"])
+
+    def test_only_replayed_relay_ids_are_filtered_before_the_burst_limit(self):
+        row = "8|say|Kaza|hello|150"
+        _, plain, _ = self.run_addon([row] * 12 + ["9|say|Kaza|hello|150", "8|say|Kaza|hello|250",
+                                                    "0|system||local|1", "0|system||local|1"])
+        self.assertEqual(plain, ["14 <Kaza> hello"] * 3 + ["[Stinkshell] local"] * 2)
 
     def test_history_burst_trimmed(self):
         lines = ["%d|say|Kaza|line %d|0" % (i, i) for i in range(1, 21)]

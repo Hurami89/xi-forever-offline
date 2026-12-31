@@ -4183,7 +4183,7 @@ M.STOCK_TEMPLATES = {
             { on = true, target = 'PARTY', cond = 'STATUS', arg = 'SLEEP_I', cond2 = 'STATUS', arg2 = 'SLEEP_II', or2 = true,
               cond3 = 'STATUS', arg3 = 'LULLABY', or3 = true, kind = 'spell', name = 'CURE' },
             { on = true, target = 'PARTY', cond = 'HPP_LT', arg = '75', kind = 'family', name = 'CURE' },
-            { on = true, target = 'PARTY_FALLEN', cond = 'OUT_OF_COMBAT', kind = 'family', name = 'RAISE' }, -- (0.4.38, the owner)
+            { on = true, target = 'PARTY_FALLEN', cond = 'OUT_OF_COMBAT', kind = 'family', name = 'RAISE', wake = true }, -- (0.4.38, the owner)
             { on = true, target = 'PARTY', cond = 'NOT_STATUS', arg = 'PROTECT', cond2 = 'OUT_OF_COMBAT', kind = 'family', name = 'PROTECTRA' },
             { on = true, target = 'PARTY', cond = 'NOT_STATUS', arg = 'SHELL', cond2 = 'OUT_OF_COMBAT', kind = 'family', name = 'SHELLRA' },
             { on = true, target = 'PARTY', cond = 'STATUS', arg = 'POISON', kind = 'spell', name = 'POISONA' },
@@ -4217,7 +4217,7 @@ M.STOCK_TEMPLATES = {
         rules = {
             { on = true, target = 'SELF', cond = 'MPP_LT', arg = '25', kind = 'ja', name = 'CONVERT' },
             { on = true, target = 'PARTY', cond = 'HPP_LT', arg = '50', kind = 'family', name = 'CURE' },
-            { on = true, target = 'PARTY_FALLEN', cond = 'OUT_OF_COMBAT', kind = 'family', name = 'RAISE' }, -- (0.4.38, the owner)
+            { on = true, target = 'PARTY_FALLEN', cond = 'OUT_OF_COMBAT', kind = 'family', name = 'RAISE', wake = true }, -- (0.4.38, the owner)
             { on = true, target = 'TARGET', cond = 'CASTING_MA', cond2 = 'NOT_STATUS', arg2 = 'SILENCE', cond3 = 'NOT_IMMUNE_TO', arg3 = 'SILENCE',
               of3 = 'ENEMY', kind = 'spell', name = 'SILENCE', retry = '10' },
             { on = true, target = 'TARGET', cond = 'DISPELLABLE', cond2 = 'NOT_IMMUNE_TO', arg2 = 'DISPEL', of2 = 'ENEMY', kind = 'spell',
@@ -4474,7 +4474,7 @@ M.STOCK_TEMPLATES = {
               arg2 = 'SUBLIMATION_COMPLETE', kind = 'ja', name = 'SUBLIMATION' },
             { on = true, target = 'PARTY', cond = 'HPP_LT', arg = '25', kind = 'family', name = 'CURE' },
             { on = true, target = 'PARTY', cond = 'HPP_LT', arg = '75', kind = 'family', name = 'CURE' },
-            { on = true, target = 'PARTY_FALLEN', cond = 'OUT_OF_COMBAT', kind = 'family', name = 'RAISE' },
+            { on = true, target = 'PARTY_FALLEN', cond = 'OUT_OF_COMBAT', kind = 'family', name = 'RAISE', wake = true },
             { on = true, target = 'PARTY', cond = 'HPP_LT', arg = '90', cond2 = 'NOT_STATUS', arg2 = 'REGEN', kind = 'family', name = 'REGEN' },
             { on = true, target = 'PARTY', cond = 'STATUS', arg = 'POISON', kind = 'spell', name = 'POISONA' },
             { on = true, target = 'PARTY', cond = 'STATUS', arg = 'PARALYSIS', kind = 'spell', name = 'PARALYNA' },
@@ -4756,10 +4756,11 @@ end
 -- "MP at least 25 %" held back a healer with a large pool and 150-200 MP). In a fight as before.
 local function raiseRows()
     return { on = true, target = 'PARTY_FALLEN', scope = 'A', turn = true, tacticsIn = 'alliance', cond = 'IN_ROLE_HEALER', cond2 = 'OUT_OF_COMBAT',
-             kind = 'family', name = 'RAISE' },
+             kind = 'family', name = 'RAISE', wake = true },
         { on = true, target = 'PARTY_FALLEN', scope = 'A', turn = true, tacticsIn = 'alliance', cond = 'MPP_GTE', arg = '25', of1 = 'SELF',
-          kind = 'family', name = 'RAISE' },
-        { on = true, target = 'PARTY_FALLEN', scope = 'A', turn = true, tacticsIn = 'alliance', cond = 'OUT_OF_COMBAT', kind = 'family', name = 'RAISE' }
+          kind = 'family', name = 'RAISE', wake = true },
+        { on = true, target = 'PARTY_FALLEN', scope = 'A', turn = true, tacticsIn = 'alliance', cond = 'OUT_OF_COMBAT',
+          kind = 'family', name = 'RAISE', wake = true }
 end
 --   (2026-12-14, hate round) a tank's hate tool on every recast in an alliance, not only once it has lost the monster: there
 --   the nukers and the heavy melee waited for the tank's enmity (careful, removed 2026-12-14), and a Provoke that waited until the monster had gone
@@ -7548,7 +7549,7 @@ M.TARGET_HELP = {
     HEALER = 'A party member whose main job is WHM, or one given the role healer (Party roles below). '
         .. 'E.g. "Healer: MP below 30% -> Refresh".',
     PARTY_FALLEN = 'A party member who is knocked out (you, a squad mate, another player), for a Raise: "Fallen party member: Always -> '
-        .. 'Best of Raise". It works in a fight, between fights and while the mate rests. Nobody gets two: a member who has a Raise '
+        .. 'Best of Raise". It works in a fight and between fights; while the mate rests, with "Wake to act". Nobody gets two: a member who has a Raise '
         .. 'waiting, or is being raised by someone else, is left out. Squad mates and bots move within casting range '
         .. '(up to 40 yalms away). Your own character can only cast Raise within the spell\'s reach.'
         .. '\n\nRules run from the top: keep it below your cures, as a Raise takes about 15 s to cast. Add "Out of combat" to raise '
@@ -7704,7 +7705,7 @@ M.KIND_HELP     = {
     sata = 'For a Thief, main or support job: Sneak Attack, then Trick Attack, then the weapon skill you choose, as one rule. It '
         .. 'uses what is ready: both, one of them, or only the weapon skill while both are recasting. Normal attacks wait '
         .. 'meanwhile, so a swing does not use them up. Trick Attack (Thief level 30) gives the hate to the tank, else to the one '
-        .. 'the enemy attacks; it is left out while a skillchain is on the enemy, so the weapon skill closes in time. "Self: TP >= 1000" is all '
+        .. 'the enemy attacks; before a weapon skill that closes a skillchain, the second of the two goes only when the close still lands in time. "Self: TP >= 1000" is all '
         .. 'it needs; conditions about skillchains work here too, to open or close one on purpose. Keep it above your other weapon skill rules, and leave out separate rules for Sneak and Trick Attack.',
     burstcap = 'A magic burst like "Magic burst", but never above the tier you choose: with III it casts Fire III, or Fire II '
         .. 'when Fire III is missing, short of MP, recasting or too slow for the window. Use two rules with "Self: MP" to burst '
@@ -7767,12 +7768,11 @@ M.KIND_HELP     = {
 M.SUBJECTS = {
     { key = 'ALWAYS',  label = 'Always',      ops = { { 'always', 'ALWAYS' } } },
     { key = 'HP',      label = 'HP',          ops = { { 'below', 'HPP_LT' }, { 'at least', 'HPP_GTE' } }, unit = '%', default = 50 },
-    -- (0.4.9, second review M1) MP, "MP (mages)" and "Uses MP" are one type: "only if it has MP" is false for a target
-    -- without an MP pool (a Warrior), plain MP counts it as 0 %. The same five conditions as before, nothing renamed.
+    -- All five MP conditions keep their original IDs. HAS_MP checks maximum MP, even on a non-caster.
     { key = 'MP',      label = 'MP',          ops = { { 'below', 'MPP_LT' }, { 'at least', 'MPP_GTE' },
                                                       { 'below (only if it has MP)', 'HAS_MP_MPP_LT', late = true },
                                                       { 'at least (only if it has MP)', 'HAS_MP_MPP_GTE', late = true },
-                                                      { 'uses MP at all', 'HAS_MP', late = true } }, unit = '%', default = 50 },
+                                                      { 'maximum MP above 0', 'HAS_MP', late = true } }, unit = '%', default = 50 },
     { key = 'TP',      label = 'TP',          ops = { { 'below', 'TP_LT' }, { 'at least', 'TP_GTE' } }, unit = 'TP', default = 1000 },
     { key = 'MISSING', label = 'Missing HP',  ops = { { 'at least', 'HP_MISSING' } }, unit = 'HP', default = 500, advanced = true },
     { key = 'AGGRO',   label = 'Aggro',       ops = { { 'this mate has it', 'HAS_TOP_ENMITY' },
@@ -7950,8 +7950,9 @@ M.SUBJECT_HELP = {
         .. 'skillchain this mate opens now can be closed. Use it with "TP at least 1000" and "no skillchain is open".',
     ALWAYS     = 'No condition: the rule is used whenever it is reached and its action is possible.',
     HP         = 'The target\'s HP in percent of its maximum HP.',
-    MP         = 'The target\'s MP in percent. A target without MP (a Warrior) counts as 0 %, so "below" matches it; '
-        .. '"below (only if it has MP)" does not. "Uses MP at all" is true for anyone with an MP pool.',
+    MP         = 'A target with no MP pool counts as 0% for "below". "Below (only if it has MP)" skips that target. '
+        .. '"Maximum MP above 0" includes MP from gear or merits, even on a non-caster with 0 current MP. '
+        .. 'To restrict Refresh to specific roles, use Party role instead.',
     MPUSER     = 'MP in percent, only for targets that have MP: a target without MP (a Warrior) never matches.',
     HASMP      = 'True when the target has MP at all (maximum MP above 0).',
     -- (0.4.9) the merged MP type: see MP above (the old MPUSER / HASMP entries stay for old help lookups)
@@ -8097,9 +8098,9 @@ M.COND_LABELS = {
     READYING_MS        = { 'Readying a special move' },
     READYING_JA        = { 'Readying a job ability' },
     CASTING_MA         = { 'Casting a spell' },
-    HAS_MP             = { 'Uses MP' },
-    HAS_MP_MPP_LT      = { 'MP (mages) below', '%' },
-    HAS_MP_MPP_GTE     = { 'MP (mages) at least', '%' },
+    HAS_MP             = { 'Maximum MP above 0' },
+    HAS_MP_MPP_LT      = { 'MP below (max MP > 0)', '%' },
+    HAS_MP_MPP_GTE     = { 'MP at least (max MP > 0)', '%' },
     JA_ON_COOLDOWN     = { 'On cooldown:', 'ja' },
     JA_READY           = { 'Ready:', 'ja' },         -- (0.4.58)
     MOD_LT             = { 'Below:', 'mod' },
@@ -8359,11 +8360,11 @@ M.COND_SHORT = {
     ALWAYS = 'Always', HAS_TOP_ENMITY = 'Top enmity', NOT_HAS_TOP_ENMITY = 'Not top enmity', PT_HAS_TANK = 'Tank in party',
     NOT_PT_HAS_TANK = 'No tank', SC_AVAILABLE = 'Skillchain open', NOT_SC_AVAILABLE = 'No skillchain', MB_AVAILABLE = 'Burst window',
     CASTING_MA = 'Casting', CASTING_DEBUFF = 'Casting a debuff', READYING_WS = 'Readying WS', READYING_MS = 'Readying move',
-    READYING_JA = 'Readying JA', HAS_MP = 'Uses MP',
+    READYING_JA = 'Readying JA', HAS_MP = 'Max MP > 0',
 }
 M.COND_SHORT_VALUE = { -- id -> prefix, suffix
     HPP_LT = { 'HP < ', '%' }, HPP_GTE = { 'HP >= ', '%' }, MPP_LT = { 'MP < ', '%' }, MPP_GTE = { 'MP >= ', '%' },
-    HAS_MP_MPP_LT = { 'Mage MP < ', '%' }, HAS_MP_MPP_GTE = { 'Mage MP >= ', '%' }, TP_LT = { 'TP < ', '' }, TP_GTE = { 'TP >= ', '' },
+    HAS_MP_MPP_LT = { 'Max MP > 0, MP < ', '%' }, HAS_MP_MPP_GTE = { 'Max MP > 0, MP >= ', '%' }, TP_LT = { 'TP < ', '' }, TP_GTE = { 'TP >= ', '' },
     HP_MISSING = { 'Missing ', ' HP' }, LVL_LT = { 'Lv < ', '' }, LVL_GTE = { 'Lv >= ', '' }, RANDOM = { '', '% chance' },
     TIMER = { 'Every ', ' s' }, HATE_LT = { 'My hate < ', '%' }, HATE_GTE = { 'My hate >= ', '%' }, -- (0.4.40)
     HATE_LT_TANK = { 'My hate < ', '% of tank' }, -- (0.4.45)
@@ -8518,7 +8519,7 @@ function M.rule_summary(r, cat)
         return prefix .. M.cond_text(p[1], p[2], cat)
     end, ' and ', ' or ')
     local text = string.format('%s: %s -> %s%s', M.roles_text(r) or M.TARGET_SUMMARY[r.target or ''] or M.target_label(r.target), when ~= '' and when or '(no condition)', M.action_text(r),
-        (r.wake and ' (wakes the mate from resting in a fight)' or '') .. (r.ooc and ' (also between fights)' or '') .. (r.early and ' (recast just before the effect runs out)' or '')
+        (r.wake and ' (wakes the mate from resting)' or '') .. (r.ooc and ' (also between fights)' or '') .. (r.early and ' (recast just before the effect runs out)' or '')
         .. (r.gss and (' (starting the cast in the gear set "' .. r.gss .. '")') or '') .. (r.gs and (' (wearing the gear set "' .. r.gs .. '")') or '')) -- (0.4.42, 0.4.46)
     if r.retry and r.retry ~= '' and tonumber(r.retry) and tonumber(r.retry) > 0 then
         text = text .. string.format(' (then waits %s s)', r.retry)
@@ -8580,7 +8581,7 @@ M.RULE_EXAMPLES = {
       tip = 'Foe Lullaby (the best the Bard has) on the nearest awake add, as "Sleep an add".',
       rules = { { on = true, target = 'ENEMY_ADD', cond = 'ALWAYS', kind = 'family', name = 'FOE_LULLABY' } } },
     { key = 'wake', label = 'Cure below 40% (wakes a resting mate)', needs = 'subj',
-      tip = 'With Rest in fights: this Cure may run while the mate rests; it stands up for the cast and then rests again.',
+      tip = 'This Cure may run while the mate rests, in a fight or between fights; it stands up for the cast and then rests again.',
       rules = { { on = true, target = 'PARTY_LOWEST_HPP', cond = 'HPP_LT', arg = '40', kind = 'family', name = 'CURE', wake = true } } },
     -- (0.4.9, second review X1) the everyday patterns, and the two Provoke rules from the Discord reports (Neet, Jaymz)
     { key = 'dispel', label = 'Dispel a buff on the enemy', needs = 'DISPELLABLE',
@@ -12400,15 +12401,17 @@ local function rf_ticks(r, cat, labelW, label)
         g.SetCursorPosX(labelW)
     end
 
-    -- (F18, server version 12) Wake to act: the rule may run while the mate rests in a fight (and stands it up)
+    -- (F18, server version 12) Wake to act: the rule may run while the mate rests (and stands it up)
     if M.f22_ready() or r.wake then
         local wake = { r.wake == true }
         if g.Checkbox('Wake to act##gsq-wake', wake) then
             r.wake = wake[1] or nil
         end
 
-        tooltip('Let this rule stand a resting squadmate up during a fight. Raise can already wake a squadmate.'
-            .. (planSupport and ' In a plan, support spells such as cures for low HP can also wake the caster with this box off.' or ''))
+        tooltip('While this mate rests, in a fight or between fights, only rules with Wake to act are used. '
+            .. 'When one of them acts (e.g. a Cure for a member below 40% HP), the mate stands up for that action and then rests again; '
+            .. 'its other rules wait until the rest is over. Between fights, once its MP is full, its cures, Raises and buffs run without this too. '
+            .. '(Classic mates: in a fight only. Between fights their cures and buffs always run.)')
         same(s(12))
     end
 

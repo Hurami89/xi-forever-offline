@@ -127,6 +127,7 @@ local PACKAGED_ROMS = {
     hexpop = 'Hex Pop.gbc',             -- (2026-12-15) Gobbiebag Part V: Hex Pop! / Shantotto's Spire
     pompop = 'Pom Pop.gbc',             -- (2026-12-29) Gobbiebag Part VI: Pom Pop! Moogle Mail
     tennis = 'Moogle Tennis.gbc',       -- Gobbiebag Part VII
+    blitz = 'Blitzball.gbc',            -- (2026-12-30) Gobbiebag Part VIII
 };
 
 -- Dev-only direct boot alias used by hidden /cb devmodeon flow.

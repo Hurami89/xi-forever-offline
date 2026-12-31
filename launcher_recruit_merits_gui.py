@@ -114,6 +114,10 @@ class MeritsDialog(tk.Toplevel):
         # Follow this card until the user explicitly selects a recruit.
         if self.card_id:
             self.recruit_id = sq.merit_body_id(conn, self.owner_id, self.card_id) or 0
+        # A restored card may have the same name as its retired character.
+        # Only the owning character's explicit set-aside IDs count here.
+        retired = sq.merit_set_aside(conn, self.owner_id)
+        data["recruits"] = [r for r in data["recruits"] if r["id"] not in retired]
         if self.mapped_bodies or getattr(self.squad_tab, "mates", None):
             slots = sq.merit_slots(conn, self.owner_id)
             # A released card can leave its last sheet on disk. Hide that
@@ -218,7 +222,8 @@ class MeritsDialog(tk.Toplevel):
         # The roster can change between the last redraw and a button click,
         # including while the confirmation dialog is open.
         conn = getattr(self.squad_tab, "conn", None)
-        detached = r["id"] in self.mapped_bodies and r["id"] not in sq.merit_slots(conn, self.owner_id)
+        detached = (r["id"] in sq.merit_set_aside(conn, self.owner_id) or
+                    (r["id"] in self.mapped_bodies and r["id"] not in sq.merit_slots(conn, self.owner_id)))
         if detached or self.recruit_id != r["id"] or (self.card_id and sq.merit_body_id(conn, self.owner_id, self.card_id) != r["id"]):
             self.refresh(force=True)
             self.msg.config(text="The selected squadmate changed. Check the selection and try again.", fg=self.t["GOLD"])

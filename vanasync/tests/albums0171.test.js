@@ -30,7 +30,8 @@ test("the albums are A001 to A006, each one the album J approved, with nothing l
   // (0.18.0) A007 is a new album, Vana After Hours: the next unused id, never the old Holiday Specials or Launcher Themes
   // (0.19.0) and A008, The Dunes, the next one after it
   assert.deepEqual(listed.slice(6), [["A007", "VANA AFTER HOURS", 14], ["A008", "The Dunes", 6],
-    ["A009", "Melodies of Forever — Boss Chronicles Vol. 01", 4]]);      // (0.21.0)
+    ["A009", "Melodies of Forever — Boss Chronicles Vol. 01", 4],      // (0.21.0)
+    ["A010", "Before the World Awoke | 世界が目覚める前に", 5]]);      // (0.22.0)
   assert.equal(catalog.sets.some(s => s.name === "Launcher Themes" || "splitFrom" in s), false);
   assert.equal(catalog.version, 4);
   // the songs are the ones they always were: ids come from the files, the renumbering did not touch them
@@ -41,7 +42,7 @@ test("the albums are A001 to A006, each one the album J approved, with nothing l
     "c4d64554ffeec24a1e3c85af55a2532f", "433a89f3698067c89bf33972f50b4326"]);          // 01, 07, 08
   assert.deepEqual(STARLIGHT, ["e50fabfc73c43daa5fd49030cb49f165"]);
   // 84, Vana After Hours' 14, and 0.19.0's ten (The Dunes 6, Vol. VI 3, Vol. XX's bonus)
-  assert.equal(new Set(catalog.sets.flatMap(s => s.tracks.map(t => t.id))).size, 112);
+  assert.equal(new Set(catalog.sets.flatMap(s => s.tracks.map(t => t.id))).size, 117);      // (0.22.0) the EP's five
 });
 
 test("each final id shows its own album's cover; Resonance has the new square one", () => {

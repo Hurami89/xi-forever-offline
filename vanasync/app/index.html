@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>VanaSync</title>
+  <link rel="icon" href="/favicon.ico" sizes="16x16 24x24 32x32 48x48 256x256">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
@@ -57,6 +59,19 @@
       <div id="artist"></div>
       <div id="now-album" class="hint" hidden></div>
       <div id="progress" hidden><span id="progress-bar"></span></div>
+      <!-- (0.23.0, J-NULL and NØX's Signature UX proposal) one row of controls for whatever plays; each presses the mode's
+           own button, so nothing here is a second player -->
+      <div id="transport" role="group" aria-label="Playback">
+        <button type="button" id="t-prev" aria-label="Previous"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 5h2.6v14H6zM19 5v14L9.6 12z"/></svg></button>
+        <button type="button" id="t-play" class="main" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="i-play" d="M7 4.5v15L20 12z"/><path class="i-pause" d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg></button>
+        <button type="button" id="t-next" aria-label="Next"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15.4 5H18v14h-2.6zM5 5v14l9.4-7z"/></svg></button>
+        <span class="volume">
+          <button type="button" id="t-mute" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="i-loud" d="M14.5 8.5a5 5 0 0 1 0 7M17 6a8.5 8.5 0 0 1 0 12"/><path class="i-mute" d="M15 9.5l5 5M20 9.5l-5 5"/></svg></button>
+          <input type="range" id="t-volume" min="0" max="100" step="1" aria-label="Volume">
+          <output id="t-percent" for="t-volume"></output>
+        </span>
+        <small id="t-note"></small>
+      </div>
       <p id="reason" hidden><button type="button" id="reason-text" class="reason" aria-describedby="reason-help"></button><button type="button" class="help" id="reason-help" data-help="reason" aria-label="About this line">?</button></p>
       <p id="transport-status"></p>
       <p id="standby" class="standby" hidden>Another VanaSync window is playing. <button type="button" id="play-here" class="primary">Play here</button></p>
@@ -244,6 +259,9 @@
                 <button type="button" role="radio" data-shape="themed">Themed</button>
               </div></div>
             <p class="hint wide" id="window-shape-note"></p>
+            <!-- (0.23.0, NØX's request) -->
+            <label class="wide" id="browser-row" hidden>Browser for the Standard window <select id="browser"></select></label>
+            <p class="hint wide" id="browser-note" hidden></p>
             <label class="check vsr-only"><input type="checkbox" id="vsr-labels"> VSR street labels (The Crates, On Air …)</label>
             <label class="check vsr-only"><input type="checkbox" id="vsr-splash"> VSR splash when Radio starts</label>
             <label class="check wide"><input type="checkbox" id="fit-window"> Window follows the player <button type="button" class="help" data-help="fitWindow" aria-label="About the window following the player">?</button></label>
@@ -286,6 +304,7 @@
             <label>Icon look <select id="hud-skin"><option value="auto">Same as the player</option><option value="musicbox">Resonance Music Box</option><option value="crystal">Crystal Resonance</option><option value="nox">Crayon NOX</option><option value="vsr">VSR</option></select></label>
             <label class="check nox-only"><input type="checkbox" id="jokes"> NOX's remarks in the hover text</label>
             <label class="check"><input type="checkbox" id="hud-badge"> Activity badge</label>
+            <label class="check"><input type="checkbox" id="hud-mini"> Mini player on the icon <button type="button" class="help" data-help="mini" aria-label="About the mini player">?</button></label>
             <label class="check"><input type="checkbox" id="hud-glow"> Soft glow while playing</label>
             <label class="check"><input type="checkbox" id="hud-cutscene"> Hide during cutscenes</label>
             <label class="check"><input type="checkbox" id="hud-lock"> Strict lock (Shift no longer moves or sizes it)</label>
@@ -318,7 +337,7 @@
           <button id="report" type="button">Export diagnostics</button>
         </div>
       </details>
-      <footer>VanaSync · 0.21.0 <span>Melodies of Forever · J-NULL × NØX</span></footer>
+      <footer>VanaSync · 0.23.0 <span>Melodies of Forever · J-NULL × NØX</span></footer>
     </div>
   </main>
   <div id="quick" hidden aria-label="Quick settings">

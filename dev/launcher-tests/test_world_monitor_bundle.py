@@ -107,7 +107,7 @@ class BundledMonitor(unittest.TestCase):
             p.write_bytes(b"log" if p.suffix == ".log" else b"private marker")
         report, _ = reports.make_bundle(str(self.base), str(self.server))
         with zipfile.ZipFile(report) as z:
-            self.assertEqual(set(z.namelist()), {"about.txt", "logs/world_monitor.log",
+            self.assertEqual(set(z.namelist()), {"about.txt", "setup.txt", "logs/world_monitor.log",
                                                  "logs/world-monitor.log", "logs/map.log"})
             for name in z.namelist():
                 self.assertNotIn(b"private marker", z.read(name))

@@ -335,7 +335,7 @@ test("new settings arrive with safe defaults and older settings keep everything"
   assert.equal(old.theme, "musicbox");   // (0.6.0) the old default blue becomes Music Box
   assert.equal(old.fitWindow, true);
   assert.deepEqual(old.hud, { show: true, badge: true, glow: false, toast: false, toastSeconds: 4, artist: true,
-    quietInCombat: true, hideInCutscene: true, strictLock: false, autoRecover: true, reset: 0, skin: "auto" });
+    quietInCombat: true, hideInCutscene: true, strictLock: false, autoRecover: true, mini: false, reset: 0, skin: "auto" });
   assert.equal(old.mode, "Resonance");
   assert.equal(old.volume.battle, 0.5);
   assert.equal(old.listen, "radio");

@@ -623,3 +623,25 @@ fieldset.boss legend { color: var(--gold); font-size: .85rem; padding: 0 4px; }
 fieldset.boss .hint { margin: 0; }
 fieldset.boss .row { align-items: end; flex-wrap: nowrap; margin-bottom: 0; }
 fieldset.boss > button, #boss-reset { justify-self: start; }
+
+/* (0.23.0, J-NULL and NØX's Signature UX proposal) the row of controls, in the look's own colours */
+#transport { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+#transport button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 10px;
+  transition: transform .12s ease, border-color .12s ease; }
+#transport button.main { width: 50px; height: 50px; border: 2px solid var(--mode); }
+#transport button:active:not([aria-disabled="true"]) { transform: scale(.94); }
+#transport button[aria-disabled="true"], #transport button:disabled { opacity: .55; cursor: default; border-style: dashed; }
+#transport svg { width: 22px; height: 22px; fill: currentColor; stroke: none; }
+#transport .i-loud, #transport .i-mute { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+#t-play[data-show="play"] .i-pause, #t-play:not([data-show="play"]) .i-play { display: none; }
+#t-mute[aria-pressed="true"] .i-loud, #t-mute:not([aria-pressed="true"]) .i-mute { display: none; }
+#transport .volume { display: flex; align-items: center; gap: 8px; flex: 1 1 170px; min-width: 0; }
+#transport input[type="range"] { flex: 1; min-width: 70px; accent-color: var(--mode); }
+#t-percent { min-width: 3em; text-align: right; font-size: .82rem; font-variant-numeric: tabular-nums; }
+#t-note { flex-basis: 100%; font-size: .78rem; opacity: .85; }
+@media (prefers-reduced-motion: no-preference) {
+  .fresh { animation: vs-fresh .16s ease-out; }
+}
+@keyframes vs-fresh { from { opacity: .25; transform: translateY(3px); } }
+/* (0.23.0) the album line was nearly invisible on the Music Box's paper */
+:root[data-theme="musicbox"] .display .hint, :root[data-theme="musicbox"] #t-note { color: #5c4630; }

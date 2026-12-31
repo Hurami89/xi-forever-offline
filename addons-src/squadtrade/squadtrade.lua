@@ -27,7 +27,7 @@ Settings and the given list: config/addons/squadtrade/<character>.cfg
 
 addon.name    = 'squadtrade';
 addon.author  = 'XI: Forever Offline';
-addon.version = '1.42';   -- (1.42) Escape closes the window; (1.41) reads servermenu's short answers too (panel_feed.lua); (1.4) Spells: a mate that is out is read from its own sheet (the spells it really knows), as servermenu's Profile; (1.3.3) learned list read whenever it comes, any line prefix, optional id line, /sqtrade spells; (1.3.2) learned list: wrapped lines, shortened names, asked on every open, learns seen anywhere; (1.3.1) !squad spells read through timestamps, asked once, not every 8 s; (1.3) a Spells view: missing spells a mate can have at their level, and Give scroll; (1.2) pieces the squad already has cannot be ticked or given again (Equip still puts them on); (1.1) every bag, worn pieces too, nothing moved first; (1.0.1) BeginChild takes child flags
+addon.version = '1.43';   -- (1.43) fixed "attempt to call local 'shown'" closing the Gear view; (1.42) Escape closes the window; (1.41) reads servermenu's short answers too (panel_feed.lua); (1.4) Spells: a mate that is out is read from its own sheet (the spells it really knows), as servermenu's Profile; (1.3.3) learned list read whenever it comes, any line prefix, optional id line, /sqtrade spells; (1.3.2) learned list: wrapped lines, shortened names, asked on every open, learns seen anywhere; (1.3.1) !squad spells read through timestamps, asked once, not every 8 s; (1.3) a Spells view: missing spells a mate can have at their level, and Give scroll; (1.2) pieces the squad already has cannot be ticked or given again (Equip still puts them on); (1.1) every bag, worn pieces too, nothing moved first; (1.0.1) BeginChild takes child flags
 addon.desc    = 'Give gear from any of your bags to your squad mates, from one window.';
 addon.link    = '';
 
@@ -341,6 +341,9 @@ local function loadSpells()
             local levels, any = {}, false;
             for job = 1, #JOBS do
                 local v = tonumber(sp.LevelRequired[job + off]);
+                -- Ashita reads modern client data. Our pre-RoV server removes
+                -- PLD30 Banishga (modules/era/data/rov/spells.yaml). Keep WHM15.
+                if id == 38 and job == JOB_ID.PLD then v = nil; end
                 if v and v >= 1 and v <= 99 then levels[job] = v; any = true; end
             end
             if any then
@@ -1259,9 +1262,9 @@ local function drawWindow()
 
     local fs = imgui.GetFontSize();
     imgui.SetNextWindowSize({ fs * 42, fs * 34 }, G('ImGuiCond_FirstUseEver') or 4);
-    local shown = imgui.Begin('Squad Trade###squadtrade', S.open, 0);
+    local visible = imgui.Begin('Squad Trade###squadtrade', S.open, 0);
     esc.window(imgui, 'squadtrade', S.open);
-    if not shown then
+    if not visible then
         imgui.End();
         return;
     end

@@ -92,7 +92,8 @@ class EndpointTests(unittest.TestCase):
         return out
 
     def test_switch_asks_the_launcher_once(self):
-        self.assertEqual(self.call("GET", "/api/window")[1], {"shape": "standard", "themedAvailable": False})
+        self.assertEqual(self.call("GET", "/api/window")[1], {"shape": "standard", "themedAvailable": False,
+                                                                    "browser": "auto", "browsers": []})
         status, answer = self.call("POST", "/api/window", {"shape": "themed", "reopen": True})
         self.assertEqual((status, answer["shape"]), (200, "themed"))
         self.assertEqual(self.server.game.take_window(), "reopen")

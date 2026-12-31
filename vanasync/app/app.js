@@ -58,6 +58,7 @@ const HELP = {
   hud: "A small icon in the game shows what VanaSync plays. Click it to show or hide this player; right-click for quick controls. Shift + drag moves it, Shift + mouse wheel sizes it. Needs the vanasync add-on 0.4.0.",
   launcher: "The songs the launcher plays, as one album, each marked Launcher. They arrive and update with the launcher by themselves; a song VanaSync already had stays as it is, and this album has its own copy. Not added to zones or other Radio albums unless you choose so.",
   toast: "A short note in the game when the track or what plays changes, and after you change areas: title, artist and the mode (Zone, Battle, Mount, Fishing, Venture, Radio or Playlist). Off by default.",
+  mini: "A small arrow on the icon in the game opens a mini player beside it: the track, whether it plays, Previous, Play or Pause, Next and the volume. It is closed whenever you log in and closes by itself in a fight, a cutscene, while you type and between areas. Click only: it never takes the keyboard or the controller. The icon's own click and right-click menu stay as they are. Off by default.",
   recover: "If this window stops unexpectedly (it crashed or stopped answering), the launcher opens it again by itself and the music picks up where it was. Closing the window yourself never brings it back. After three failed tries in five minutes it stops trying, gives the game its music back and says so in the game's chat log."
 };
 
@@ -79,6 +80,8 @@ const journal = [];
 const failed = new Set();
 let previousPlan = "";
 const liveLaunch = new URLSearchParams(location.search).has("live");
+// (0.23.0) the launcher's mark for this window: it tells this page's sign of life from another VanaSync tab's
+const windowMark = /^[0-9a-f]{8}$/.exec(new URLSearchParams(location.search).get("win") ?? "")?.[0] ?? "";
 // (0.7.0, J's Single Playback handoff) one audible player at a time: every page asks the host each second; only the
 // page that holds it plays (and speaks for the in-game icon). The others stay silent and offer "Play here".
 const pageId = (globalThis.crypto?.randomUUID?.() ?? (Date.now().toString(36) + "-" + Math.random().toString(36).slice(2)))
@@ -634,7 +637,10 @@ function renderStatus() {
     ? credit(lastPlayed.id, library, catalog) : null;
   const title = !enabled ? "Music not started" : playing ? playing.title : paused ? paused.title
     : pending ? "Loading audio" : live ? "The game’s own music" : "No audio playing";
-  if ($("track").textContent !== title) $("track").textContent = title;
+  if ($("track").textContent !== title) {
+    $("track").textContent = title;
+    freshTrack();
+  }
   document.body.classList.toggle("playing", !!playing);   // (0.4.0) the Music Box cylinder turns
   $("artist").textContent = (playing || paused)?.artist ? "by " + (playing || paused).artist : "";
   const desired = stack[0];
@@ -699,6 +705,7 @@ function renderStatus() {
   writeNowPlaying(named ? nowPlayingText(named, !playing) : "");
   renderLook(phase, !!playing);
   renderProgress();
+  renderTransport();
   renderConnection();
   $("position").textContent = clock(prefs.position);
   const now = radio.current();
@@ -802,6 +809,106 @@ function radioPrevious() {
   radioBack(radio, id);
   radioState.position = 0;
   apply(false, true);
+}
+
+// ---------- (0.23.0, J-NULL and NØX's Signature UX proposal) one row of controls ----------
+// What means something now, and why the rest does not. Game Sync and the activity music follow the game, so they have no
+// Play, Previous or Next; their volume is the one that sounds. The in-game mini player is told the same.
+function controls() {
+  const state = mediaState();
+  const list = MEDIA_MODES.includes(prefs.listen);
+  const on = lease.mine === true && enabled && !emergency;
+  const any = prefs.listen === "playlist" ? queue().length > 0 : prefs.listen === "podcast" ? episodes().length > 0
+    : prefs.listen === "radio" && radioPool(prefs, library).length > 0;
+  const channel = list ? "album" : selected?.channel === "battle" ? "battle" : "exploration";
+  return { listen: prefs.listen, list, prev: on && list && any && state.canPrevious, toggle: on && list && any,
+    next: on && list && any && state.canNext, volume: on, channel,
+    channelName: { album: "Playlist, Radio and Podcasts", battle: "Battle", exploration: "Game Sync" }[channel],
+    note: lease.mine === false ? "Another VanaSync window plays the music" : !on ? "Press Start music first"
+      : !list ? "This music follows the game" : !any ? "Nothing to play here yet" : "" };
+}
+const mutedFrom = {};       // channel -> the level before Mute (Playlist, Radio and Podcasts share theirs with the volume keys)
+const unmuteOf = channel => channel === "album" ? prefs.media.unmute : mutedFrom[channel] ?? null;
+function setLevel(channel, next) {
+  prefs.volume[channel] = next.level;
+  if (channel === "album") prefs.media.unmute = next.unmute;
+  else mutedFrom[channel] = next.unmute;
+  apply();
+}
+let transportKey = "";
+function renderTransport() {
+  const c = controls();
+  const paused = isPaused() || !playingCredit();
+  const level = Math.round((prefs.volume[c.channel] ?? 0) * 100);
+  const key = JSON.stringify([c, paused, level]);
+  if (key === transportKey) return;
+  transportKey = key;
+  const set = (id, can, label) => {
+    const button = $(id);
+    // aria-disabled, not disabled: it stays in the Tab order and can say why it does nothing
+    button.setAttribute("aria-disabled", String(!can));
+    button.setAttribute("aria-label", can ? label : label + " (not available: " + (c.note || "nothing further") + ")");
+    button.title = can ? label : c.note || "Nothing further";
+  };
+  set("t-prev", c.prev, "Previous");
+  set("t-play", c.toggle, paused ? "Play" : "Pause");
+  set("t-next", c.next, "Next");
+  $("t-play").dataset.show = c.list && paused ? "play" : "pause";
+  $("t-volume").disabled = $("t-mute").disabled = !c.volume;
+  if (document.activeElement !== $("t-volume") || Number($("t-volume").value) !== level) $("t-volume").value = level;
+  $("t-volume").setAttribute("aria-label", c.channelName + " volume");
+  $("t-volume").setAttribute("aria-valuetext", level + " percent");
+  $("t-percent").textContent = level + "%";
+  $("t-mute").setAttribute("aria-pressed", String(level === 0));
+  $("t-mute").setAttribute("aria-label", level === 0 ? "Sound on" : "Mute");
+  $("t-mute").title = level === 0 ? "Sound on" : "Mute (" + c.channelName + ")";
+  $("t-note").textContent = c.note || c.channelName + " volume";
+}
+const press = { playlist: ["previous", "pause", "next"], radio: [null, "radio-pause", "radio-next"],
+  podcast: ["podcast-previous", "podcast-pause", "podcast-next"] };
+for (const [id, can, at] of [["t-prev", "prev", 0], ["t-play", "toggle", 1], ["t-next", "next", 2]]) $(id).onclick = () => {
+  const c = controls();
+  if (!c[can]) return notice(c.note ? c.note + "." : "There is nothing further that way.");
+  const button = press[c.listen][at];
+  if (button) $(button).click();
+  else radioPrevious();
+};
+$("t-mute").onclick = () => {
+  const { channel, volume } = controls();
+  if (volume) setLevel(channel, volumeKey(prefs.volume[channel], unmuteOf(channel) ?? (prefs.volume[channel] === 0 ? 0.5 : null), "mute"));
+};
+$("t-volume").oninput = () => {
+  const { channel, volume } = controls();
+  if (volume) setLevel(channel, { level: Math.max(0, Math.min(1, $("t-volume").valueAsNumber / 100)), unmute: null });
+};
+// a new title comes in softly (never with "reduce motion"; nothing waits for it)
+function freshTrack() {
+  for (const id of ["track", "artist", "now-cover"]) {
+    const el = $(id);
+    el.classList.remove("fresh");
+    void el.offsetWidth;
+    el.classList.add("fresh");
+  }
+}
+
+// ---------- (0.23.0, NØX's freeze report) is the page, or its sound, stuck? ----------
+// Three different things, told apart in the journal (Export diagnostics) and handled apart: a page that stood still (its
+// own clock jumped; the launcher watches for one that never comes back), sound that stands still while the page runs
+// (started again here, three times in five minutes at most), and a game that stopped talking ("Game disconnected").
+let lastLook = performance.now();
+let stalls = [];
+function watchSound() {
+  const now = performance.now();
+  if (now - lastLook > 5000) log("The page stood still", { seconds: Math.round((now - lastLook) / 1000) });
+  lastLook = now;
+  if (!enabled || emergency || lease.mine !== true) return;
+  const stuck = music.stalled(now);
+  if (!stuck) return;
+  stalls = stalls.filter(at => now - at < 300000);
+  if (stalls.length >= 3) return log("The sound stands still again; not started again by itself", stuck);
+  stalls.push(now);
+  log("The sound stood still: started again at the same place", stuck);
+  music.restart(catalog);
 }
 
 // VanaSync's own volume shortcuts (Settings > Media controls, off unless chosen): Playlist, Podcasts and Radio only.
@@ -924,7 +1031,7 @@ async function pollGame() {
   if (livePolling || disposed) return;
   livePolling = true;
   try {
-    const response = await fetch("/api/game?page=" + pageId);
+    const response = await fetch("/api/game?page=" + pageId + (windowMark ? "&win=" + windowMark : ""));
     const data = response.ok ? await response.json() : { live: false };
     if (data.live !== live) {
       live = data.live === true;
@@ -963,6 +1070,7 @@ async function pollGame() {
     // Host closed; nothing to do until it comes back.
   } finally {
     livePolling = false;
+    watchSound();
     reportOwner();
     if (live) {
       reportHud();
@@ -2369,7 +2477,7 @@ document.addEventListener("toggle", event => {
 // it to the add-on with each reply. The icon's requests come back the other way and are checked here like any click.
 const hudBoxes = [["hud-show", "show"], ["hud-badge", "badge"], ["hud-glow", "glow"], ["hud-cutscene", "hideInCutscene"],
   ["hud-lock", "strictLock"], ["hud-toast", "toast"], ["hud-artist", "artist"], ["hud-combat", "quietInCombat"],
-  ["hud-recover", "autoRecover"]];
+  ["hud-recover", "autoRecover"], ["hud-mini", "mini"]];
 let hudSent = "";
 let hudSentAt = 0;
 let hudTrack = 0;
@@ -2414,6 +2522,13 @@ function hudPlay() {
   return "Zone";
 }
 
+// (0.23.0) for the mini player: only what hudCommand below really does (Radio has no Previous there, by J and NØX's choice)
+function hudCaps() {
+  const c = controls();
+  return { v: 1, listen: c.listen, prev: c.prev && c.listen !== "radio", toggle: c.toggle, next: c.next, volume: c.volume,
+    channel: c.channelName };
+}
+
 async function reportHud() {
   if (lease.mine !== true) return;            // (0.7.0) only the window that plays speaks for the in-game icon
   const playing = playingCredit();
@@ -2434,7 +2549,7 @@ async function reportHud() {
     volume: Math.round((prefs.volume[channel] ?? 0) * 100), settings: prefs.hud,
     // (0.6.0) the icon's look, the sound profile (shown in its hover text) and NOX's remarks
     skin: hudSkin(prefs), profile: prefs.profile === "forever" ? "" : PROFILE_NAMES[prefs.profile] ?? "",
-    jokes: prefs.jokes, play: hudPlay(), page: pageId };
+    jokes: prefs.jokes, play: hudPlay(), page: pageId, caps: hudCaps() };
   const text = JSON.stringify(report);
   const now = performance.now();
   if (text === hudSent && now - hudSentAt < 1000) return;
@@ -2450,6 +2565,10 @@ async function reportHud() {
 
 // the icon's quick controls: the same actions as the buttons here, nothing the player could not do itself
 function hudCommand(name) {
+  // (0.23.0) "next@radio": meant for that mode only; the mode changed on the way: nothing happens
+  const [wanted, mode] = name.split("@");
+  if (mode && mode !== prefs.listen) return log("In-game request ignored: the mode changed", { request: name });
+  name = wanted;
   log("In-game icon", { request: name });
   if (name === "start") return (!enabled || emergency) && start();
   if (name.startsWith("listen:")) return setListen(name.slice(7));
@@ -3115,8 +3234,34 @@ for (const button of document.querySelectorAll("#window-shape [data-shape]")) {
     next?.focus();
   };
 }
+// (0.23.0, NØX's request) which browser the Standard window opens in; the launcher offers the ones that can do it
+function renderBrowsers() {
+  const list = windowInfo?.browsers ?? [];
+  $("browser-row").hidden = !list.length;
+  if (!list.length) return;
+  $("browser").replaceChildren(new Option("Automatic (Edge, then Chrome)", "auto"), ...list.map(b => new Option(b.name, b.id)));
+  $("browser").value = list.some(b => b.id === windowInfo.browser) ? windowInfo.browser : "auto";
+  const note = list.find(b => b.id === $("browser").value)?.note || (shell.themed
+    ? "The themed window uses Microsoft Edge WebView2; this is for the Standard window."
+    : "Each browser keeps its own VanaSync window. Your settings and music are the same in all of them.");
+  $("browser-note").textContent = note;
+  $("browser-note").hidden = false;
+}
+$("browser").onchange = async () => {
+  const browser = $("browser").value;
+  save();
+  clearTimeout(shareTimer);
+  const savedAt = Date.now();
+  try { localStorage.setItem(storageKey + ".savedAt", String(savedAt)); } catch { /* storage blocked */ }
+  await post("/api/prefs", { savedAt, prefs });
+  if (!await post("/api/window", { browser, reopen: !shell.themed })) return notice("The browser could not be changed.");
+  windowInfo = { ...windowInfo, browser };
+  renderBrowsers();
+  notice(shell.themed ? "Saved for the Standard window." : "Opening the player in that browser…");
+};
 fetch("/api/window").then(r => r.ok ? r.json() : null).then(info => {
   if (info) windowInfo = info;
+  renderBrowsers();
   renderWindowShape();
 }).catch(() => renderWindowShape());
 if (shell.themed) {

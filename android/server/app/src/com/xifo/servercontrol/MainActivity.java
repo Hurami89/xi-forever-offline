@@ -22,6 +22,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
 import android.text.InputFilter;
+import android.net.Uri;
 import android.text.InputType;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -54,6 +55,13 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import android.content.ContentResolver;
+import android.database.Cursor;
+import android.provider.DocumentsContract;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -789,6 +797,12 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int request, int code, Intent data) {
+        if (request == REQ_DRIVE_TREE) {
+            if (code == RESULT_OK && data != null && data.getData() != null) {
+                setDriveTree(data.getData());
+            }
+            return;
+        }
         Done done = waiting.remove(request);
         quietRequests.remove(request);
         updateBusy();
@@ -1151,15 +1165,29 @@ public class MainActivity extends Activity {
     void checkTools() {
         termux(new Done() {
             public void run(Result r) {
-                if (!r.ran() || toolsText == null) {
+                if (toolsText == null) {
                     return;
                 }
-                int have = (int) firstNumber(r.out.trim().split("\n")[0]);
-                boolean older = have < appVersion();
+                if (!r.ran()) {
+                    toolsText.setText("Termux didn't answer, so the phone tools can't be checked yet.\n" + problem(r));
+                    toolsText.setTextColor(AMBER);
+                    return;
+                }
+                String first = r.out.trim().split("\n")[0].trim();
+                long have;
+                try {
+                    have = Long.parseLong(first);
+                } catch (NumberFormatException e) {
+                    have = -1;
+                }
+                long app = appVersion();
+                // any other number means the tools came from another build (for example a test script): update them
+                boolean older = have != app;
                 toolsText.setText(older
-                        ? "This app carries newer phone tools than the ones in Termux (its newest features need them). "
-                          + "Updating takes a minute or two and doesn't rebuild the server."
-                        : "Up to date with this app.");
+                        ? "Phone tools: " + (have < 0 ? "not readable (Termux answered: " + first + ")" : "version " + have)
+                          + ". This app carries version " + app + ", which its newest features need. Tap Update phone tools "
+                          + "(the server must be stopped). It doesn't rebuild the server."
+                        : "Phone tools: version " + have + ". Up to date with this app (" + app + ").");
                 toolsText.setTextColor(older ? AMBER : MUTED);
                 toolsBtn.setVisibility(older && !toolsRunning ? View.VISIBLE : View.GONE);
             }
@@ -1417,6 +1445,7 @@ public class MainActivity extends Activity {
                     public void run() {
                         if (ready) {
                             loadCharacters();
+                            loadCharSaves();
                         }
                     }
                 }, new Runnable() {
@@ -1751,6 +1780,62 @@ public class MainActivity extends Activity {
         pc.addView(text("Your players' characters. Delete takes a character's squad mates and their gear with it. "
                 + "A backup of your world is saved first; stop the server before deleting.", 13, MUTED, false));
         pc.addView(space(8));
+        charSaveInfo = text("Character saves: loading…", 13, MUTED, false);
+        pc.addView(charSaveInfo);
+        pc.addView(space(6));
+        charPick = spinner();
+        pc.addView(charPick);
+        charPick.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                if (pos < 0 || pos >= charIdList.size()) {
+                    return;
+                }
+                int picked = charIdList.get(pos);
+                if (picked != defaultCharId) {
+                    selectDefaultCharacter(picked);
+                }
+            }
+
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+        LinearLayout saveRow = row();
+        owButton(saveRow, "Save now", new View.OnClickListener() {
+            public void onClick(View v) {
+                saveCharacterNow();
+            }
+        });
+        pc.addView(saveRow);
+        pc.addView(space(8));
+        pc.addView(text("Restore: pick a save from the folder. Stop the server first; the character's current data is replaced.",
+                13, MUTED, false));
+        saveFilePick = spinner();
+        pc.addView(saveFilePick);
+        LinearLayout restoreRow = row();
+        owButton(restoreRow, "Restore", new View.OnClickListener() {
+            public void onClick(View v) {
+                askRestore();
+            }
+        });
+        owButton(restoreRow, "Save folder", new View.OnClickListener() {
+            public void onClick(View v) {
+                askSaveFolder();
+            }
+        });
+        pc.addView(restoreRow);
+        LinearLayout driveRow = row();
+        owButton(driveRow, "Restore from Drive", new View.OnClickListener() {
+            public void onClick(View v) {
+                askRestoreFromDrive();
+            }
+        });
+        owButton(driveRow, "Copy all to Drive", new View.OnClickListener() {
+            public void onClick(View v) {
+                copyAllToDrive(0);
+            }
+        });
+        pc.addView(driveRow);
+        pc.addView(space(8));
         charsList = new LinearLayout(this);
         charsList.setOrientation(LinearLayout.VERTICAL);
         pc.addView(charsList);
@@ -1758,6 +1843,7 @@ public class MainActivity extends Activity {
         reloadChars.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 loadCharacters();
+                loadCharSaves();
             }
         });
         pc.addView(reloadChars);
@@ -2266,6 +2352,609 @@ public class MainActivity extends Activity {
     }
 
     LinearLayout charsList;
+    // the character saves (Server > Players): the default character, Save now, Restore, and the folder
+    TextView charSaveInfo;
+    Spinner charPick;
+    Spinner saveFilePick;
+    final ArrayList<Integer> charIdList = new ArrayList<Integer>();
+    final ArrayList<String> saveFileList = new ArrayList<String>();
+    int defaultCharId = -1;
+    String defaultCharName = "";
+    String saveFolder = "Download/XIFO-Characters";
+    static final int REQ_DRIVE_TREE = 7;
+
+    /** What to say when the phone's answer is not from the character-saves tools (an older install). */
+    String toolsMessage(Result r) {
+        String p = problem(r);
+        if (p != null && !p.contains("xifo_autosave")) {
+            return p;
+        }
+        return "Character saves need the newer phone tools. Go to Updates and tap Update phone tools, then Reload.";
+    }
+
+    /** Refreshes the drop-downs and the save folder line from the server's own records. */
+    void loadCharSaves() {
+        ctl(new Done() {
+            public void run(Result r) {
+                JSONObject o = json(r);
+                if (o == null) {
+                    charSaveInfo.setText(toolsMessage(r));
+                    return;
+                }
+                if (!o.optBoolean("ok", false)) {
+                    charSaveInfo.setText(o.optString("error", "Character saves: not available."));
+                    return;
+                }
+                int chosen = o.optInt("default", -1);
+                defaultCharId = chosen;
+                defaultCharName = "";
+                charIdList.clear();
+                ArrayList<String> labels = new ArrayList<String>();
+                int at = -1;
+                JSONArray chars = o.optJSONArray("characters");
+                if (chars != null) {
+                    for (int i = 0; i < chars.length(); i++) {
+                        JSONObject c = chars.optJSONObject(i);
+                        if (c == null) {
+                            continue;
+                        }
+                        int id = c.optInt("id");
+                        charIdList.add(id);
+                        labels.add(c.optString("name") + "  \u00b7  account " + c.optString("account")
+                                + (c.optBoolean("online") ? "  \u00b7  online" : ""));
+                        if (id == chosen) {
+                            at = charIdList.size() - 1;
+                            defaultCharName = c.optString("name");
+                        }
+                    }
+                }
+                if (labels.isEmpty()) {
+                    labels.add("No characters yet");
+                }
+                charPick.setAdapter(styledAdapter(labels));
+                if (at >= 0) {
+                    charPick.setSelection(at, false);
+                }
+                saveFileList.clear();
+                ArrayList<String> files = new ArrayList<String>();
+                JSONArray saves = o.optJSONArray("saves");
+                if (saves != null) {
+                    for (int i = 0; i < saves.length(); i++) {
+                        JSONObject sv = saves.optJSONObject(i);
+                        if (sv != null && !sv.optString("file").isEmpty()) {
+                            saveFileList.add(sv.optString("file"));
+                            files.add(sv.optString("file"));
+                        }
+                    }
+                }
+                if (files.isEmpty()) {
+                    files.add("No saves in the folder yet");
+                }
+                saveFilePick.setAdapter(styledAdapter(files));
+                ctl(new Done() {
+                    public void run(Result f) {
+                        JSONObject fo = json(f);
+                        if (fo != null && !fo.optString("folder").isEmpty()) {
+                            saveFolder = fo.optString("folder");
+                        }
+                        showSaveInfo();
+                    }
+                }, "folder", "get");
+            }
+        }, "char", "json");
+    }
+
+    void showSaveInfo() {
+        charSaveInfo.setText("Default character: " + (defaultCharId >= 0 && !defaultCharName.isEmpty()
+                ? defaultCharName : "none yet (pick one in the list)") + ".\nSaves go to the phone folder "
+                + saveFolder + (driveTreeUri().isEmpty() ? "" : "\nand to the Google Drive folder " + driveTreeName()) + ".");
+    }
+
+    void showOops(String title, String message) {
+        styled(dialog().setTitle(title).setMessage(message).setPositiveButton("OK", null).show());
+    }
+
+    /** The drop-down's pick becomes the default character. */
+    void selectDefaultCharacter(int id) {
+        ctl(new Done() {
+            public void run(Result r) {
+                String p = problem(r);
+                if (p != null || r.exit > 0) {
+                    showOops("Default not changed", p != null ? p : r.out.trim());
+                }
+                loadCharSaves();
+            }
+        }, "char", "select", String.valueOf(id));
+    }
+
+    /** Save now: the character shown in the drop-down is made the default, then saved. */
+    void saveCharacterNow() {
+        if (charIdList.isEmpty()) {
+            toast("No characters on this server yet.");
+            return;
+        }
+        int pos = Math.max(0, charPick.getSelectedItemPosition());
+        final int id = charIdList.get(pos);
+        toast("Saving the character…");
+        ctl(new Done() {
+            public void run(Result r) {
+                String p = problem(r);
+                if (p != null || r.exit > 0) {
+                    showOops("Not saved", p != null ? p : r.out.trim());
+                    return;
+                }
+                ctl(new Done() {
+                    public void run(Result s) {
+                        String q = problem(s);
+                        if (q != null || s.exit > 0) {
+                            showOops("Not saved", q != null ? q : s.out.trim());
+                            return;
+                        }
+                        final String msg = s.out.trim();
+                        // "Saved <name> to <path>": the file name is the last part of the path
+                        int at = msg.lastIndexOf(" to ");
+                        String path = at >= 0 ? msg.substring(at + 4).trim() : "";
+                        final String file = path.substring(path.lastIndexOf('/') + 1);
+                        if (driveTreeUri().isEmpty() || file.isEmpty()) {
+                            toast(msg.isEmpty() ? "Saved." : msg);
+                            loadCharSaves();
+                            return;
+                        }
+                        ctl(new Done() {
+                            public void run(Result rd) {
+                                String w = problem(rd);
+                                if (w != null || rd.exit > 0) {
+                                    showOops("Saved to the phone only", w != null ? w : rd.out.trim());
+                                    loadCharSaves();
+                                    return;
+                                }
+                                copyToDrive(file, rd.out.trim(), new Runnable() {
+                                    public void run() {
+                                        toast("Saved to the phone and to Google Drive.");
+                                        loadCharSaves();
+                                    }
+                                });
+                            }
+                        }, "char", "read", file);
+                    }
+                }, "char", "save");
+            }
+        }, "char", "select", String.valueOf(id));
+    }
+
+    /** Restore: puts the picked save back over the same character (the server must be stopped). */
+    void askRestore() {
+        Object picked = saveFilePick.getSelectedItem();
+        final String file = picked == null ? "" : picked.toString();
+        if (saveFileList.isEmpty() || !saveFileList.contains(file)) {
+            toast("No saves in the folder yet. Save a character first.");
+            return;
+        }
+        styled(dialog().setTitle("Restore " + file + "?")
+                .setMessage("This puts the saved character back over the same character on this server. "
+                        + "The server must be stopped. The character's current data is replaced.")
+                .setPositiveButton("Restore", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int which) {
+                        toast("Restoring…");
+                        ctl(new Done() {
+                            public void run(Result r) {
+                                String p = problem(r);
+                                if (p != null || r.exit > 0) {
+                                    showOops("Not restored", p != null ? p : r.out.trim());
+                                    return;
+                                }
+                                String msg = r.out.trim();
+                                toast(msg.isEmpty() ? "Restored." : msg);
+                                loadCharSaves();
+                                loadCharacters();
+                            }
+                        }, "char", "load", file);
+                    }
+                })
+                .setNegativeButton("Cancel", null).show());
+    }
+
+    /** Where saves go: a folder on the phone, and/or a Google Drive folder picked with Android's folder picker. */
+    void askSaveFolder() {
+        final boolean driveOn = !driveTreeUri().isEmpty();
+        final String[] choices = {
+            "Phone folder: " + saveFolder,
+            "Google Drive folder: " + (driveOn ? driveTreeName() : "off"),
+            "Choose a phone folder",
+            "Choose a Google Drive folder",
+            "Turn off Google Drive"
+        };
+        styled(dialog().setTitle("Where saves go")
+                .setItems(choices, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int which) {
+                        if (which == 2) {
+                            browseSaveFolder("");
+                        } else if (which == 3) {
+                            chooseDriveFolder();
+                        } else if (which == 4) {
+                            turnOffDrive();
+                        }
+                    }
+                })
+                .setNegativeButton("Cancel", null).show());
+    }
+
+    String driveTreeUri() {
+        return getSharedPreferences("xifo", MODE_PRIVATE).getString("driveTree", "");
+    }
+
+    String driveTreeName() {
+        return getSharedPreferences("xifo", MODE_PRIVATE).getString("driveTreeName", "chosen folder");
+    }
+
+    /** Opens Android's folder picker. Pick the Google Drive folder there (the Google Drive app must be installed). */
+    void chooseDriveFolder() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(i, REQ_DRIVE_TREE);
+        } catch (Exception e) {
+            showOops("Google Drive", "This phone has no folder picker. Install the Google Drive app, then try again.");
+        }
+    }
+
+    /** Keeps the picked folder (read and write) and remembers its name for the save line. */
+    void setDriveTree(Uri tree) {
+        try {
+            getContentResolver().takePersistableUriPermission(tree,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        } catch (Exception e) {
+            showOops("Google Drive", "That folder can't be kept open. Pick it again.");
+            return;
+        }
+        String name = "chosen folder";
+        try {
+            Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+            Cursor c = getContentResolver().query(doc,
+                    new String[] {DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null);
+            if (c != null) {
+                try {
+                    if (c.moveToFirst() && c.getString(0) != null) {
+                        name = c.getString(0);
+                    }
+                } finally {
+                    c.close();
+                }
+            }
+        } catch (Exception e) {
+            // the name is only for the screen; the folder itself is kept either way
+        }
+        getSharedPreferences("xifo", MODE_PRIVATE).edit()
+                .putString("driveTree", tree.toString()).putString("driveTreeName", name).apply();
+        toast("Saves will also go to the Google Drive folder " + name + ".");
+        loadCharSaves();
+    }
+
+    void turnOffDrive() {
+        String s = driveTreeUri();
+        if (!s.isEmpty()) {
+            try {
+                getContentResolver().releasePersistableUriPermission(Uri.parse(s),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            } catch (Exception e) {
+                // already released
+            }
+        }
+        getSharedPreferences("xifo", MODE_PRIVATE).edit().remove("driveTree").remove("driveTreeName").apply();
+        toast("Google Drive is off. Saves stay on this phone.");
+        loadCharSaves();
+    }
+
+    /** One save file inside the Drive folder. */
+    static final class DriveFile {
+        String name;
+        Uri uri;
+    }
+
+    /** The .xichar saves (and older .xifo ones) in the Drive folder. Call this off the UI thread. */
+    ArrayList<DriveFile> driveList(Uri tree) throws Exception {
+        Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+        Cursor c = getContentResolver().query(kids, new String[] {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME},
+                null, null, null);
+        ArrayList<DriveFile> out = new ArrayList<DriveFile>();
+        if (c == null) {
+            return out;
+        }
+        try {
+            while (c.moveToNext()) {
+                String name = c.getString(1);
+                if (name != null && (name.endsWith(".xichar") || name.endsWith(".xifo"))) {
+                    DriveFile f = new DriveFile();
+                    f.name = name;
+                    f.uri = DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0));
+                    out.add(f);
+                }
+            }
+        } finally {
+            c.close();
+        }
+        return out;
+    }
+
+    /** Writes a save into the Drive folder, replacing any save with the same name. Call this off the UI thread. */
+    void driveWrite(Uri tree, String name, byte[] data) throws Exception {
+        ContentResolver cr = getContentResolver();
+        Uri parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+        for (DriveFile f : driveList(tree)) {
+            if (f.name.equals(name)) {
+                DocumentsContract.deleteDocument(cr, f.uri);
+            }
+        }
+        Uri made = DocumentsContract.createDocument(cr, parent, "application/octet-stream", name);
+        if (made == null) {
+            throw new IOException("Google Drive would not create " + name + ".");
+        }
+        OutputStream out = cr.openOutputStream(made);
+        if (out == null) {
+            throw new IOException("Google Drive would not open " + name + " for writing.");
+        }
+        try {
+            out.write(data);
+        } finally {
+            out.close();
+        }
+    }
+
+    /** Reads a save from the Drive folder. Call this off the UI thread. */
+    byte[] driveRead(DriveFile f) throws Exception {
+        InputStream in = getContentResolver().openInputStream(f.uri);
+        if (in == null) {
+            throw new IOException("Google Drive would not open " + f.name + ".");
+        }
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        try {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                bo.write(buf, 0, n);
+            }
+        } finally {
+            in.close();
+        }
+        return bo.toByteArray();
+    }
+
+    static String errorText(Exception e) {
+        return e.getMessage() != null ? e.getMessage() : e.toString();
+    }
+
+    /** Copies one save (its base64 from "char read") into the Drive folder, then runs onDone on the UI thread. */
+    void copyToDrive(final String name, final String base64, final Runnable onDone) {
+        final Uri tree = Uri.parse(driveTreeUri());
+        new Thread(new Runnable() {
+            public void run() {
+                String err = null;
+                try {
+                    driveWrite(tree, name, android.util.Base64.decode(base64, android.util.Base64.DEFAULT));
+                } catch (Exception e) {
+                    err = errorText(e);
+                }
+                final String error = err;
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (error != null) {
+                            showOops("Google Drive", "Not copied to Google Drive: " + error);
+                        } else if (onDone != null) {
+                            onDone.run();
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** Copies every save in the phone folder to Google Drive, one after another. */
+    void copyAllToDrive(final int i) {
+        if (driveTreeUri().isEmpty()) {
+            toast("Pick a Google Drive folder first (Save folder).");
+            return;
+        }
+        if (i >= saveFileList.size()) {
+            toast("All saves copied to Google Drive.");
+            return;
+        }
+        final String file = saveFileList.get(i);
+        ctl(new Done() {
+            public void run(Result r) {
+                String p = problem(r);
+                if (p != null || r.exit > 0) {
+                    showOops("Not copied", file + ": " + (p != null ? p : r.out.trim()));
+                    return;
+                }
+                copyToDrive(file, r.out.trim(), new Runnable() {
+                    public void run() {
+                        copyAllToDrive(i + 1);
+                    }
+                });
+            }
+        }, "char", "read", file);
+    }
+
+    /** Restore from Drive: lists the saves in the Drive folder, then asks which one. */
+    void askRestoreFromDrive() {
+        final String tree = driveTreeUri();
+        if (tree.isEmpty()) {
+            toast("Pick a Google Drive folder first (Save folder).");
+            return;
+        }
+        toast("Looking in Google Drive…");
+        final Uri t = Uri.parse(tree);
+        new Thread(new Runnable() {
+            public void run() {
+                String err = null;
+                final ArrayList<DriveFile> found = new ArrayList<DriveFile>();
+                try {
+                    found.addAll(driveList(t));
+                } catch (Exception e) {
+                    err = errorText(e);
+                }
+                final String error = err;
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (error != null) {
+                            showOops("Google Drive", "Could not read the Google Drive folder: " + error);
+                            return;
+                        }
+                        if (found.isEmpty()) {
+                            toast("No saves in the Google Drive folder yet.");
+                            return;
+                        }
+                        final String[] names = new String[found.size()];
+                        for (int i = 0; i < names.length; i++) {
+                            names[i] = found.get(i).name;
+                        }
+                        styled(dialog().setTitle("Restore from Google Drive")
+                                .setItems(names, new DialogInterface.OnClickListener() {
+                                    public void onClick(DialogInterface d, int which) {
+                                        confirmRestoreFromDrive(found.get(which));
+                                    }
+                                })
+                                .setNegativeButton("Cancel", null).show());
+                    }
+                });
+            }
+        }).start();
+    }
+
+    void confirmRestoreFromDrive(final DriveFile f) {
+        styled(dialog().setTitle("Restore " + f.name + "?")
+                .setMessage("This copies the save from Google Drive to this phone, then puts it back over the same "
+                        + "character on this server. The server must be stopped. The character's current data is replaced.")
+                .setPositiveButton("Restore", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int which) {
+                        toast("Restoring from Google Drive…");
+                        final Uri t = Uri.parse(driveTreeUri());
+                        new Thread(new Runnable() {
+                            public void run() {
+                                String err = null;
+                                String b64 = null;
+                                try {
+                                    b64 = android.util.Base64.encodeToString(driveRead(f), android.util.Base64.NO_WRAP);
+                                } catch (Exception e) {
+                                    err = errorText(e);
+                                }
+                                final String error = err;
+                                final String data = b64;
+                                ui.post(new Runnable() {
+                                    public void run() {
+                                        if (error != null) {
+                                            showOops("Not restored", "Could not read " + f.name + " from Google Drive: " + error);
+                                            return;
+                                        }
+                                        writeAndLoadSave(f.name, data);
+                                    }
+                                });
+                            }
+                        }).start();
+                    }
+                })
+                .setNegativeButton("Cancel", null).show());
+    }
+
+    /** Puts a save (base64) into the phone folder, then loads it onto its character. */
+    void writeAndLoadSave(final String name, String base64) {
+        ctl(new Done() {
+            public void run(Result r) {
+                String p = problem(r);
+                if (p != null || r.exit > 0) {
+                    showOops("Not restored", p != null ? p : r.out.trim());
+                    return;
+                }
+                ctl(new Done() {
+                    public void run(Result l) {
+                        String q = problem(l);
+                        if (q != null || l.exit > 0) {
+                            showOops("Not restored", q != null ? q : l.out.trim());
+                            return;
+                        }
+                        String msg = l.out.trim();
+                        toast(msg.isEmpty() ? "Restored from Google Drive." : msg);
+                        loadCharSaves();
+                        loadCharacters();
+                    }
+                }, "char", "load", name);
+            }
+        }, "char", "write", name, base64);
+    }
+
+    /** Lists the folders inside rel (a folder of phone storage; "" is the top) so one can be picked. */
+    void browseSaveFolder(final String rel) {
+        ctl(new Done() {
+            public void run(Result r) {
+                JSONObject o = json(r);
+                if (o == null || !o.optBoolean("ok", false)) {
+                    String p = problem(r);
+                    showOops("Can't open that folder", o != null ? o.optString("error", "No answer.")
+                            : (p != null ? p : "No answer."));
+                    return;
+                }
+                final ArrayList<String> names = new ArrayList<String>();
+                final ArrayList<String> kinds = new ArrayList<String>();
+                final ArrayList<String> targets = new ArrayList<String>();
+                String here = rel.isEmpty() ? "phone storage" : rel;
+                if (!rel.isEmpty()) {
+                    names.add("Use this folder: " + here);
+                    kinds.add("use");
+                    targets.add(rel);
+                    names.add("Up one folder");
+                    kinds.add("browse");
+                    int slash = rel.lastIndexOf('/');
+                    targets.add(slash < 0 ? "" : rel.substring(0, slash));
+                }
+                JSONArray dirs = o.optJSONArray("dirs");
+                if (dirs != null) {
+                    for (int i = 0; i < dirs.length(); i++) {
+                        String name = dirs.optString(i);
+                        if (name.isEmpty()) {
+                            continue;
+                        }
+                        names.add("Open: " + name);
+                        kinds.add("browse");
+                        targets.add(rel.isEmpty() ? name : rel + "/" + name);
+                    }
+                }
+                if (names.isEmpty()) {
+                    names.add("(no folders here)");
+                    kinds.add("none");
+                    targets.add("");
+                }
+                styled(dialog().setTitle(rel.isEmpty() ? "Phone storage" : here)
+                        .setItems(names.toArray(new String[0]), new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface d, int which) {
+                                String kind = kinds.get(which);
+                                if ("use".equals(kind)) {
+                                    setSaveFolder(targets.get(which));
+                                } else if ("browse".equals(kind)) {
+                                    browseSaveFolder(targets.get(which));
+                                }
+                            }
+                        })
+                        .setNegativeButton("Cancel", null).show());
+            }
+        }, "folder", "list", rel);
+    }
+
+    void setSaveFolder(final String rel) {
+        ctl(new Done() {
+            public void run(Result r) {
+                String p = problem(r);
+                if (p != null || r.exit > 0) {
+                    showOops("Folder not changed", p != null ? p : r.out.trim());
+                    return;
+                }
+                JSONObject o = json(r);
+                toast(o != null ? o.optString("message", "Save folder set.") : "Save folder set.");
+                loadCharSaves();
+            }
+        }, "folder", "set", rel);
+    }
 
     void loadCharacters() {
         charsList.removeAllViews();
@@ -3748,6 +4437,7 @@ public class MainActivity extends Activity {
         ScrollView sv = new ScrollView(this);
         LinearLayout col = column();
         sv.addView(col);
+        buildAuctionCard(col);
         LinearLayout top = card(col, "Rules");
         top.addView(text("The PC launcher's Rules page: the same rules, ranges and defaults, written into the server's files "
                 + "by the launcher's own code. Saved here, used at the next start.", 14, MUTED, false));
@@ -3786,6 +4476,74 @@ public class MainActivity extends Activity {
         page.list.setOrientation(LinearLayout.VERTICAL);
         col.addView(page.list);
         return sv;
+    }
+
+    /** The auction house stocking: off, stock only, or stock and buy (the phone's own copy of the launcher's ah_sim). */
+    static final String[] AH_MODES = {"off", "stock", "stock-buy"};
+    static final String[] AH_LABELS = {"Off", "Stock only", "Stock and buy"};
+    Spinner ahPick;
+    TextView ahStatus;
+    String ahLoaded = "off";
+
+    void buildAuctionCard(LinearLayout col) {
+        LinearLayout ah = card(col, "Auction house");
+        ah.addView(text("Keeps the auction house stocked with the era's items. Stock only lists them. Stock and buy also "
+                + "buys the player's own listings at fair prices, so the player is paid. Off by default. It starts with the "
+                + "server; a change while the server runs takes effect at once.", 14, MUTED, false));
+        ah.addView(space(10));
+        ahPick = spinner();
+        ahPick.setAdapter(styledAdapter(AH_LABELS));
+        ahPick.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                final String mode = AH_MODES[pos];
+                if (mode.equals(ahLoaded)) {
+                    return;
+                }
+                ctl(new Done() {
+                    public void run(Result r) {
+                        JSONObject o = json(r);
+                        if (o == null || !o.optBoolean("ok", false)) {
+                            showOops("Auction house not changed", o == null ? toolsMessage(r) : o.optString("error", "No answer."));
+                        }
+                        loadAuctionMode();
+                    }
+                }, "ah", "mode", mode);
+            }
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+        ah.addView(ahPick);
+        ah.addView(space(6));
+        ahStatus = text("", 13, MUTED, false);
+        ah.addView(ahStatus);
+        loadAuctionMode();
+    }
+
+    /** Reads the mode from the server's files and shows it in the dropdown and the status line. */
+    void loadAuctionMode() {
+        ctl(new Done() {
+            public void run(Result r) {
+                JSONObject o = json(r);
+                if (o == null || !o.optBoolean("ok", false)) {
+                    ahStatus.setText(o == null ? toolsMessage(r) : o.optString("error", "Auction house: not available."));
+                    return;
+                }
+                String mode = o.optString("mode", "off");
+                ahLoaded = mode;
+                for (int i = 0; i < AH_MODES.length; i++) {
+                    if (AH_MODES[i].equals(mode)) {
+                        ahPick.setSelection(i, false);
+                    }
+                }
+                if ("off".equals(mode)) {
+                    ahStatus.setText("Off.");
+                } else if (o.optBoolean("running")) {
+                    ahStatus.setText("Running now.");
+                } else {
+                    ahStatus.setText("Set, but not running: it starts with the server.");
+                }
+            }
+        }, "ah", "json");
     }
 
     void showRulesHeader(OptionsPage page, JSONObject o) {

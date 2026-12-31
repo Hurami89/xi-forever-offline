@@ -99,6 +99,24 @@ local function entered()
     return a
 end
 
+-- The zoning flag may already be clear while the client still says
+-- "Downloading data". Exercise the actual 17–18 s inventory packet delay.
+for _, delay in ipairs({ 17000, 18000 }) do
+    s = entered()
+    s.step(3200)
+    s.step(11000)
+    packet(s, 0x001D, 0, delay - 1500)
+    s.step(delay - 200)
+    check(s.sent == 1 and s.z.inProgress() and s.warnings == 0, 'wait for the complete inventory at ' .. delay)
+    packet(s, 0x001D, 1, delay)
+    s.step(delay + 850)
+    check(s.sent == 1 and s.z.inProgress(), 'settle after the complete inventory at ' .. delay)
+    s.step(delay + 1100)
+    s.step(delay + 1300)
+    check(s.sent == 2 and s.sync.status().counts.auto == 1 and s.warnings == 0,
+          'one automatic request and no false timeout at ' .. delay)
+end
+
 s = entered()
 s.step(11000)
 packet(s, 0x001D, 1, 13100)

@@ -1323,6 +1323,146 @@ def pol_trouble(cfg, reg=None):
     return wrong(lang)
 
 
+POL_REPAIR_FILE = "playonline-repair.json"
+POL_THREADING = "Apartment"            # what PlayOnline's own installer writes for polcore
+
+
+class _Planned:
+    """The registry as it will be after `changes`, for checking a repair before anything is written."""
+
+    def __init__(self, reg, changes):
+        self.reg, self.new = reg, {(path, name): value for path, name, value in changes}
+
+    def get(self, path, name):
+        return self.new[(path, name)] if (path, name) in self.new else self.reg.get(path, name)
+
+
+def pol_repair_plan(cfg, reg=None):
+    """(2026-12-30, Dexee) [(path, name, new value)] that puts right what pol_trouble found: InstallFolder's folders and
+    polcore's class, nothing else. [] when nothing is wrong. Only reads. Raises ValueError when there is no whole
+    PlayOnline to point Windows at, or when the values alone would not mend it: then only installing it again helps."""
+    reg = reg or registry()
+    if not pol_trouble(cfg, reg):
+        return []
+    ffxi = os.path.normpath(cfg["ffxi_client_dir"]) if cfg.get("ffxi_client_dir") else ""
+    sibling = os.path.join(os.path.dirname(ffxi), "PlayOnlineViewer") if ffxi else ""
+    lang = install_lang(cfg, reg)
+
+    def dll_in(viewer, lang):
+        name = POLCORE_DLL[lang]
+        found = _moved("", "", viewer, name)
+        return found if os.path.isfile(found.replace("\\", os.sep)) else None
+
+    def whole(viewer, lang):
+        return (isinstance(viewer, str) and 0 < len(viewer) < 260 and os.path.isdir(viewer.replace("\\", os.sep))
+                and any(os.path.isfile(os.path.join(viewer.replace("\\", os.sep), exe)) for exe in ("pol.exe", "polboot.exe"))
+                and dll_in(viewer, lang))
+
+    if lang not in LANG_KEY:               # (as pol_trouble: US, unless the PlayOnline beside the game is the European one)
+        lang = "EU" if not whole(sibling, "US") and whole(sibling, "EU") else "US"
+    folder = rf"SOFTWARE\{LANG_KEY[lang]}\InstallFolder"
+    viewer = next((v for v in (reg.get(folder, "1000"), cfg.get("pol_dir"), sibling) if whole(v, lang)), None)
+    if viewer is None:
+        raise ValueError("No whole PlayOnline was found next to your game.")
+    changes = []
+    if not _same_text(reg.get(folder, "1000"), viewer):
+        changes.append((folder, "1000", viewer))
+    game = reg.get(folder, "0001")
+    if (not isinstance(game, str) or not game) and ffxi and os.path.isfile(main_dll(ffxi)):
+        changes.append((folder, "0001", ffxi))
+    polcore = rf"SOFTWARE\Classes\CLSID\{POLCORE_CLSID[lang]}\InprocServer32"
+    if pol_trouble(dict(cfg, pol_lang=lang), _Planned(reg, changes)):
+        changes.append((polcore, "", dll_in(viewer, lang)))
+        if reg.get(polcore, "ThreadingModel") is None:
+            changes.append((polcore, "ThreadingModel", POL_THREADING))
+        if reg.get(polcore, MSI_DESCRIPTOR) is not None:      # COM would ask Windows Installer instead (see entries)
+            changes.append((polcore, MSI_DESCRIPTOR, None))
+    left = pol_trouble(dict(cfg, pol_lang=lang), _Planned(reg, changes))
+    if left or not changes:
+        raise ValueError(left or "Nothing in Windows' settings would put this right.")
+    return changes
+
+
+def _same_text(a, b):
+    return isinstance(a, str) and isinstance(b, str) and _same(a, b)
+
+
+def _reg_file_value(value):
+    """A value as a .reg file writes it. None deletes it."""
+    if value is None:
+        return "-"
+    if isinstance(value, bool) or isinstance(value, int):
+        return f"dword:{int(value) & 0xFFFFFFFF:08x}"
+    if isinstance(value, (bytes, bytearray)):
+        return "hex:" + ",".join(f"{b:02x}" for b in value)
+    if isinstance(value, (list, tuple)):
+        data = ("".join(str(v) + "\0" for v in value) + "\0").encode("utf-16-le")
+        return "hex(7):" + ",".join(f"{b:02x}" for b in data)
+    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def pol_undo_text(changes, reg):
+    """The .reg file that puts the values back as they are now: a double-click undoes the repair."""
+    lines = ["Windows Registry Editor Version 5.00", "",
+             "; XI: Forever Offline: PlayOnline's settings as they were before the launcher repaired them.", ""]
+    for path in dict.fromkeys(path for path, _name, _new in changes):
+        lines.append("[HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node" + path[len("SOFTWARE"):] + "]")
+        for where, name, _new in changes:
+            if where == path:
+                label = f'"{name}"' if name else "@"
+                lines.append(f"{label}={_reg_file_value(reg.get(path, name))}")
+        lines.append("")
+    return "\r\n".join(lines)
+
+
+def write_pol_repair(kit, changes, reg=None, now=None):
+    """Writes the undo file and the list for the elevated step. Returns (the list's path, the undo file's path)."""
+    reg = reg or registry()
+    folder = os.path.join(kit, "downloads")
+    os.makedirs(folder, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
+    undo = os.path.join(folder, f"playonline-before-repair-{stamp}.reg")
+    with open(undo, "w", encoding="utf-16", newline="") as handle:
+        handle.write(pol_undo_text(changes, reg))
+    plan = os.path.join(folder, POL_REPAIR_FILE)
+    with open(plan, "w", encoding="utf-8") as handle:
+        json.dump({"changes": [list(change) for change in changes]}, handle)
+    if os.path.exists(plan + ".done"):
+        os.remove(plan + ".done")
+    return plan, undo
+
+
+def _pol_value_allowed(path, name, value):
+    """The elevated step writes PlayOnline's own few values and nothing else, whatever the list says."""
+    if any(path == rf"SOFTWARE\{key}\InstallFolder" for key in LANG_KEY.values()):
+        return name in ("0001", "1000") and isinstance(value, str)
+    if any(path == rf"SOFTWARE\Classes\CLSID\{clsid}\InprocServer32" for clsid in POLCORE_CLSID.values()):
+        return (name in ("", "ThreadingModel") and isinstance(value, str)) or (name == MSI_DESCRIPTOR and value is None)
+    return False
+
+
+def pol_repair_apply(plan, reg=None):
+    """(elevated) Makes the changes in the list and writes <list>.done: "0", or 1 and what went wrong."""
+    code, said = 0, ""
+    try:
+        with open(plan, encoding="utf-8") as handle:
+            changes = [tuple(change) for change in json.load(handle)["changes"]]
+        for path, name, value in changes:
+            if not _pol_value_allowed(path, name, value):
+                raise ValueError(f"not a PlayOnline value: {path} {name}")
+        reg = reg or registry()
+        for path, name, value in changes:
+            if value is None:
+                reg.delete(path, name)
+            else:
+                reg.set(path, name, value)
+    except Exception as e:
+        code, said = 1, f"{type(e).__name__}: {e}"
+    with open(plan + ".done", "w", encoding="utf-8") as handle:
+        handle.write(f"{code}\n{said}")
+    return code
+
+
 def register_import(reg_file, run=subprocess.run):
     """(elevated) reg import into the 32-bit view; writes <reg_file>.done with the exit code."""
     result = run(["reg", "import", reg_file, "/reg:32"], capture_output=True, text=True)
@@ -1332,9 +1472,12 @@ def register_import(reg_file, run=subprocess.run):
 
 
 def main(argv):
-    """XI Forever Offline.exe --run launcher_game.py hold|recover <state file> | register <.reg file>   (run elevated)"""
+    """XI Forever Offline.exe --run launcher_game.py hold|recover <state file> | register <.reg file> |
+    polrepair <list>   (run elevated)"""
     if len(argv) == 2 and argv[0] == "register":
         return register_import(argv[1])
+    if len(argv) == 2 and argv[0] == "polrepair":
+        return pol_repair_apply(argv[1])
     if len(argv) != 2 or argv[0] not in ("hold", "recover"):
         print(main.__doc__)
         return 2

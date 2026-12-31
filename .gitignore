@@ -46,6 +46,7 @@
 !/android/server/**/
 !/android/server/**/*.java
 !/android/server/**/*.py
+!/android/server/server/ah_*_prices.json
 !/android/server/**/*.sh
 !/android/server/**/*.lua
 !/android/server/**/*.xml
@@ -134,6 +135,8 @@
 !/launcher_crystal_system.py
 # (2026-12-16) SYSTEM > Logs > Troubleshooting: one zip of the logs for the devs
 !/launcher_logbundle.py
+# (2026-12-29) what the game starts with, for that zip and launcher.log
+!/launcher_setup_report.py
 !/launcher_hd.py
 !/launcher_hd_gui.py
 # Stinkshell, the online chat room (off by default; its relay is dev/stinkshell/stinkshell_relay.py)
@@ -201,6 +204,9 @@
 !/optional_jobs_gear.py
 !/optional_jobs_gear.json
 !/optional_jobs_spells.json
+# (2026-12-29) Geomancer and Rune Fencer on the game's own job lists while their switch is on (launcher_core.optional_item_jobs)
+!/optional_item_jobs.py
+!/optional_item_jobs.json
 # (2026-11-29) Forever Whistle: the beta mount whistle's item entry (launcher_client step "Forever Whistle")
 !/forever_whistle.py
 # (2026-12-12) Pankration skill rings: their item entries (launcher_client step "Pankration skill rings")

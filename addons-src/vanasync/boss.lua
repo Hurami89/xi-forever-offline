@@ -15,7 +15,7 @@
                  falling is a gap, never a victory; the second form standing there is part 2. Being in the Throne Room,
                  or in another battlefield there, starts nothing.
     open         The fight starts the way VanaSync's battle music does (vanasync.lua, in_battle): the character is drawn
-                 on it, or it fights the party and the character is drawn (with /vanasync battle aggro: drawn or not).
+                 on it, or it fights the party (with /vanasync battle aggro off: only once the character is drawn).
                  Selecting it, walking past it or another party's fight starts nothing. It lasts while that holds.
     Death, a zone change and leaving the game end it at once. Nothing here changes the game.
 
@@ -130,7 +130,7 @@ local function open(zone, c)
     end
     over = false
     local on_it = m ~= nil and c.drawn and c.target == m.index
-    local party = m ~= nil and m.status == 1 and m.claim ~= 0 and c.ids[m.claim] == true
+    local party = m ~= nil and m.status == 1 and ((m.claim ~= 0 and c.ids[m.claim] == true) or (c.foe ~= nil and c.foe(m.index)))
     if on_it or party then
         gone_at = nil
         if not fight and (c.drawn or c.aggro) then begin(zone, 1, 1, id, c.now) end

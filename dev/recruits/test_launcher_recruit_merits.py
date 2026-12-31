@@ -451,8 +451,10 @@ check("window: closing stops its timer", Widget.cancelled and Widget.cancelled[-
 class Bodies:
     def cursor(self): return self
     def execute(self, sql, args):
-        self.query = sql, args
-    def fetchall(self): return self.rows
+        self.retired_query = "set_aside = 1" in sql
+        if not self.retired_query:
+            self.query = sql, args
+    def fetchall(self): return [] if self.retired_query else self.rows
     def close(self): pass
 
 pair = server()
@@ -515,6 +517,7 @@ for mapping in ([], [(16000001,), (16000002,)]):
 # changes jobs, and may become resolvable while the dialog is still open.
 class Roster(Bodies):
     def execute(self, sql, args):
+        super().execute(sql, args)
         if "JOIN squad_mate" in sql:
             self.rows = [(16000002, 1), (16000001, 2)]
             self.slot_query = sql, args

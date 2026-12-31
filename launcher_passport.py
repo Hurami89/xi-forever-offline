@@ -601,6 +601,12 @@ def map_server_running():
     """True when xi_map runs on this PC, or when that cannot be checked (then a login row is trusted)."""
     try:
         import launcher_core
+        if launcher_core.IS_LINUX:
+            import launcher_linux
+            # in_game may remove a character's login row. Only a complete
+            # process scan can show that the map actually stopped.
+            table = launcher_linux._proc_table(strict=True)
+            return bool(launcher_linux.pids_named("xi_map", table))
         return bool(launcher_core.is_running("xi_map"))
     except Exception:
         return True
@@ -1234,7 +1240,7 @@ def come_home(conn, data, backup_dir=None, strict=False, expected_visit=None):
         if away[2] != "away":
             conn.rollback()
             return {"name": name_row[0], "already": True, "changes": {}, "notes": [], "summary": passport["summary"]}
-        if passport["kind"] == "return" and (type(generation) is not int or generation < int(away[3])):
+        if type(generation) is not int or generation < int(away[3]):
             raise PassportError("This return predates the latest saved visit. Ask for a fresh return and keep both copies.")
         layout, squad = local_layout(cur), squad_layout(cur)
         _check_tables(passport, layout, squad, older=True)
@@ -1294,22 +1300,24 @@ def come_home(conn, data, backup_dir=None, strict=False, expected_visit=None):
         cur.close()
 
 
-def take_back(conn, charid, checkpoint=None, backup_dir=None, strict=False):
+def take_back(conn, charid, checkpoint=None, backup_dir=None, strict=False, *, expected_visit=None):
     """Ends a visit without the host. With a checkpoint (bytes) of this visit the character comes back as it was then;
     without one it is simply unlocked as it was before it left. A later return from that host is refused."""
-    if checkpoint:
-        passport = unpack(checkpoint)
+    if checkpoint is not None:
+        passport = unpack(checkpoint, OPEN_PASSPORT_BYTES if strict else MAX_PASSPORT_BYTES)
         home = passport.get("home") or {}
-        if int(home.get("charid", 0)) != int(charid):
+        if passport.get("kind") != "checkpoint" or not isinstance(home, dict) or home.get("charid") != int(charid):
             raise PassportError("That checkpoint belongs to another character.")
         return come_home(conn, checkpoint, backup_dir=backup_dir, strict=strict)
     ensure_tables(conn)
     cur = conn.cursor()
     try:
-        away = _one(cur, "SELECT accid, state FROM coop_away WHERE charid = ? FOR UPDATE", (charid,))
+        away = _one(cur, "SELECT accid, state, nonce, generation FROM coop_away WHERE charid = ? FOR UPDATE", (charid,))
         name_row = _one(cur, "SELECT charname FROM chars WHERE charid = ?", (charid,))
         if away is None or name_row is None:
             raise PassportError("That character is not away.")
+        if expected_visit is not None and (away[1] != "away" or (away[2], int(away[3])) != expected_visit):
+            raise PassportError("The visit or its latest saved copy changed. Refresh the list and check it again.")
         if away[1] == "away":
             cur.execute("UPDATE chars SET accid = ? WHERE charid = ?", (int(away[0]), charid))
             cur.execute("UPDATE coop_away SET state = 'home', updated = ? WHERE charid = ?", (_now(), charid))
@@ -1510,12 +1518,14 @@ def export_guest(conn, guest_id, final=False, versions=None, save_dir=None):
         if row[2] == "left":
             if not final:
                 raise PassportError("That visitor has already left.")
-            if row[9] and os.path.exists(row[9]):
-                with open(row[9], "rb") as handle:
-                    data = handle.read(MAX_PASSPORT_BYTES + 1)
+            if row[9]:
                 try:
+                    with open(row[9], "rb") as handle:
+                        data = handle.read(MAX_PASSPORT_BYTES + 1)
                     saved = unpack(data)
-                except PassportError:
+                except (OSError, PassportError):
+                    # A locked file must not strand an offline guest in Leaving.
+                    # The fresh export below uses a different generation and path.
                     saved = {}
                 # A short or misplaced archive otherwise traps the same visit
                 # in Leaving forever. Only replay the locked visit's exact return.

@@ -1051,7 +1051,7 @@ def _dump_database(cfg, path, reason, kit, log, run, running, versions, hooks):
     is_running = bool(running_before or running_after)
     manifest = {
         "format": MANIFEST_FORMAT, "made": time.strftime("%Y-%m-%dT%H:%M:%S"), "reason": reason,
-        "versions": versions or {}, "world_id": world, "database": cfg["db_name"], "whole_schema": True,
+        "versions": versions or _versions(cfg), "world_id": world, "database": cfg["db_name"], "whole_schema": True,
         "single_transaction": True, "servers_running": is_running, "servers_seen": [bool(running_before), bool(running_after)],
         "file": os.path.basename(path), "bytes": size,
         "sha256": digest, "tables": tables, "triggers": triggers,
@@ -1059,6 +1059,13 @@ def _dump_database(cfg, path, reason, kit, log, run, running, versions, hooks):
     }
     _write_atomic(manifest_path(path), json.dumps(manifest, indent=1).encode("utf-8"))
     return {"path": path, "manifest": manifest_path(path), "bytes": size, "sha256": digest, "summary": manifest["summary"]}
+
+
+def _versions(cfg):
+    """{'server': 'v0.5.10'}: which server version this database belongs to ({} for a self-built server)."""
+    import launcher_update
+    found = launcher_update.installed_version(cfg.get("server_dir") or "")
+    return {"server": found} if found else {}
 
 
 def _discard(path):
@@ -2165,15 +2172,18 @@ def _unstartable_evidence(cfg, kit, mariadb_dir, data, dump_path, manifest):
 
 
 def restore_world(cfg, dump_path, kit=None, confirm=None, log=print, run=subprocess.run, running=None, restart=None,
-                  operator="", hooks=None, preview=False, unstartable=False):
+                  operator="", hooks=None, preview=False, unstartable=False, other_world=False, saved_sha256=None):
     """The whole-world restore (steps: see the comment above), holding the kit's busy lock from the first check to the
     end. preview=True: S0-S4 only - the backup is read into a new folder and judged, what a restore would lose is
     returned ({'lost': {...}, 'text': ...}), and that folder is removed again; the world in use is not touched.
     unstartable=True: the recovery path for a database that does not start (never entered by PLAY or by any automatic
-    path; confirm is required). `restart` is accepted for callers of the earlier version and not used."""
+    path; confirm is required). other_world=True (2026-12-29): the player agreed that this backup is of another world
+    (see "A backup of another installation"); saved_sha256: the backup of now that was made for it, the way back.
+    `restart` is accepted for callers of the earlier version and not used."""
     try:
         with _Busy(kit or KIT_DIR, "restore"):
-            out = _restore_world(cfg, dump_path, kit, confirm, log, run, running, operator, hooks, preview, unstartable)
+            out = _restore_world(cfg, dump_path, kit, confirm, log, run, running, operator, hooks, preview, unstartable,
+                                 other_world, saved_sha256)
             if not preview:                        # (2026-12-20) a whole world again: a cut-short start-over's note goes
                 try:
                     import launcher_world_keep
@@ -2190,7 +2200,244 @@ def restore_consequences(cfg, dump_path, kit=None, log=lambda line: None, run=su
     return restore_world(cfg, dump_path, kit=kit, log=log, run=run, running=running, preview=True)
 
 
-def _restore_world(cfg, dump_path, kit, confirm, log, run, running, operator, hooks, preview, unstartable):
+# ---------------------------------------------------------------------------------------------------------------------
+# A backup of another installation (2026-12-29, Discord: "Restore a backup" after a full reinstall)
+#
+# A new installation makes a new database, and with it a new world id, so every backup from before was refused as "not
+# a backup of this world". It is accepted now when ALL of this holds; otherwise nothing is changed:
+#   * the player agreed to it after being told what it is (other_world=True; never by itself);
+#   * the world in use has no Trove items or history, so nothing of a trove is lost or doubled;
+#   * the backup is not known to be of a newer server version than the one installed;
+#   * every check of a normal restore passes (checksum, tables, triggers, Trove's records);
+#   * in the NEW folder, before anything is exchanged: the database update of the installed version succeeds (the backup
+#     may be older), it lost no character, item, mail, sale or Trove record, and this installation's logins work there.
+# The world of now is saved first (restore_backup_file), and exactly that backup is accepted again as the way back.
+# ANOTHER backup from before the reinstall is a backup of "this world" once the first one was restored: nothing is asked
+# then, but it is updated and checked in the same way (_from_before_reinstall).
+# ---------------------------------------------------------------------------------------------------------------------
+OTHER_WORLD = "other-world"                                # TroveRefusal.code: possible, but the player has to agree first
+# Tables whose number of rows an update must not change. Not here: char_vars and delivery_box, which the server's own SQL
+# adds to at an update (the reissued Forever Beta Shirt: forever_beta_shirt.sql); of those, _kept_player_rows() asks that
+# nothing that was there is gone.
+UNCHANGED_TABLES = tuple(t for t in ITEM_TABLES if t not in ("server_variables", "char_vars", "delivery_box"))
+
+
+def _is_other_world(q_live, manifest, kit, cfg):
+    here = world_id(q_live)
+    return manifest["world_id"] != here and not _started_over_from(q_live, manifest) and not _way_back(kit, cfg, here, manifest)
+
+
+def _other_restores(kit, cfg):
+    """[(when, {'from', 'to', 'saved'})] of the restores of another installation's backup done here: from the restore log,
+    and from the marker of the data folder in use (so the way back does not hang on one file)."""
+    lines = []
+    try:
+        with open(os.path.join(kit, "backups", RESTORE_LOG), encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except (OSError, ValueError):
+        pass
+    found = [_read_marker(os.path.join(cfg.get("mariadb_dir") or "", "data"))]
+    for line in lines:
+        try:
+            found.append(json.loads(line))
+        except ValueError:
+            continue
+    return [(str(f.get("at") or f.get("made") or ""), f["other_world"]) for f in found
+            if isinstance(f, dict) and isinstance(f.get("other_world"), dict)]
+
+
+def _way_back(kit, cfg, here, manifest):
+    """Is this the backup of now that was made right before another installation's world (the one in use) was put here?"""
+    return any(here and o.get("to") == here and o.get("from") == manifest.get("world_id") and o.get("saved")
+               and o["saved"] == manifest.get("sha256") for _when, o in _other_restores(kit, cfg))
+
+
+def _from_before_reinstall(kit, cfg, manifest):
+    """Is this a backup the OLD installation made of the world in use, which came here by such a restore? (made before it)"""
+    return any(o.get("to") == manifest.get("world_id") and o.get("from") != o.get("to") and str(manifest.get("made") or "") < when
+               for when, o in _other_restores(kit, cfg))
+
+
+def _require_other_world_allowed(cfg, q_live, manifest):
+    """Can a backup of another installation take the place of the world in use? Raises TroveRefusal when not."""
+    if schema_state(q_live) == "partial" or has_activity(q_live):
+        raise TroveRefusal("backup", "That backup is not a backup of this world, and this world has Trove items or history of its "
+                                     "own. A backup from another installation can only be restored into a world where Trove "
+                                     "was not used yet (a new one, or after \"Start the world over\"). Nothing was changed.")
+    _require_not_newer(cfg, manifest)
+
+
+def _require_not_newer(cfg, manifest):
+    import launcher_update
+    made, have = (manifest.get("versions") or {}).get("server"), launcher_update.installed_version(cfg.get("server_dir") or "")
+    if made and have and launcher_update.version_key(made)[:3] > launcher_update.version_key(have)[:3]:
+        raise TroveRefusal("backup", f"That backup was made with {made}, and this installation is {have}. Update first (UPDATE), "
+                                     "then restore it. Nothing was changed.")
+
+
+def _other_world_question(q_live):
+    count = _int(q_live("SELECT COUNT(*) FROM chars WHERE accid > 0 AND accid < ?", (TEST_ACCOUNT_BASE,))[0][0]) if has_table(q_live, "chars") else 0
+    return ("This backup is from another installation, for example from before a reinstall. It is not a backup of the world you "
+            "have now.\n\nRestoring it replaces your whole world of now: "
+            + (f"its {count} character(s), " if count else "") + "the squads, the auction house, everything. Your world of now is "
+            "saved to the backups folder first. The backup is checked and updated in a separate copy, and your world is only "
+            "replaced when everything in it is right.")
+
+
+def _kept_player_rows(q):
+    """Every mail in the delivery boxes and every character's Trove token, as a multiset of rows."""
+    import collections
+    columns = [r[0] for r in q("SELECT column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND "
+                               "table_name = 'delivery_box' ORDER BY ordinal_position")]
+    mail = q("SELECT " + ", ".join(f"IFNULL(HEX({_name(c)}), '~')" for c in columns) + " FROM delivery_box")
+    return collections.Counter(mail), collections.Counter(q("SELECT charid, varname, value FROM char_vars WHERE varname = '[WH]gen'"))
+
+
+def _player_row_counts(q, server):
+    """{table: rows} of the player tables an update keeps, and of the squads' (both of the server's own lists)."""
+    import launcher_update
+    have = {t for t, _engine in table_list(q)}
+    names = (set(launcher_update.player_tables(server)) | {"squad_mate", "account_vars"}) & have - {"char_vars"}
+    out = {t: _int(q(f"SELECT COUNT(*) FROM {_name(t)}")[0][0]) for t in sorted(names)}
+    # (shelved_gear.sql takes a shelved item out of the squads' lockstyles: SQUAD_LS_...; the other three names are
+    # variables that old migrations move into the character's missions and home points)
+    out["char_vars"] = _int(q("SELECT COUNT(*) FROM char_vars WHERE varname NOT LIKE 'SQUAD\\_LS\\_%' "
+                             "AND varname NOT LIKE 'HpTeleportMask%' AND varname NOT IN ('missionStatus', 'ZilartStatus')")[0][0])
+    return out
+
+
+def _update_copy(cfg, cfg2, log, run):
+    """launcher_update.update_database on the copy, with every SQL error an error: the MariaDB client goes on after one in
+    a file it was told to SOURCE, and still ends with 0."""
+    import launcher_setup
+    import launcher_update
+    server = cfg.get("server_dir") or ""
+    try:
+        files = launcher_setup.import_order(server)
+    except OSError:
+        files = []
+    if not files:
+        raise RuntimeError("the server's own SQL files were not found, so the backup cannot be brought to this version")
+
+    def strict(cmd, **kw):
+        result = run(cmd, **kw)
+        said = result.stderr if isinstance(result.stderr, str) else (result.stderr or b"").decode("utf-8", "replace")
+        found = re.search(r"(?m)^ERROR \d+.*$", said)
+        if found:
+            raise RuntimeError("the update did not go through: " + found.group(0)[:200])
+        return result
+    launcher_update.update_database(cfg2, server, log=log, run=strict)
+    # most migrations print a database error and go on: one that is still to do now, and is not in the world in use, failed
+    left = _migrations_to_do(cfg2, server)
+    left = left and [name for name in left if name not in _migrations_to_do(cfg, server)]
+    if left:
+        raise RuntimeError("the update did not go through: " + ", ".join(left[:3]))
+
+
+def _migrations_to_do(cfg, server):
+    """The server's migrations that say they still have to run on this database. Reads only."""
+    import importlib.util
+    folder = os.path.join(server, "tools", "migrations")
+    if not os.path.isdir(folder):
+        return []
+    import mariadb
+    out = []
+    db = mariadb.connect(host="127.0.0.1", port=int(cfg.get("db_port", 3306)), user=cfg["db_user"], password=cfg["db_pass"],
+                         database=cfg["db_name"])
+    try:
+        for name in sorted(n for n in os.listdir(folder) if n.endswith(".py")):
+            spec = importlib.util.spec_from_file_location("migration_" + name[:-3], os.path.join(folder, name))
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            cur = db.cursor()
+            if module.needs_to_run(cur):
+                out.append(name)
+            cur.close()
+    finally:
+        db.close()
+    return out
+
+
+def _login_to_rename(cfg, q_new, login):
+    """(id, login) of the backup's one player account when this installation's login is not in the backup; None when it
+    is, with characters (or when nobody else has any)."""
+    known = q_new("SELECT a.id, (SELECT COUNT(*) FROM chars c WHERE c.accid = a.id) FROM accounts a WHERE a.login = ?", (login,))
+    if known and _int(known[0][1]):
+        return None
+    others = [cfg.get("game_user2") or "player2", cfg.get("game_user_gm") or "gm1"]       # (the second window's, the GM's)
+    found = q_new("SELECT a.id, a.login FROM accounts a JOIN chars c ON c.accid = a.id WHERE a.id < ? AND a.login NOT IN (?, ?) "
+                  "GROUP BY a.id, a.login ORDER BY a.id", (TEST_ACCOUNT_BASE, *others))
+    if known and not found:
+        return None
+    if len(found) == 1 and not known:
+        return found[0]
+    raise TroveRefusal("login", f"This installation signs in to the game as \"{login}\", and that backup has "
+                                + ("no characters for it" if known else "no such login")
+                                + (" but others with characters: " + ", ".join(r[1] for r in found[:5]) if found else
+                                   " and no characters of a player") + ". It can only be restored into an installation that was "
+                                "set up with the login you played with. Nothing was changed.")
+
+
+def _fit_other_world(cfg, cfg2, q_live, q_new, root2, before, other, kit, log, run, hooks):
+    """In the new folder: brings a backup of another installation to the installed version and makes this installation's
+    logins work in it. Returns the new summary; what the player should know goes into other['notes']. Whatever is not
+    right raises, and the caller drops the new folder."""
+    live = cfg["db_name"]
+    login = cfg.get("game_user") or ""
+    rename = _login_to_rename(cfg, q_new, login) if login else None
+    kept, counts = _kept_player_rows(q_new), _player_row_counts(q_new, cfg.get("server_dir") or "")
+    was = _describe(root2, live)["tables"]
+    rows = {t: _int(q_new(f"SELECT COUNT(*) FROM {_name(t)}")[0][0]) for t in UNCHANGED_TABLES}
+    log("Updating the copy to this version (a few minutes)...")
+    if hooks.get("update"):
+        hooks["update"](cfg2)
+    else:
+        _update_copy(cfg, cfg2, log, run)
+    _checkpoint(hooks, "other-updated")
+    now, after = _describe(root2, live)["tables"], summary(q_new)
+    wrong = [t for t in UNCHANGED_TABLES if t not in now or (now[t]["engine"] or "").lower() != "innodb"
+             or _int(q_new(f"SELECT COUNT(*) FROM {_name(t)}")[0][0]) != rows[t]]
+    # an item or a sale: also its content, unless the update changed the table's columns
+    wrong += [t for t in ("char_inventory", "auction_house") + TABLES + OPTIONAL_TABLES + (ADMIN_TABLE,)
+              if t in was and t not in wrong and (t not in now or (now[t]["columns"] == was[t]["columns"] and now[t]["sum"] != was[t]["sum"]))]
+    if not wrong:
+        mail, tokens = _kept_player_rows(q_new)
+        same_columns = "delivery_box" in now and now["delivery_box"]["columns"] == was["delivery_box"]["columns"]
+        if (kept[0] - mail) if same_columns else sum(mail.values()) < sum(kept[0].values()):
+            wrong.append("delivery_box")
+        if tokens != kept[1]:
+            wrong.append("char_vars")
+        left = _player_row_counts(q_new, cfg.get("server_dir") or "")
+        wrong += [t for t, count in counts.items() if t in now and t not in wrong and left.get(t, 0) < count]
+    if wrong:
+        raise RuntimeError("the update changed what it must not change: " + ", ".join(wrong[:6]))
+    if before["present"] == "complete" and after != before:
+        raise RuntimeError("Trove's records are not the same after the update")
+    if after["present"] == "partial" or (before["present"] != "complete" and has_activity(q_new)):
+        raise RuntimeError("Trove's tables are not right after the update")
+    extra, broken = other_objects(q_new), _broken_tables(root2, live)
+    if extra or broken:
+        raise RuntimeError("the update left something unusable: " + ", ".join((extra + broken)[:5]))
+    if rename:                                             # (Trove knows its owner by id, login and creation time)
+        q_new("UPDATE accounts SET login = ? WHERE id = ?", (login, rename[0]))
+        if after["present"] == "complete":
+            q_new("UPDATE warehouse_account SET owner_login = ? WHERE accid = ? AND owner_login = ?", (login, *rename))
+        other["notes"].append("Your account from the backup now uses the login of this installation.")
+    # the passwords this installation signs in with (the launcher's cfg may not know yet that a GM account was just set up)
+    gm = cfg.get("game_user_gm") or "gm1"
+    for name in (login, cfg.get("game_user2") or "player2", gm):
+        found = q_live("SELECT password FROM accounts WHERE login = ?", (name,)) if name and has_table(q_live, "accounts") else None
+        if found and found[0][0]:
+            q_new("UPDATE accounts SET password = ? WHERE login = ?", (found[0][0], name))
+            if name == gm and not q_new("SELECT 1 FROM accounts WHERE login = ?", (gm,)):
+                other["notes"].append("The backup has no GM account: press Set up GM account again if you use one.")
+    if after["items"] and not setting_on(kit):
+        other["notes"].append("Your Trove items are there too: switch Trove on (RULES page) to see them.")
+    return after
+
+
+def _restore_world(cfg, dump_path, kit, confirm, log, run, running, operator, hooks, preview, unstartable, other_world=False,
+                   saved_sha256=None):
     import launcher_setup
     kit = kit or KIT_DIR
     hooks = hooks or {}
@@ -2210,6 +2457,7 @@ def _restore_world(cfg, dump_path, kit, confirm, log, run, running, operator, ho
                                      "one consistent state of the whole world. Only a backup made with the game closed can "
                                      "be restored. Nothing was changed.")
     _require_room(kit, mariadb_dir, data, manifest, hooks)
+    other = None                                           # {'from', 'to', 'saved'}: a backup of another installation
     if unstartable:
         if preview or confirm is None:
             raise TroveRefusal("check", "Replacing a database that does not start is only done on an explicit confirmation. Nothing was changed.")
@@ -2230,8 +2478,16 @@ def _restore_world(cfg, dump_path, kit, confirm, log, run, running, operator, ho
         except Exception as e:
             raise TroveRefusal("check", f"The database could not be read ({str(e)[:160]}). Nothing was changed. (If the database "
                                         "does not start at all: OPERATOR-RECOVERY.md, 'The database does not start'.)") from e
-        if not manifest.get("world_id") or (manifest["world_id"] != here and not _started_over_from(q_live, manifest)):
-            raise TroveRefusal("backup", "That backup is not a backup of this world. Nothing was changed.")
+        if not manifest.get("world_id"):
+            raise TroveRefusal("backup", "That backup does not say which world it is of. Nothing was changed.")
+        if _is_other_world(q_live, manifest, kit, cfg):
+            if not other_world:
+                raise TroveRefusal("backup", "That backup is not a backup of this world. Nothing was changed.")
+            _require_other_world_allowed(cfg, q_live, manifest)
+            other = {"from": here, "to": manifest["world_id"], "saved": saved_sha256, "notes": []}
+        elif manifest["world_id"] == here and _from_before_reinstall(kit, cfg, manifest):
+            _require_not_newer(cfg, manifest)
+            other = {"from": here, "to": here, "saved": None, "notes": []}
         if not facts.get("charset"):
             raise TroveRefusal("check", "The game database was not found. Nothing was changed.")
 
@@ -2242,7 +2498,7 @@ def _restore_world(cfg, dump_path, kit, confirm, log, run, running, operator, ho
                "live": live, "mariadb_dir": os.path.abspath(mariadb_dir), "names": _names(restore_id), "port": port, "port2": port2,
                "dump": os.path.abspath(dump_path), "dump_sha256": manifest["sha256"], "dump_made": manifest.get("made"),
                "world_id": manifest.get("world_id"), "old_epoch": live_epoch, "new_epoch": None, "operator": operator,
-               "preview": bool(preview), "unstartable": bool(unstartable)}
+               "preview": bool(preview), "unstartable": bool(unstartable), "other_world": other}
     new = os.path.join(mariadb_dir, journal["names"]["new"])
     cfg2 = _second_cfg(cfg, port2)
     _write_guard(mariadb_dir, kit, restore_id)
@@ -2318,6 +2574,9 @@ def _restore_world(cfg, dump_path, kit, confirm, log, run, running, operator, ho
         _checkpoint(hooks, "confirmed")
 
         # S5
+        if other is not None:
+            found = _fit_other_world(cfg, cfg2, q_live, q_new, root2, found, other, kit, log, run, hooks)
+            _checkpoint(hooks, "other-fitted")
         log("Checking the copy...")
         journal.update(target=_describe(root2, live), rows=_kept_rows(q_new), summary=found, present=found["present"], lost=lost,
                        new_epoch=_new_epoch(kit, [live_epoch, found.get("epoch")]))
@@ -2347,6 +2606,7 @@ def _restore_world(cfg, dump_path, kit, confirm, log, run, running, operator, ho
         world_tables = sorted(set(journal["target"]["tables"]) | ({ADMIN_TABLE} if journal["present"] == "complete" else set()))
         _write_atomic(os.path.join(new, MARKER), json.dumps({"id": restore_id, "dump_sha256": manifest["sha256"],
                                                              "new_epoch": journal["new_epoch"], "made": journal["started"],
+                                                             "other_world": journal.get("other_world"),
                                                              "xitrove": journal["present"], "tables": world_tables}).encode("utf-8"))
         _checkpoint(hooks, "marker-written")
         process = _start_server(cfg, journal, new, port2, log)
@@ -2496,7 +2756,8 @@ def _finish(cfg, kit, journal, log, run, hooks):
                                               "dump_sha256": journal["dump_sha256"], "dump_made": journal.get("dump_made"),
                                               "previous": journal["names"]["before"], "lost": journal.get("lost"),
                                               "old_epoch": journal.get("old_epoch"), "new_epoch": new_epoch,
-                                              "unstartable": bool(journal.get("unstartable")), "operator": journal.get("operator", "")}))
+                                              "unstartable": bool(journal.get("unstartable")),
+                                              "other_world": journal.get("other_world"), "operator": journal.get("operator", "")}))
     _checkpoint(hooks, "logged")
     _remove_journal(kit)
     _checkpoint(hooks, "journal-removed")
@@ -2504,7 +2765,8 @@ def _finish(cfg, kit, journal, log, run, hooks):
     log("The world was restored. The database as it was before is kept in the folder " + journal["names"]["before"]
         + " until you remove it (python launcher_trove.py discard-previous).")
     return {"restored": True, "outcome": "restored", "made": journal.get("dump_made"), "lost": journal.get("lost"),
-            "previous": journal["names"]["before"], "epoch": journal["new_epoch"]}
+            "previous": journal["names"]["before"], "epoch": journal["new_epoch"],
+            "notes": (journal.get("other_world") or {}).get("notes") or []}
 
 
 def _abandon(cfg, kit, journal, log, run):
@@ -2849,7 +3111,7 @@ def restore_dump(cfg, dump_path, kit=None, confirm=None, log=print, run=subproce
     return bool(legacy(cfg, dump_path)) if legacy is not None else False
 
 
-def restore_backup_file(cfg, dump_path, kit=None, backup_first=True, log=print, run=subprocess.run):
+def restore_backup_file(cfg, dump_path, kit=None, backup_first=True, log=print, run=subprocess.run, other_world=False):
     """(2026-12-19) The launcher's "Restore a backup..." (CHARACTERS page, Whole database), after the player picked a
     backup file and said Restore. All under one hold of the busy lock, so PLAY and the other backups and restores wait:
       1. backup_first: the world as it is now, backups\\db-before-restore-<time>.sql (never deleted here);
@@ -2857,24 +3119,44 @@ def restore_backup_file(cfg, dump_path, kit=None, backup_first=True, log=print, 
       3. restore_world, the player's Restore being the confirmation;
       4. the folder of before this restore kept is removed too: the player's backup is the way back, so such
          folders never pile up (if that removal is refused, the restore still counts; 'kept' says why).
+    (2026-12-29) A backup of another installation: TroveRefusal with the code OTHER_WORLD and the question to ask, before
+    anything is done; the same call with other_world=True restores it, and the world of now is then always saved first.
     Returns {'out', 'saved', 'kept'}. Raises TroveRefusal (restore_world's own words) or RuntimeError (the backup)."""
     kit = kit or KIT_DIR
     try:
         with _Busy(kit, "restore"):
-            saved = None
-            read_manifest(dump_path)               # (review) the picked backup is complete, before anything is removed
+            saved = saved_sha256 = None
+            manifest = read_manifest(dump_path)    # (review) the picked backup is complete, before anything is removed
+            if manifest.get("world_id"):
+                try:
+                    q_live = cli_runner(cfg, run=run)
+                    foreign = _is_other_world(q_live, manifest, kit, cfg)
+                    if foreign:
+                        if not _tested_system():       # (said before the question, not after a yes and a long backup)
+                            raise _unsupported("A whole-world restore is only done on Windows so far; it has not been tested on this system.")
+                        _require_other_world_allowed(cfg, q_live, manifest)
+                        if not other_world:
+                            raise TroveRefusal(OTHER_WORLD, _other_world_question(q_live))
+                        backup_first = True
+                except TroveRefusal:
+                    raise
+                except Exception as e:
+                    raise TroveRefusal("check", f"The database could not be read ({str(e)[:160]}). Nothing was changed.") from e
             if backup_first:
                 saved = os.path.join(kit, "backups", "db-before-restore-" + time.strftime("%Y%m%d-%H%M%S") + ".sql")
                 log("Saving your world as it is now first...")
                 dump_database(cfg, saved, reason="before-restore", kit=kit, log=log, run=run)
                 # (review) a game server seen during the backup makes it one the restore will never take: stop here
-                if read_manifest(saved).get("servers_running") is not False:
+                made = read_manifest(saved)
+                saved_sha256 = made.get("sha256")
+                if made.get("servers_running") is not False:
                     raise TroveRefusal("running", "A game server was running while your world was being saved, so that "
                                        f"backup ({os.path.basename(saved)}) cannot be restored later. Close the game and "
                                        "try again. Your world was not changed.")
             for name in [n for n in _restore_folders(cfg.get("mariadb_dir") or "") if n.startswith(OLD_PREFIX)]:
                 discard_previous(cfg, name, kit=kit, log=log, run=run)
-            out = restore_world(cfg, dump_path, kit=kit, confirm=lambda info: True, log=log, run=run)
+            out = restore_world(cfg, dump_path, kit=kit, confirm=lambda info: True, log=log, run=run,
+                                other_world=other_world, saved_sha256=saved_sha256)
             kept = None
             try:
                 discard_previous(cfg, out["previous"], kit=kit, log=log, run=run)

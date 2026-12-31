@@ -211,7 +211,7 @@ function X.hovered() return true end
 function X.visibleRows(n) return 1, n, 0, 0 end
 function X.rowSpace() end
 
-local names = { 'X.pupOffered', 'X.pupLabel', 'X.pupNote', 'X.pupAsk', 'X.pupChange', 'X.pupLine', 'X.pupCount', 'X.pupState', 'X.pupRows',
+local names = { 'X.stockSets', 'X.pupOffered', 'X.pupLabel', 'X.pupNote', 'X.pupAsk', 'X.pupChange', 'X.pupLine', 'X.pupCount', 'X.pupState', 'X.pupRows',
     'X.pupKeptRows', 'X.pupStateText', 'X.pupWhy', 'X.pupManChange', 'X.pupName', 'X.pupTip', 'X.pupIcon', 'X.pupCell', 'X.pupBar',
     'X.pupPartPick', 'X.pupPicker', 'X.pupView' }
 local code = {}
@@ -245,7 +245,8 @@ end
 local sheet = { hdr = { name = 'Ayame', job = 'PUP' } }
 
 section('the version, and where the view is offered')
-check(src:find("addon.version = '1.53';", 1, true) ~= nil, 'servermenu says 1.53')
+local major, minor = src:match("addon%.version = '(%d+)%.(%d+)")
+check(major and (tonumber(major) > 1 or (major == '1' and tonumber(minor) >= 53)), 'Automaton is offered since 1.53')
 check(X.pupOffered(sheet) == true, 'a Puppetmaster on a server that says "puppet": offered')
 check(X.pupOffered({ hdr = { name = 'Bob', job = 'WAR' } }) == false, 'a Warrior: not offered')
 check(X.pupOffered({ hdr = { name = 'Ayame', job = 'pup' } }) == true, 'the job in small letters too')
@@ -260,7 +261,7 @@ check(src:find("if pupTab then\n            imgui.SameLine(0, X.sv(4));\n       
 check(src:find("elseif view == 'pup' then\n            X.pupView(S.sheetSlot, d);", 1, true) ~= nil, 'and shows X.pupView')
 check(src:find("local pupAt = text:find('squadpup:', 1, true);", 1, true) ~= nil and src:find("e.blocked = true;\n        X.pupLine(text:sub(pupAt + 9));", 1, true) ~= nil,
     'squadpup: lines are read and kept out of the chat log')
-check(src:find("if tab == 'stats' or tab == 'gear' or tab == 'pup' then S.sheetTab = tab; end", 1, true) ~= nil, 'openSheet takes the view by name')
+check(src:find("tab == 'pup'[^\n]*then S%.sheetTab = tab; end") ~= nil, 'openSheet takes the view by name')
 
 section('opening the view asks the server once')
 check(view(2, sheet), 'drawn without an answer')
@@ -476,6 +477,25 @@ X.pupLine('part|broken')
 X.pupLine('nonsense')
 X.pupLine('end')
 check(X.pup.data == before, 'a broken answer: the one in hand stays')
+
+section('one Fire left with era costs')
+feed([[
+squadpup:slot|2
+squadpup:hdr|Ayame|50|harlequin|harlequin|1|-|0|melee|0|0|1|0|10|1
+squadpup:cap|4,0,0,0,0,0,0,0|5,5,5,5,5,5,3,3
+squadpup:att|1|8452
+squadpup:att|2|8449
+squadpup:part|8452|tension_spring_ii|1|3|2241|1
+squadpup:part|8449|strobe|1|1|2238|1
+squadpup:part|8451|inhibitor|1|1|2240|1
+squadpup:part|8459|inhibitor_ii|1|2|9065|1
+squadpup:end
+]])
+local era = X.pup.data
+check(era.parts[8452].cost == 3, 'uses the Spring II cost sent by the server')
+check(X.pupState(era, era.parts[8451]) == 'fits', 'Inhibitor takes the last Fire')
+check(X.pupState(era, era.parts[8459]) == 'cap', 'Inhibitor II needs two Fire')
+check(X.pupTip(8451, era.parts[8451]):find('Fire capacity: 1', 1, true), 'Inhibitor tooltip says one Fire')
 
 io.write(string.format('\n%d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

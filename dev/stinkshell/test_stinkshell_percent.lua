@@ -161,7 +161,8 @@ do
     for _ in src:gmatch('imgui%.BulletText%(') do direct = direct + 1 end
     check(direct == 0, 'no text handed straight to a formatting call: ' .. direct .. ' found')
     check(src:find("pcall(wrap and imgui.TextWrapped or imgui.Text, plain(text))", 1, true) ~= nil, 'the formatting calls take plain(text) only')
-    check(src:find("addon.version = '3.2'", 1, true) ~= nil, 'version 3.2')
+    local major, minor = src:match("addon%.version%s*=%s*'(%d+)%.(%d+)'")
+    check(major and (tonumber(major) > 3 or (major == '3' and tonumber(minor) >= 2)), 'version 3.2 or later')
 end
 
 print(('%d passed, %d failed'):format(pass, fail))

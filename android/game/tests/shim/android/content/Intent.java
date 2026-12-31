@@ -14,6 +14,23 @@ public class Intent {
     public String targetName;       // a page named, not referred to (setClassName)
     public int flags;
     public Uri data;
+    public int request;
+    public String type;
+    public static final String ACTION_OPEN_DOCUMENT = "android.intent.action.OPEN_DOCUMENT";
+    public static final String CATEGORY_OPENABLE = "android.intent.category.OPENABLE";
+
+    public Intent addCategory(String category) {
+        return this;
+    }
+
+    public Intent setType(String type) {
+        this.type = type;
+        return this;
+    }
+
+    public Uri getData() {
+        return data;
+    }
     public final Map<String, Object> extras = new HashMap<>();
 
     public Intent() {

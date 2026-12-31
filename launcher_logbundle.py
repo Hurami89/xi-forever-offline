@@ -11,8 +11,11 @@ One button makes one zip a player can drop into Discord when a dev asks for thei
   ashita\crash\*.dmp             the newest crash dump anywhere in the Ashita folder, when there is one
   vanacore\logs\...              VanaCore's own newest logs, for a player who runs the game through it (a login in them is
                                  blanked). Never the rest of its folder: vanacore.ini holds the password
+  hardcore\...                   hardcore.json, hardcore_pending.lua and hardcore_world.lua: which characters wait to become
+                                 Hardcore, Randomized or Era, and what the server was told about this session
   about.txt                      when the bundle was made, the version, Windows, the client, whose game, shaders and
                                  DLSS 5 on or off, and what was cut short
+  setup.txt                      the add-ons, plugins, HD packs, shaders and mods, on and off (launcher_setup_report)
 (2026-12-16, the user) no rates.json: the devs ask for it when they need it. Never config.json (the database password). The files go in as they are.
 The zip goes to <kit>\reports (the newest few are kept) and that folder opens with it selected.
 (2026-12-18, tealeah's 200 MB bundle) World Monitor keeps its caches in logs (map pictures, item icons, update backups):
@@ -152,9 +155,9 @@ def vanacore_folder(kit, cfg, logs_dir=None):
 
 
 def make_bundle(kit, server_dir, logs_dir=None, out_dir=None, now=None, ashita_dir=None, mariadb_dir=None,
-                vanacore_dir=None, setup=None):
+                vanacore_dir=None, setup=None, game_dir=None, boot_name=None):
     """Makes the zip. Returns (path of the zip, [lines for about.txt]). vanacore_dir: see vanacore_folder; without it
-    the bundle is an Ashita player's. setup: setup_lines(), for about.txt."""
+    the bundle is an Ashita player's. setup: setup_lines(), for about.txt. game_dir, boot_name: for setup.txt."""
     logs_dir = logs_dir or os.path.join(kit, "logs")
     out_dir = out_dir or reports_dir(kit)
     now = time.localtime() if now is None else now
@@ -189,7 +192,9 @@ def make_bundle(kit, server_dir, logs_dir=None, out_dir=None, now=None, ashita_d
 
     partial = path + ".part"
     with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as archive:
-        database_notes = add_database_log(archive, add, mariadb_dir)      # (small, so first: it always fits)
+        setup_notes = add_setup(archive, add, kit, ashita_dir, game_dir, boot_name, server_dir)     # (small, so first: they always fit)
+        add_hardcore(archive, add, kit, server_dir)
+        database_notes = add_database_log(archive, add, mariadb_dir)
         # Keep the main-thread stack even if the map log or a binary dump fills the remaining room.
         crash = newest_crash(server_dir)
         crash_notes = [] if crash else ["crash: none in server\\dmp"]
@@ -240,7 +245,7 @@ def make_bundle(kit, server_dir, logs_dir=None, out_dir=None, now=None, ashita_d
                 log_notes.append(f"logs/{rel}: only its last {FILE_TAIL // (1024 * 1024)} MB")
         notes.append(f"logs folder: {count} file(s)"
                      + (f", {skipped} cache or private file(s) left out" if skipped else ""))
-        notes += log_notes + database_notes + server_notes + crash_notes + client_notes + ashita_notes
+        notes += setup_notes + log_notes + database_notes + server_notes + crash_notes + client_notes + ashita_notes
         if full_up:
             notes.append(f"left out to keep the zip under {ZIP_LIMIT // (1024 * 1024)} MB: " + ", ".join(full_up))
 
@@ -313,6 +318,29 @@ def setup_lines(kit, cfg):
             "Shaders: " + (", ".join(core.shaders_on(kit)) or "off"),
             "DLSS 5: " + ("not installed" if dlss5 is None else "on" if dlss5 else "installed, off"),
             *_ashita_settings(cfg)]
+
+
+def add_setup(archive, add, kit, ashita_dir, game_dir, boot_name, server_dir):
+    """setup.txt: everything the game is set to start with. Returns its line for about.txt. A report that can't be made
+    never costs the player the rest of the bundle."""
+    try:
+        import launcher_setup_report
+        data = launcher_setup_report.text(kit, ashita_dir, game_dir, boot_name, server_dir).encode("utf-8", "replace")
+    except Exception as e:
+        return [f"setup: setup.txt could not be made ({e.__class__.__name__})"]
+    return ["setup: setup.txt"] if add(archive, "setup.txt", data) else []
+
+
+def add_hardcore(archive, add, kit, server_dir):
+    """(2026-12-30, Dexee: a Normal character that came out as Era+) the waiting list and the server's copy of it."""
+    lua = os.path.join(server_dir, "modules", "custom", "lua")
+    for path in (os.path.join(kit, "hardcore.json"), os.path.join(lua, "hardcore_pending.lua"),
+                 os.path.join(lua, "hardcore_world.lua")):
+        try:
+            data, _cut = tail(path, DB_TAIL)
+        except OSError:
+            continue
+        add(archive, "hardcore/" + os.path.basename(path), data)
 
 
 def add_database_log(archive, add, mariadb_dir):

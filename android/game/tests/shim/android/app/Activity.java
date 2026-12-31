@@ -34,6 +34,10 @@ public class Activity extends Context {
     /* what a page posted to the main thread from another one */
     public static final LinkedBlockingQueue<Runnable> posted = new LinkedBlockingQueue<>();
     public static Thread main;
+    public static final int RESULT_OK = -1, RESULT_CANCELED = 0;
+    /* the files a picker can hand over, by their uri: a name and the bytes */
+    public static final Map<String, Object[]> documents = new HashMap<>();
+    public final List<Intent> picked = new ArrayList<>();
 
     /* what this page did */
     public final List<Intent> started = new ArrayList<>();
@@ -111,6 +115,18 @@ public class Activity extends Context {
 
     public void requestPermissions(String[] permissions, int request) {
         permissionRequests.add(permissions);
+    }
+
+    public void startActivityForResult(Intent intent, int request) {
+        intent.request = request;
+        picked.add(intent);
+    }
+
+    protected void onActivityResult(int request, int result, Intent data) {
+    }
+
+    public android.content.ContentResolver getContentResolver() {
+        return new android.content.ContentResolver();
     }
 
     public void startActivity(Intent intent) {

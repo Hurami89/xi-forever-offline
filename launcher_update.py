@@ -20,6 +20,7 @@ import sys
 import time
 import zipfile
 import zlib
+from contextlib import contextmanager
 
 KIT_REPO = "Hurami89/xi-forever-offline"
 SERVER_REPO = "Hurami89/xi-forever-offline-server"
@@ -36,12 +37,13 @@ if IS_MAC:
     KIT_ASSET, SERVER_ASSET = launcher_macos.KIT, launcher_macos.SERVER
 
 # from the server's tools/dbtool.py (player_data); read again from the server folder when it is there
-PLAYER_DATA = ("account_ip_record accounts accounts_banned accounts_files accounts_friends accounts_messages accounts_profile "
+PLAYER_DATA = ("account_ip_record accounts accounts_banned accounts_files accounts_friends accounts_messages accounts_pol accounts_profile "
                "accounts_totp auction_house_items auction_house audit_bazaar audit_chat audit_craft audit_dbox audit_gm audit_trade audit_vendor "
                "char_blacklist char_chocobos char_effects char_equip char_equip_saved char_exp char_fishing_contest_history char_flags "
                "char_history char_inventory char_jobs char_job_points char_look char_merit char_monstrosity char_pet char_points "
                "char_profile char_skills char_spells char_stats char_storage char_style char_unlocks char_vars char_world_passes chars "
-               "chocobo_race_quills chocobo_race_results conquest_system delivery_box fishing_contest fishing_contest_entries help_desk "
+               "chars_pol chocobo_race_quills chocobo_race_results conflict_entries conflict_instances conquest_system delivery_box "
+               "fishing_contest fishing_contest_entries help_desk "
                "ip_exceptions linkshell_concierge linkshells server_variables unity_system").split()
 
 
@@ -325,7 +327,28 @@ def drop_whole_downloads(kit, kind, log=print):
     return freed
 
 
-def _unpack_tar(tar_path, dest, keep=(), log=print):
+@contextmanager
+def _defer_version():
+    """An interrupted update must remain available in Update, including after a failed migration.
+    Keep the release's exact VERSION.txt beside the installed one until all required work succeeds."""
+    pending = []
+    try:
+        yield pending
+        if pending:
+            target = pending[0]
+            if IS_WINDOWS:
+                _into_place(target + ".part", target)
+            else:
+                os.replace(target + ".part", target)
+    finally:
+        if pending:
+            try:
+                os.remove(pending[0] + ".part")
+            except OSError:
+                pass
+
+
+def _unpack_tar(tar_path, dest, keep=(), log=print, pending=None):
     """Linux: the .tar.gz's single top folder over dest. Each file is written beside its target and renamed into place,
     so even the running launcher can be replaced; programs keep their run permission."""
     import tarfile
@@ -347,7 +370,10 @@ def _unpack_tar(tar_path, dest, keep=(), log=print):
             with archive.extractfile(member) as src, open(target + ".part", "wb") as out:
                 shutil.copyfileobj(src, out)
             os.chmod(target + ".part", 0o755 if member.mode & 0o111 else 0o644)
-            os.replace(target + ".part", target)
+            if rest == "VERSION.txt" and pending is not None:
+                pending.append(target)
+            else:
+                os.replace(target + ".part", target)
             count += 1
     log(f"{count} files updated.")
     return count
@@ -404,14 +430,32 @@ def _running_aside(target, running_exe):
             except OSError:               # still running (an old launcher or one of its helpers): move it aside
                 os.replace(old, target[:-4] + f".old-{int(time.time())}.exe")
         os.replace(target, old)
+        return old
 
 
-def _unpack(zip_path, dest, keep=(), log=print, running_exe=None):
+def _place_ready(rest, target, running_exe, pending):
+    """Move a running Windows launcher only after its replacement has been fully written and checked."""
+    if rest == "VERSION.txt" and pending is not None:
+        pending.append(target)
+        return True
+    old = _running_aside(target, running_exe)
+    try:
+        return _into_place(target + ".part", target)
+    except BaseException:
+        if old and not os.path.exists(target):
+            try:
+                os.replace(old, target)
+            except OSError as problem:
+                raise RuntimeError(f"Could not restore the launcher. Your previous copy is at {old}.") from problem
+        raise
+
+
+def _unpack(zip_path, dest, keep=(), log=print, running_exe=None, pending=None):
     """Unpacks the zip's single top folder over dest. A file in keep is never replaced. The running exe is renamed
     out of the way first (Windows lets a running program be renamed, not replaced). A file that already is what the
     zip holds is left alone, so a file some program has open only matters when it really changed."""
     if not zip_path.lower().endswith(".zip"):
-        return _unpack_tar(zip_path, dest, keep=keep, log=log)
+        return _unpack_tar(zip_path, dest, keep=keep, log=log, pending=pending)
     count, same, held = 0, 0, []
     with zipfile.ZipFile(zip_path) as archive:
         for info in archive.infolist():
@@ -427,11 +471,10 @@ def _unpack(zip_path, dest, keep=(), log=print, running_exe=None):
             if _same(target, info):
                 same += 1
                 continue
-            _running_aside(target, running_exe)
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with archive.open(info) as src, open(target + ".part", "wb") as out:
                 shutil.copyfileobj(src, out)
-            if _into_place(target + ".part", target):
+            if _place_ready(rest, target, running_exe, pending):
                 count += 1
             else:
                 held.append(rest)
@@ -599,7 +642,7 @@ class _Staged:
     def __init__(self, folder, files, names, same):
         self.folder, self.files, self.names, self.same = folder, files, names, same
 
-    def place(self, dest, log=print, running_exe=None):
+    def place(self, dest, log=print, running_exe=None, pending=None):
         """Puts the files into dest the way _unpack does (a song being played is left for the next update)."""
         count, held = 0, []
         try:
@@ -610,10 +653,7 @@ class _Staged:
                     os.replace(staged, target + ".part")   # the same drive: no second copy on disk
                 except OSError:
                     shutil.copyfile(staged, target + ".part")
-                # (review) only once the new file stands beside its place: a virus scanner that took the staged launcher
-                # away must not leave the player without one
-                _running_aside(target, running_exe)
-                if _into_place(target + ".part", target):
+                if _place_ready(rest, target, running_exe, pending):
                     count += 1
                 else:
                     held.append(rest)
@@ -930,12 +970,13 @@ def update_kit(kit, release, fetch, log=print, progress=None):
     options = {"progress": progress} if progress is not None else {}
     running = sys.executable if getattr(sys, "frozen", False) else None
     staged = _stage_changed(release, KIT_ASSET, kit, kit, fetch, log=log, **options)
-    if staged is not None:                        # (2026-12-19) only the files that changed
-        staged.place(kit, log=log, running_exe=running)
-        drop_whole_downloads(kit, "launcher", log=log)
-        return True
-    path = _download(release, KIT_ASSET, kit, fetch, log, "launcher", **options)
-    _unpack(path, kit, log=log, running_exe=running)
+    with _defer_version() as pending:
+        if staged is not None:                        # (2026-12-19) only the files that changed
+            staged.place(kit, log=log, running_exe=running, pending=pending)
+            drop_whole_downloads(kit, "launcher", log=log)
+        else:
+            path = _download(release, KIT_ASSET, kit, fetch, log, "launcher", **options)
+            _unpack(path, kit, log=log, running_exe=running, pending=pending)
     return True
 
 
@@ -975,7 +1016,10 @@ def update_database(cfg, server_dir, log=print, run=None, connect=None):
     run = run or subprocess.run
     mdb, port, pw = cfg["mariadb_dir"], int(cfg.get("db_port", 3306)), cfg["db_pass"]
     existing = set(setup.sql(mdb, port, cfg["db_user"], pw, "SHOW TABLES", database=cfg["db_name"], run=run).split())
-    protected = {t + ".sql" for t in player_tables(server_dir) if t in existing}
+    # A partial or older dbtool.py must not let a known player table's DROP TABLE run.
+    # Still create missing tables and honour new names added by the installed server.
+    players = set(PLAYER_DATA).union(player_tables(server_dir))
+    protected = {t + ".sql" for t in players & existing}
     files = [f for f in setup.import_order(server_dir)
              if not (os.path.dirname(f) == os.path.join(server_dir, "sql") and os.path.basename(f) in protected)]
     log(f"Database: importing {len(files)} files (your {len(protected)} player tables are kept)...")
@@ -1020,18 +1064,19 @@ def update_server(kit, cfg, release, fetch, log=print, run=None, connect=None, p
         if staged is not None:
             staged.discard()
         raise
-    if staged is not None:                        # (2026-12-19) only the files that changed
-        staged.place(server, log=log)
-        drop_whole_downloads(kit, "server", log=log)
-        names = staged.names
-    else:
-        _unpack(path, server, keep=keep, log=log)
-        names = None
-    try:                                   # (2026-11-30) files the new release no longer has (see STALE_SERVER_FILES)
-        remove_stale(server, log=log, release_names=names if names is not None else _archive_names(path))
-    except Exception as problem:
-        log(f"Could not check for old server files ({problem}).")
-    update_database(cfg, server, log=log, run=run, connect=connect)
+    with _defer_version() as pending:
+        if staged is not None:                        # (2026-12-19) only the files that changed
+            staged.place(server, log=log, pending=pending)
+            drop_whole_downloads(kit, "server", log=log)
+            names = staged.names
+        else:
+            _unpack(path, server, keep=keep, log=log, pending=pending)
+            names = None
+        try:                                   # (2026-11-30) files the new release no longer has (see STALE_SERVER_FILES)
+            remove_stale(server, log=log, release_names=names if names is not None else _archive_names(path))
+        except Exception as problem:
+            log(f"Could not check for old server files ({problem}).")
+        update_database(cfg, server, log=log, run=run, connect=connect)
     log(f"Server updated to {release.get('tag_name')}. Your database from before is in {dump}.")
     try:
         prune_db_backups(kit, keep=3, log=log)

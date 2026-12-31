@@ -236,6 +236,11 @@ do
     local mp = M.SUBJECT_OF.HAS_MP_MPP_LT
     check(mp and mp.subj.key == 'MP' and M.SUBJECT_OF.HAS_MP.subj.key == 'MP' and M.SUBJECT_OF.MPP_LT.subj.key == 'MP',
         'MP, MP only if it has MP, and Uses MP are one type (the same five conditions)')
+    local has = M.SUBJECT_OF.HAS_MP
+    check(has.subj.ops[has.op][1] == 'maximum MP above 0' and M.COND_LABELS.HAS_MP[1] == 'Maximum MP above 0'
+        and M.COND_SHORT.HAS_MP == 'Max MP > 0', 'MP checks name the maximum, not the job or current MP')
+    check(M.SUBJECT_HELP.MP:find('merits', 1, true) and M.SUBJECT_HELP.MP:find('Party role', 1, true),
+        'Refresh help explains MP from merits and the role filter')
     local r1 = { on = true, target = 'CASTER', cond = 'HAS_MP_MPP_LT', arg = '50', kind = 'spell', name = 'REFRESH' }
     check(G.decodeRule(M.encode_rule(r1), 1) and problems(G.decodeRule(M.encode_rule(r1), 1)) == '', 'a saved "MP (mages)" rule travels unchanged')
     check(M.SUBJECT_NAMES.SELF == 'This mate' and M.target_label('TRIGGER_SELF_ACTION_TARGET') == 'Enemy, checked on this mate (old)'

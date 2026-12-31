@@ -199,6 +199,8 @@ return function(gfx, ART, ASSETS)
     local function mobArt(mob, scene)
         local own = tostring(mob.name or ''):gsub('[^A-Za-z0-9]', '_');
         if scene == 'ssg' and own == 'Robber_Crab' and ART.named.Robber_Crab_SSG then own = 'Robber_Crab_SSG'; end
+        -- Wingrats are a flock of bats. Their namesake sheet shows a rabbit.
+        if scene == 'garlaige' and own == 'Wingrats' then own = 'Citadel_Bats'; end
         if ART.named[own] then
             return file('mt', own), ART.mobt, MOBT_SCALE;
         end

@@ -685,7 +685,8 @@ class CardScreen(tk.Toplevel):
         def chose(v):
             self.choice["plus"] = bool(v)
             self.go_window()
-        self.step("ERA OR ERA+?", "Both can party with Era, Era+ and bot players. Both can also trade with Randomized players.",
+        self.step("ERA OR ERA+?", "Both can party with Era, Era+ and bot players. Both can also trade with Randomized players.\n"
+                  "This choice is permanent: an Era or Era+ character can never become a Normal one.",
                   PLUS_CHOICES, chose)
 
     def step_perma(self):
@@ -812,8 +813,9 @@ class CardScreen(tk.Toplevel):
                 _restart_with(self.app, None, name, mode, f"Make {name} on the character screen: it becomes "
                               f"{hc.MODES[mode]} the first time it logs in.", perma=plus)
             else:
-                messagebox.showinfo("New character", f"{name} is saved: it becomes {hc.MODES[mode]} at its first log in, "
-                                    "whenever you make it on the character screen.", parent=self)
+                messagebox.showinfo("New character", f"{name} is saved, but don't make it in this session: it would "
+                                    f"be a character of this session's kind. Press STOP first, then make {name} here again "
+                                    f"as {hc.MODES[mode]}.", parent=self)
             return
         if second:
             self.start_second_screen(mode)
@@ -934,7 +936,7 @@ class CardScreen(tk.Toplevel):
                 return
             try:
                 import launcher_hardcore as hc
-                hc.forget_pending(cc.HERE, [gone])
+                hc.forget_pending(cc.HERE, [gone], cfg.get("server_dir"))
             except Exception:
                 pass
             try:

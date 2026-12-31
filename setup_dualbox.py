@@ -166,11 +166,18 @@ def hash_password(password, like_hash):
     return "$2y$" + hashed[4:] if marker == "$2y$" else hashed
 
 
-def ensure_account(conn, source_login, new_login, new_password, hasher=hash_password):
-    """Copies the first account's row (so every column is valid), with a new id, login and password."""
+def ensure_account(conn, source_login, new_login, new_password, hasher=hash_password, new_login_made=False):
+    """Copies the first account's row (so every column is valid), with a new id, login and password.
+    new_login_made (2026-12-29): the password was made just now, so an account that is there already (a world restored
+    from before a reinstall) gets it too; without that its window could not log in."""
     cur = conn.cursor()
-    cur.execute("SELECT id FROM accounts WHERE login = ?", (new_login,))
+    cur.execute("SELECT id, password FROM accounts WHERE login = ?", (new_login,))
     existing = cur.fetchone()
+    if existing and new_login_made:
+        cur.execute("UPDATE accounts SET password = ? WHERE id = ?", (hasher(new_password, existing[1]), existing[0]))
+        conn.commit()
+        cur.close()
+        return f"account '{new_login}' already exists (id {existing[0]}): it has this installation's password now"
     if existing:
         cur.close()
         return f"account '{new_login}' already exists (id {existing[0]})"
@@ -314,7 +321,8 @@ def setup(cfg, install_plugin=False, connect_fn=connect, fetch=git_clone_or_pull
     say("4. The second account")
     try:
         conn = connect_fn(cfg)
-        say("   " + ensure_account(conn, cfg.get("game_user", "player1"), user2, pass2, hasher))
+        say("   " + ensure_account(conn, cfg.get("game_user", "player1"), user2, pass2, hasher,
+                                    new_login_made="game_user2" not in cfg and "game_pass2" not in cfg))
         conn.close()
     except Exception as e:
         problems += 1

@@ -34,18 +34,23 @@
       threat   a monster that is fighting (its status is 1, engaged) and claimed by the character or anyone in the
                party or alliance (its claim id is one of their server ids). Monsters someone else claimed, and fights
                nearby that are nobody's in the party, do not count.
-      battle   starts when the character is engaged (status 1) AND there is a threat, whichever comes first; a party
-               pull while the character is already engaged starts it at once. Once on, it stays on while any threat
-               remains, also after the character disengages (party combat goes on), and ends EXIT seconds after the
-               last threat (no flicker between two monsters; a target swap changes nothing). Death, zoning and logging
-               out end it at once.
-      /vanasync battle aggro   also start battle music when a monster fights the character or the party before the
-               character draws (closer to the game's own music, which starts on aggro too; not yet checked in game,
-               so off by default). /vanasync battle exit <seconds> sets EXIT (0 to 5, default 1).
+      battle   (0.9.0, NOX's battle trigger report) starts with the first proof of a fight: the character is engaged with
+               a living monster (the server said so; a target, or an attack only asked for, is no proof), or an action
+               packet shows the character, the party or alliance, or a pet of theirs doing something hostile to a monster
+               (hit, shot, spell, ability) or a monster doing so to them. It does not wait for the first hit after
+               drawing. Once on, it stays on while any threat remains, also after the character disengages (party
+               combat goes on), and ends EXIT seconds after the last threat (no flicker between two monsters; a target
+               swap changes nothing). Death, zoning and logging out end it at once.
+      /vanasync battle aggro   off: only drawing on a monster starts battle music (hostile actions around you do not).
+               /vanasync battle exit <seconds> sets EXIT (0 to 5, default 1). /vanasync battle says what started the
+               last fight; with /vanasync debug on, every start is written with its time and reason.
     A change of battle is sent at once (not at the next snapshot), and when the player says VanaSync would replace this
     fight's music ("battle": true in its replies) the game's own battle music is quieted the moment the fight starts,
     so its intro does not play first; if VanaSync does not take over within PREMUTE seconds, the music comes back.
 
+    (0.9.0, 2026-12-30, NOX's reports from J's playtest) what starts battle music, see "battle" above; a snapshot says
+    when this game's window is in front, so with two games on one PC the player follows that one; the icon can have a
+    mini player beside it (hud.lua, off unless chosen in the player).
     (0.8.1, 2026-12-27) a boss victory is told for one second at least (the player's Boss Victory Fanfare), and the
     skull is Boss Chronicles' own mark.
     (0.8.0, 2026-12-27, J-NULL and NØX's Boss Chronicles pilot) boss.lua says which registered boss fight this is (the
@@ -59,7 +64,7 @@
 
 addon.name    = 'vanasync'
 addon.author  = 'XI: Forever Offline (VanaSync by JØ × NOX)'
-addon.version = '0.8.1'
+addon.version = '0.9.0'
 addon.desc    = 'Plays VanaSync battle music and hands the game music back when it stops.'
 addon.link    = 'https://xiforever.com'
 
@@ -93,7 +98,7 @@ local REPEAT, BURST, BURST_EVERY, GIVE_BACK_FOR = 1.0, 2.0, 0.25, 3.0
 local settings = {
     fade = 30,         -- 0x060 fade time (client units; tune on the PC)
     debug = false,
-    aggro = false,     -- (0.6.0) battle music on a threat before the character draws (off: engaged AND threat)
+    aggro = true,      -- (0.9.0) a hostile action by or against the party starts battle music too (off: only drawing does)
     exit = 1.0,        -- (0.6.0) seconds after the last threat before battle music ends
 }
 local PREMUTE = 2.5        -- (0.6.0) seconds the game's battle music stays quiet waiting for VanaSync to take over
@@ -217,7 +222,8 @@ local function party_threat(party, ids, skip)
     local ent = AshitaCore:GetMemoryManager():GetEntity()
     for i = 1, MONSTERS - 1 do
         local flags = ent:GetSpawnFlags(i)
-        if flags ~= nil and bit.band(flags, 0x10) ~= 0 and ent:GetStatus(i) == 1 and (ent:GetHPPercent(i) or 0) > 0 then
+        if flags ~= nil and bit.band(flags, 0x10) ~= 0 and ent:GetStatus(i) == 1 and (ent:GetHPPercent(i) or 0) > 0
+            and bit.band(ent:GetRenderFlags0(i) or 0, 0x200) ~= 0 then      -- (0.9.0) shown now, not left over
             local claim = ent:GetClaimStatus(i) or 0
             if claim ~= 0 and ids[claim] and i ~= skip then return true end
         end
@@ -228,21 +234,111 @@ end
 -- (0.7.1, Zaltyz525: "the regular battle theme plays until I land a first hit") a monster is only claimed once the first
 -- hit lands, so a fight you start had no threat until then, while the game puts its own battle theme on as soon as you
 -- draw. The living monster you are drawn on now counts as a threat at once.
-local function drawn_on_monster(player)
-    local idx = player and tonumber(player.TargetIndex) or 0
-    if idx <= 0 or idx >= MONSTERS then return false end
-    local ent = AshitaCore:GetMemoryManager():GetEntity()
-    local flags = ent:GetSpawnFlags(idx)
-    return flags ~= nil and bit.band(flags, 0x10) ~= 0 and (ent:GetHPPercent(idx) or 0) > 0
+-- (0.9.0, NOX's battle trigger report of 30 Dec) What proves a fight, and nothing else does:
+--   drawn    the character is engaged (the server's word: status 1) and what is fought is a living monster
+--   hostile  an action packet: the character, a party or alliance member or one of their pets really did something to a
+--            monster (a hit, a shot, a spell, an ability), or a monster to one of them (its spell or move being readied counts)
+-- A target, a monster nearby, an attack that was only asked for and the game's own battle music are never looked at.
+-- Until 0.8.1 the monster fought was read from the character's TargetIndex, which is the character's OWN place in the
+-- entity list, so drawing alone never started the music; and a monster last seen claimed (one that had walked out of
+-- view) stayed a threat for good, so the battle music could stay on, or be there before the next fight began.
+local drawn_on = nil           -- the entity index the character is fighting
+local foes = {}                -- index -> { id, at }: monsters in a real fight with the party
+local hostile = false          -- a hostile action since the fight was last looked at
+local party_ids, party_pets = {}, {}
+local FOE_HOLD = 3.0           -- seconds a monster just acted on counts before it is itself engaged
+local SEEN = 0x200             -- RenderFlags0: the game shows this entity now (its numbers are not left over)
+local OURS = { [1] = true, [2] = true, [3] = true, [4] = true, [6] = true, [11] = true, [13] = true, [14] = true, [15] = true }
+local THEIRS = { [1] = true, [2] = true, [3] = true, [4] = true, [6] = true, [7] = true, [8] = true, [11] = true }
+local started_by = 'none'
+
+local function is_monster(ent, i)
+    return i ~= nil and i > 0 and i < 0x900 and not party_pets[i] and bit.band(ent:GetSpawnFlags(i) or 0, 0x10) ~= 0
+        and not party_ids[ent:GetServerId(i) or 0]
 end
 
+local function living(ent, i)
+    local status = ent:GetStatus(i)
+    return (ent:GetHPPercent(i) or 0) > 0 and status ~= 2 and status ~= 3
+end
+
+local function shown(ent, i) return bit.band(ent:GetRenderFlags0(i) or 0, SEEN) ~= 0 end
+
+-- what the character fights: the target when (and while) engaged; choosing someone else to heal does not change it
+local function drawn_on_monster(status)
+    if status ~= 1 then drawn_on = nil; return false end
+    local mm = AshitaCore:GetMemoryManager()
+    local ent, target = mm:GetEntity(), mm:GetTarget()
+    for slot = 0, 1 do
+        local i = tonumber(target:GetTargetIndex(slot)) or 0
+        if is_monster(ent, i) and living(ent, i) then drawn_on = i; break end
+    end
+    if drawn_on and not (is_monster(ent, drawn_on) and living(ent, drawn_on)) then drawn_on = nil end
+    return drawn_on ~= nil
+end
+
+-- 0x028, the action packet (bits, lowest first): the actor's id at 40, the kind of action at 82, the first target at 150
+local function action_of(data)
+    if type(data) ~= 'string' or #data < 23 then return nil end
+    local a, b, c, d = data:byte(6, 9)
+    local t = 0
+    for k = 23, 19, -1 do t = t * 256 + data:byte(k) end
+    return a + b * 256 + c * 65536 + d * 16777216, math.floor(data:byte(11) / 4) % 16, math.floor(t / 64) % 4294967296
+end
+
+local function index_of(ent, id)
+    local i = id % 4096
+    if ent:GetServerId(i) == id then return i end
+end
+
+local function on_action(data, now)
+    local actor, kind, target = action_of(data)
+    if not actor or actor == target then return end
+    local ent = AshitaCore:GetMemoryManager():GetEntity()
+    local a, t = index_of(ent, actor), index_of(ent, target)
+    local ours = party_ids[actor] or (a and party_pets[a])
+    local us = party_ids[target] or (t and party_pets[t])
+    local foe
+    if ours and not us and OURS[kind] and t and is_monster(ent, t) then foe = t
+    elseif us and not ours and THEIRS[kind] and a and is_monster(ent, a) then foe = a end
+    if foe and living(ent, foe) then
+        foes[foe] = { id = ent:GetServerId(foe), at = now }
+        hostile = true
+    end
+end
+
+local function foes_left(now)
+    local ent = AshitaCore:GetMemoryManager():GetEntity()
+    local any = false
+    for i, foe in pairs(foes) do
+        if ent:GetServerId(i) ~= foe.id or not is_monster(ent, i) or not living(ent, i) then foes[i] = nil
+        elseif shown(ent, i) and ent:GetStatus(i) == 1 then foe.at = now; any = true
+        elseif now - foe.at < FOE_HOLD then any = true
+        else foes[i] = nil end
+    end
+    return any
+end
+
+local function forget_fight()
+    foes, hostile, drawn_on = {}, false, nil
+end
+
+-- `drawn`: engaged with a living monster. `threat`: a monster really fights the party (or that). A fight begins once, with
+-- the first proof, and lasts while there is a threat: changing targets, or drawing after an ally began, starts nothing new.
 local function in_battle(drawn, threat, status, now)
+    local acted = hostile
+    hostile = false
     if status == 2 or status == 3 then          -- dead (a wipe too): over at once
         battle_on, threat_gone = false, nil
         return false
     end
     if not battle_on then
-        if threat and (drawn or settings.aggro) then battle_on, threat_gone = true, nil end
+        if status == 4 then return false end    -- a cutscene or a conversation starts no fight
+        if drawn or (acted and threat and settings.aggro) then
+            battle_on, threat_gone = true, nil
+            started_by = drawn and 'you drew on a monster' or 'a hostile action'
+            if settings.debug then msg(('%s battle starts: %s'):format(os.date('%H:%M:%S'), started_by)) end
+        end
     elseif threat then
         threat_gone = nil
     else
@@ -254,15 +350,16 @@ end
 
 -- (0.8.0) the registered boss fight, looked at together with the monster list (ten times a second at most) and only in
 -- the two zones that have one. It never touches battle, threat or anything else the player was told before 0.8.0.
-local function look_for_boss(now, zone, status, player, party, ids)
+local function look_for_boss(now, zone, status, party, ids)
     if boss.ZONES[zone] == nil and boss.current() == nil then return end
     local mm = AshitaCore:GetMemoryManager()
     local fight = boss.current()
     local others = false
     if fight then others = party_threat(party, ids, bit.band(fight.id, 0xFFF)) end
     boss.update({ now = now, zone = zone, status = status, drawn = status == 1,
-        target = player and tonumber(player.TargetIndex) or 0, battle = battle_on, others = others, ids = ids,
-        ent = mm:GetEntity(), buffs = boss.buffs(mm:GetPlayer()), aggro = settings.aggro, exit = settings.exit })
+        target = drawn_on or 0, battle = battle_on, others = others, ids = ids,
+        ent = mm:GetEntity(), buffs = boss.buffs(mm:GetPlayer()), aggro = settings.aggro, exit = settings.exit,
+        foe = function(i) return foes[i] ~= nil end })
 end
 
 local function snapshot()
@@ -278,21 +375,33 @@ local function snapshot()
             if sid > 0 then ids[sid] = true end
         end
     end
+    party_ids = ids
     local player = GetPlayerEntity()
     local status = player and player.Status or 0
     local zone = party:GetMemberZone(0) or 0
     -- the monster list is looked at ten times a second at most (a frame-by-frame scan is not needed for music)
     local now = socket.gettime()
-    if now - threat_at >= THREAT_EVERY then
+    local okDrawn, onMonster = pcall(drawn_on_monster, status)
+    local drawn = okDrawn and onMonster == true
+    if now - threat_at >= THREAT_EVERY or hostile then
+        pcall(function()
+            local pets, ent = {}, mm:GetEntity()
+            for i = 0, 17 do
+                if party:GetMemberIsActive(i) == 1 then
+                    local mine = tonumber(party:GetMemberTargetIndex(i)) or 0
+                    local pet = mine > 0 and tonumber(ent:GetPetTargetIndex(mine)) or 0
+                    if pet > 0 then pets[pet] = true end
+                end
+            end
+            party_pets = pets
+        end)
         local okThreat, found = pcall(party_threat, party, ids)
-        threat_now, threat_at = okThreat and found == true, now
-        if boss and not pcall(look_for_boss, now, zone, status, player, party, ids) then boss.reset() end
+        local okFoes, fighting = pcall(foes_left, now)
+        threat_now, threat_at = (okThreat and found == true) or (okFoes and fighting == true), now
+        if boss and not pcall(look_for_boss, now, zone, status, party, ids) then boss.reset() end
     end
-    local threat = threat_now
-    if not threat and status == 1 then
-        local okDrawn, onMonster = pcall(drawn_on_monster, player)
-        threat = okDrawn and onMonster == true
-    end
+    if status == 1 and threat_now then drawn = true end      -- drawn beside a fight the party already has
+    local threat = threat_now or drawn
     return {
         v = 1,
         engaged = status == 1,
@@ -305,18 +414,33 @@ local function snapshot()
         mog = mog and zone ~= FERETORY,
         mount = RIDING[status] == true,
         threat = threat,
-        battle = in_battle(status == 1, threat, status, now),
+        battle = in_battle(drawn, threat, status, now),
     }
+end
+
+-- (0.9.0) two games on one PC both talk to the player: it follows the one whose window is in front ("front":true)
+local function front_text()
+    local ok, front = pcall(function()
+        local ffi = require('ffi')
+        pcall(ffi.cdef, 'void* GetForegroundWindow(void); unsigned long GetWindowThreadProcessId(void* hWnd, unsigned long* pid);')
+        local mine = process_id()
+        if not mine then return nil end
+        local out = ffi.new('unsigned long[1]')
+        ffi.C.GetWindowThreadProcessId(ffi.C.GetForegroundWindow(), out)
+        return tonumber(out[0]) == mine
+    end)
+    return ok and front == true and ',"front":true' or ''
 end
 
 local function encode(t, open)
     return ('{"v":1,"engaged":%s,"cutscene":%s,"members":%d,"alliance":%s,"zone":%d,"fishing":%s,"venture":%s,'
-        .. '"mog":%s,"mount":%s,"threat":%s,"battle":%s,"addon":"%s"%s%s%s}'):format(
+        .. '"mog":%s,"mount":%s,"threat":%s,"battle":%s,"addon":"%s"%s%s%s%s}'):format(
         tostring(t.engaged), tostring(t.cutscene), t.members, tostring(t.alliance), t.zone,
         tostring(t.fishing == true), tostring(t.venture == true), tostring(t.mog == true), tostring(t.mount == true),
         tostring(t.threat == true), tostring(t.battle == true),
         addon.version,
         open and ',"open":true' or '',
+        front_text(),
         boss and boss.encode() or '',
         hud and hud.snapshotExtra() or '')
 end
@@ -372,6 +496,7 @@ ashita.events.register('d3d_present', 'vanasync_tick', function()
     -- instead of at the next snapshot. Logged out or between zones: no fight carries over.
     if not in_world() then
         battle_on, threat_gone = false, nil
+        forget_fight()
         if boss then boss.reset() end
     end
     local due = now - last_send >= SEND_EVERY
@@ -428,9 +553,12 @@ end)
 -- (0.2.0) and its login state says whether this zone-in is into a Mog House (byte 0x80: 1 "my room", 5 "my room after
 -- leaving the game"; 2 is the open world). Upstairs, visiting and every town's Mog House come the same way.
 ashita.events.register('packet_in', 'vanasync_zone', function(e)
-    if e.id == 0x000A then
+    if e.id == 0x0028 then                                       -- (0.9.0) someone did something
+        pcall(on_action, e.data, socket.gettime())
+    elseif e.id == 0x000A then
         volume = nil; gave_at = nil
         battle_on, threat_gone, premute_until = false, nil, 0    -- (0.6.0) a new zone: no fight carries over
+        forget_fight()
         if boss then boss.reset() end
         local data = e.data
         local state = type(data) == 'string' and #data > 0x80 and data:byte(0x80 + 1) or nil
@@ -468,15 +596,16 @@ ashita.events.register('command', 'vanasync_command', function(e)
         local what = (args[3] or ''):lower()
         if what == 'aggro' then
             settings.aggro = not settings.aggro
-            msg('Battle music on a threat before you draw: ' .. (settings.aggro and 'on' or 'off') .. '.')
+            msg(settings.aggro and 'Battle music starts when you draw, or with the first hostile action by or against your party.'
+                or 'Battle music starts only when you draw on a monster.')
         elseif what == 'exit' and tonumber(args[4]) then
             settings.exit = math.max(0, math.min(5, tonumber(args[4])))
             msg(('Battle music ends %.1f s after the last threat.'):format(settings.exit))
         else
             local ok, state = pcall(snapshot)
-            msg(('Battle %s; threat %s; engaged %s; aggro start %s; exit %.1f s.'):format(
+            msg(('Battle %s; threat %s; engaged %s; last fight started by: %s; hostile actions start music: %s; exit %.1f s.'):format(
                 ok and tostring(state.battle) or '?', ok and tostring(state.threat) or '?',
-                ok and tostring(state.engaged) or '?', settings.aggro and 'on' or 'off', settings.exit))
+                ok and tostring(state.engaged) or '?', started_by, settings.aggro and 'on' or 'off', settings.exit))
         end
     elseif sub == 'boss' then
         local fight = boss and boss.current()

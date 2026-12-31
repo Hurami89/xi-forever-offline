@@ -2111,7 +2111,7 @@ do
             M.draw()
             check(hasTip(g, 'LuAshitacast') == (who == 'me'), 'personal gear advice only on personal skills')
             check(hasTip(g, 'low HP') == (plans and who == 'mate'), 'low HP exception only for plan members')
-            check(hasTip(g, 'Raise') and not hasTip(g, 'only rules with Wake to act'), 'no absolute wake restriction')
+            check(hasTip(g, 'only rules with Wake to act') and hasTip(g, 'once its MP is full'), 'a resting member: ticked rules only, until its MP is full')
             check(balanced(g) and g.formats == 0, 'advice is safe and balanced')
             m.kind = old
         end

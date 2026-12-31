@@ -316,6 +316,18 @@ def merit_body_id(conn, charid, mate_id):
     return int(rows[0][0]) if len(rows) == 1 else None
 
 
+def merit_set_aside(conn, charid):
+    """Bodies retired before this window opened may still have merit sheets."""
+    if conn is None:
+        return set()
+    try:
+        rows = _all(conn, "SELECT body_charid FROM squad_body WHERE owner_charid = ? AND set_aside = 1",
+                    (charid,))
+        return {int(body) for body, in rows}
+    except Exception:  # Older worlds can lack squad_body. Keep their recruit sheets.
+        return set()
+
+
 def merit_slots(conn, charid):
     """Match active, unambiguous merit sheets to this owner's squad slots."""
     if conn is None:

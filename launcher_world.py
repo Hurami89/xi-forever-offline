@@ -194,7 +194,8 @@ class World:
             if started is not None:
                 self.db_proc = started
                 self.say("Database started.")
-            for what, check in (("the database triggers", launcher_setup.ensure_triggers),
+            for what, check in (("the database's text setting", launcher_setup.ensure_charset),
+                                ("the database triggers", launcher_setup.ensure_triggers),
                                 ("the add-on tables", launcher_setup.ensure_module_tables)):
                 try:
                     check(cfg, cfg["server_dir"], log=self.say)

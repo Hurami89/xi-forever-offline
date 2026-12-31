@@ -1303,13 +1303,24 @@ class CoopTab(tk.Frame):
         for guest in rows:
             line = tk.Frame(self.guest_box, bg=PANEL)
             line.pack(fill="x", padx=4, pady=1)
-            tk.Radiobutton(line, text=guest.get("local") or guest["name"], value=guest["guest_id"], variable=self.guest_pick, bg=PANEL, fg=FG, selectcolor=BG,
+            tk.Radiobutton(line, text=guest.get("local") or guest["name"], value=guest["guest_id"], variable=self.guest_pick,
+                           command=self.guest_controls, bg=PANEL, fg=FG, selectcolor=BG,
                            activebackground=PANEL, activeforeground=FG, font=BOLD, width=14, anchor="w", highlightthickness=0, bd=0).pack(side="left")
             kind = "leaving" if guest["state"] == "left" else ("playing" if guest["online"] else "resting")
             self.badge(line, kind, kind.upper()).pack(side="left", padx=4)
-            detail = "waiting for confirmation from the visitor's launcher" if guest["state"] == "left" else f"arrived {guest['arrived'][:16]}"
+            if guest["state"] == "left":
+                tk.Button(line, text="Return help", command=lambda key=guest["guest_id"]: self.return_help(key),
+                          bg=PANEL2, fg=GOLD, relief="flat", font=SMALL).pack(side="left", padx=4)
+                detail = "waiting for confirmation"
+            else:
+                detail = f"arrived {guest['arrived'][:16]}"
             tk.Label(line, text=detail, bg=PANEL, fg=DIM, font=SMALL).pack(side="left", padx=6)
-        active = any(g["state"] == "active" for g in rows)
+        self.guest_controls()
+
+    def guest_controls(self):
+        # A second, active visitor must not enable actions on a packed return.
+        active = self.picked_guest() is not None
+        rows = self.guest_rows
         self.send_btn.configure(state="normal" if active else "disabled")
         tools = bool(self.settings.get("open")) or any(g.get("kept") for g in rows)     # an open world's visitors
         for widget in (self.kick_btn, self.ban_btn):
@@ -1317,6 +1328,28 @@ class CoopTab(tk.Frame):
             if tools:
                 widget.pack(side="left", padx=(8, 0))
                 widget.configure(state="normal" if active else "disabled")
+
+    def return_help(self, guest_id):
+        """Only read local status. Contact on its own does not confirm a return."""
+        guest = next((g for g in self.guest_rows if g["guest_id"] == guest_id and g["state"] == "left"), None)
+        if guest is None:
+            return
+        host = self.host
+        if host is None or not host.running():
+            contact = "This launcher is not listening for visits. Check the co-op startup messages."
+        else:
+            seen = host.last_seen.get(guest_id)
+            contact = (f"Last request for this visit was {when(seen)}." if seen else
+                       "This launcher has seen no requests for this visit since it started.")
+        name = guest.get("local") or guest["name"]
+        messagebox.showinfo("Return help",
+                            f"{name} is already packed for home. SEND HOME stays disabled while this launcher "
+                            f"waits for confirmation.\n\n{contact}\n\n"
+                            "Ask the visitor to check CO-OP on the launcher that started this trip.\n\n"
+                            "If listed under YOUR CHARACTERS IN OTHER WORLDS, log out of the game, keep both launchers "
+                            "open and select that character there. Press COME HOME and note any error.\n\n"
+                            "If already playable at home, the confirmation may have been lost. Keep both copies "
+                            "and report the pending return. Do not restore or reimport the character.", parent=self)
 
     def picked_guest(self):
         return next((g for g in self.guest_rows if g["guest_id"] == self.guest_pick.get() and g["state"] == "active"), None)
@@ -1479,6 +1512,11 @@ class CoopTab(tk.Frame):
     def may_close(self):
         """Closing the launcher while visitors' characters are here: ask first."""
         if self.settings["enabled"] and any(g["state"] in ("active", "left") for g in self.guest_rows):
+            if not any(g["state"] == "active" for g in self.guest_rows):
+                return messagebox.askyesno("Return confirmation pending",
+                                           "The visitors are packed for home. Their launchers can only collect or "
+                                           "confirm a return while this launcher is open. For details, choose "
+                                           "Return help beside LEAVING on the CO-OP page.\n\nClose anyway?", parent=self)
             return messagebox.askyesno("Visitors are still here", "Characters of your visitors are still in your world. They can only go "
                                        "home while this launcher is open (they stay safe here until then).\n\nClose anyway?", parent=self)
         return True
@@ -2044,6 +2082,9 @@ class CoopTab(tk.Frame):
         self.button(second, "coop_file", self.load_file, "LOAD FILE").pack(side="left", padx=8)
         if row["host"].get("unreachable_since"):
             tk.Label(self.away_buttons, text=why, bg=BG, fg=DIM, font=SMALL, anchor="w").pack(fill="x")
+            tk.Label(self.away_buttons, bg=BG, fg=FG, font=SMALL, anchor="w", justify="left", wraplength=440,
+                     text="This trip uses the original host address. Check the original connection with your host, "
+                          "then try COME HOME. TAKE BACK can lose progress from this visit.").pack(fill="x")
 
     def try_again(self):
         row = self.picked_away()
@@ -2166,7 +2207,7 @@ class CoopTab(tk.Frame):
         if result.get("from_checkpoint") is True:
             lines.append("Brought back from the last saved copy.")
         elif result.get("from_checkpoint") is False:
-            lines.append("Brought back as it was before the visit (there was no saved copy).")
+            lines.append("Brought back as it was before the visit.")
         lines.extend(result.get("notes") or [])
         messagebox.showinfo("Welcome home", "\n".join(lines), parent=self)
 
@@ -2211,7 +2252,31 @@ class CoopTab(tk.Frame):
         if not messagebox.askyesno("Take back", f"{why}\n\n{row['name']} comes back {what}. Anything earned after that is lost, and the "
                                    "copy in your friend's world can never come home.\n\nTake it back?", icon="warning", parent=self):
             return
-        self.job(lambda: co.take_back(self.cfg, self.kit, row["charid"], log=self.log), self.welcome_home, f"Taking {row['name']} back...")
+        visit = (row["nonce"], row["generation"])
+        label = f"Taking {row['name']} back..."
+
+        def work(before_visit=False):
+            try:
+                return co.take_back(self.cfg, self.kit, row["charid"], log=self.log,
+                                    expected_visit=visit, before_visit=before_visit)
+            except co.CheckpointUnavailable as e:
+                return e
+
+        def done(result):
+            if not isinstance(result, co.CheckpointUnavailable):
+                self.welcome_home(result)
+                return
+            if messagebox.askyesno("Saved copy unavailable",
+                                   f"{result}\n\nNo changes were made. Choose No to keep the visit open and ask the host "
+                                   "for a going-home file.\n\n"
+                                   f"Bring {row['name']} back as they were before the visit? This loses all progress "
+                                   "from the visit and prevents a later return from the host.",
+                                   default="no", icon="warning", parent=self):
+                self.job(lambda: work(True), self.welcome_home, label)
+            else:
+                self.refresh()
+
+        self.job(work, done, label)
 
     def load_file(self):
         path = filedialog.askopenfilename(title="A going-home file from your friend", filetypes=[("Character file", "*.zip")], parent=self)

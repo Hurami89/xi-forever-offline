@@ -27,6 +27,13 @@
     screen, never takes a click and goes at once when the mouse leaves. Crayon NOX may add one of NOX's remarks after the
     facts (More settings > In-game icon). One icon, at most one badge, as before.
 
+    (0.9.0, J-NULL and NØX's Signature UX proposal) a mini player, off unless chosen (More settings > In-game icon): a small
+    arrow on the icon opens a panel beside it with the track, what plays, Previous / Play or Pause / Next, the volume and
+    "Open the player". Everything in it is the player's own report; a press is a request for the mode it was drawn for,
+    and "waiting for the player" stands there until the player's next report shows it. It is closed at every login,
+    and closes by itself in a fight, a cutscene, between areas, while a chat line is typed and when the player stops
+    answering; nothing ever opens it but a click on the arrow. Mouse only: it takes no keyboard and no controller input.
+
     Where it is and how big is kept per character (config\addons\vanasync\<Name>_<id>.txt); everything else is chosen
     in the player (More settings > In-game icon). /vanasync hud shows or hides it, /vanasync hud reset puts it back.
 ]]
@@ -56,7 +63,10 @@ H.MIN, H.MAX = 0.5, 2.0
 H.REPLY_FRESH = 1.5  -- seconds: a reply this old means the player host is gone
 H.REPEAT = 6         -- a request rides on this many snapshots unless the host acknowledges it sooner
 
+H.PENDING = 2.5      -- (0.9.0) seconds a press in the mini player waits for the player's report to show it
+
 H.state = nil        -- the player's last report (hud), or nil
+H.mini = { open = false, vol = { 0 }, editing = nil, wait = nil, note = nil }     -- (0.9.0) never saved: closed at login
 H.replyAt = -100
 H.req = nil          -- { seq, name, left }
 H.seq = math.random(1, 9999)
@@ -548,6 +558,180 @@ local function card(view, x, y, size, alpha, extra)
     if colours > 0 then pcall(imgui.PopStyleColor, colours) end
 end
 
+-------------------------------------------------------------------------------- the mini player (0.9.0)
+-- `why` it may not be open now: nil when it may. An older player sends no "caps": then there is no arrow at all.
+function H.miniBlocked(now, status, inWorld)
+    local s = H.state
+    if not inWorld then return 'world' end
+    if status == 4 then return 'cutscene' end
+    if now - H.replyAt >= H.REPLY_FRESH or not s or s.page == false then return 'player' end
+    if type(s.caps) ~= 'table' or s.caps.v ~= 1 then return 'old' end
+    if status == 1 or s.combat then return 'fight' end
+    local ok, typing = pcall(function() return AshitaCore:GetChatManager():IsInputOpen() end)
+    if ok and typing ~= nil and typing ~= false and typing ~= 0 then return 'typing' end
+    return nil
+end
+
+local function miniMark(s)      -- what a press is expected to change
+    return ('%s|%s|%s|%s|%s'):format(tostring(s.track), tostring(s.paused), tostring(s.playing), tostring(s.volume), tostring(s.title))
+end
+
+-- a press: asked once, for the mode the panel shows; the next one waits until the player's report changed (or PENDING)
+function H.press(name, now)
+    local s, m = H.state, H.mini
+    if m.wait or not s or not s.caps then return false end
+    H.request(name .. '@' .. s.caps.listen)
+    m.wait, m.note = { seq = H.req[1], at = now, mark = miniMark(s) }, nil
+    return true
+end
+
+function H.miniTick(now)
+    local s, m = H.state, H.mini
+    if m.wait and s then
+        if miniMark(s) ~= m.wait.mark then m.wait, m.note = nil, nil
+        elseif now - m.wait.at >= H.PENDING then m.wait, m.note = nil, { text = 'Not confirmed by the player', at = now } end
+    end
+    if m.note and now - m.note.at > 3 then m.note = nil end
+end
+
+-- the status line: words first, colour second
+function H.miniStatus(s)
+    local name = s.label ~= '' and s.label or (MODE_NAME[s.mode] or 'Music')
+    if not s.started then return name .. ' · Not started' end
+    if s.paused then return name .. ' · Paused' end
+    if s.playing then return name .. ' · Playing' end
+    return name .. ' · The game\'s own music'
+end
+
+local MINI_HAS = { 'Begin', 'End', 'SetNextWindowPos', 'TextUnformatted', 'Button', 'SameLine', 'PushStyleColor', 'PopStyleColor' }
+function H.canMini()
+    for _, n in ipairs(MINI_HAS) do if not has(n) then return false end end
+    return true
+end
+
+local function miniPanel(now, x, y, size)
+    local s, m = H.state, H.mini
+    local caps = s.caps
+    local skin = H.skin or 'musicbox'
+    local style = H.CARDS[skin] or H.CARDS.musicbox
+    local accent = (skin == 'vsr' and VSR_COLOURS or COLOURS)[s.mode] or COLOURS.sync
+    local shade = style.light and 0.58 or 1
+    local w, h = displaySize()
+    local cw, ch = (m.size and m.size[1]) or 270, (m.size and m.size[2]) or 150
+    local left = x + size + 22
+    if left + cw > w - 4 then left = x - cw - 8 end
+    imgui.SetNextWindowPos({ math.max(4, left), math.max(4, math.min(h - ch - 4, y)) }, G('ImGuiCond_Always') or 1)
+    local colours, vars = 0, 0
+    local function col(name, c) if G(name) and pcall(imgui.PushStyleColor, G(name), c) then colours = colours + 1 end end
+    local function var(name, v) if G(name) and has('PushStyleVar') and pcall(imgui.PushStyleVar, G(name), v) then vars = vars + 1 end end
+    local border = style.border or accent
+    col('ImGuiCol_WindowBg', { style.bg[1], style.bg[2], style.bg[3], 0.97 })
+    col('ImGuiCol_Border', { border[1], border[2], border[3], 1 })
+    col('ImGuiCol_Text', { style.text[1], style.text[2], style.text[3], 1 })
+    local face = style.light and { style.bg[1] * 0.86, style.bg[2] * 0.86, style.bg[3] * 0.86, 1 } or { 0.153, 0.176, 0.259, 1 }
+    local over = { face[1] * 0.75 + accent[1] * 0.25, face[2] * 0.75 + accent[2] * 0.25, face[3] * 0.75 + accent[3] * 0.25, 1 }
+    col('ImGuiCol_Button', face)
+    col('ImGuiCol_ButtonHovered', over)
+    col('ImGuiCol_ButtonActive', over)
+    col('ImGuiCol_FrameBg', face)
+    col('ImGuiCol_FrameBgHovered', over)
+    col('ImGuiCol_FrameBgActive', over)
+    col('ImGuiCol_SliderGrab', { accent[1] * shade, accent[2] * shade, accent[3] * shade, 1 })
+    col('ImGuiCol_SliderGrabActive', { accent[1] * shade, accent[2] * shade, accent[3] * shade, 1 })
+    var('ImGuiStyleVar_WindowRounding', style.round)
+    var('ImGuiStyleVar_WindowBorderSize', 1.5)
+    var('ImGuiStyleVar_WindowPadding', { 10, 8 })
+    local scale = math.max(0.8, math.min(1.6, H.cfg.scale))
+    local flags = flagsOf({ 'ImGuiWindowFlags_NoTitleBar', 'ImGuiWindowFlags_NoResize', 'ImGuiWindowFlags_NoScrollbar',
+        'ImGuiWindowFlags_NoCollapse', 'ImGuiWindowFlags_AlwaysAutoResize', 'ImGuiWindowFlags_NoSavedSettings',
+        'ImGuiWindowFlags_NoMove', 'ImGuiWindowFlags_NoFocusOnAppearing', 'ImGuiWindowFlags_NoNav',
+        'ImGuiWindowFlags_NoScrollWithMouse' })
+    local shown = imgui.Begin('##vanasync_mini', { true }, flags)
+    local ok, err = pcall(function()
+        if not shown then return end
+        local wrap = has('PushTextWrapPos') and pcall(imgui.PushTextWrapPos, 250 * scale)
+        local function text(line, c)
+            local pushed = c and pcall(imgui.PushStyleColor, G('ImGuiCol_Text'), c)
+            pcall(imgui.TextUnformatted, line)
+            if pushed then imgui.PopStyleColor(1) end
+        end
+        text(H.miniStatus(s), { accent[1] * shade, accent[2] * shade, accent[3] * shade, 1 })
+        text(s.title ~= '' and s.title or 'Nothing of VanaSync\'s plays')
+        if s.artist ~= '' then text(s.artist, { style.text[1], style.text[2], style.text[3], 0.8 }) end
+        if s.mode == 'sync' and CONTEXT_TEXT[s.context] then text(CONTEXT_TEXT[s.context], { style.text[1], style.text[2], style.text[3], 0.8 }) end
+        -- the buttons; one that means nothing now is drawn faint and does nothing
+        local function button(label, id, can, name)
+            local on = can and not m.wait
+            if not on then pcall(imgui.PushStyleColor, G('ImGuiCol_Text'), { style.text[1], style.text[2], style.text[3], 0.4 }) end
+            local pressed = imgui.Button(label .. '##vanasync_' .. id, { 62 * scale, 30 * scale })
+            if not on then imgui.PopStyleColor(1) end
+            if pressed and on then H.press(name, now) end
+        end
+        button('Previous', 'prev', caps.prev, 'prev')
+        imgui.SameLine()
+        button(s.paused and 'Play' or 'Pause', 'play', caps.toggle, 'playpause')
+        imgui.SameLine()
+        button('Next', 'next', caps.next, 'next')
+        if caps.volume and has('SliderInt') then
+            -- the volume is sent once, when the slider is let go; a mode change under the hand drops it
+            local which = caps.listen .. '/' .. caps.channel
+            if not m.editing then m.vol[1] = tonumber(s.volume) or 0 end
+            if has('PushItemWidth') then pcall(imgui.PushItemWidth, 150 * scale) end
+            imgui.SliderInt('Volume##vanasync_mini_vol', m.vol, 0, 100, '%d')
+            if has('PushItemWidth') and has('PopItemWidth') then pcall(imgui.PopItemWidth) end
+            local active = has('IsItemActive') and imgui.IsItemActive() or false
+            if active and not m.editing then m.editing = which end
+            if m.editing and not active then
+                local level = math.max(0, math.min(100, math.floor(m.vol[1])))
+                if m.editing == which and level ~= tonumber(s.volume) then H.press('vol:' .. level, now) end
+                m.editing = nil
+            end
+            text(caps.channel .. ' volume', { style.text[1], style.text[2], style.text[3], 0.7 })
+        end
+        local hint = m.wait and (H.req and H.req[1] == m.wait.seq and 'Asking the player' or 'Asked; waiting for the player')
+            or (m.note and m.note.text) or (s.mode ~= 'playlist' and s.mode ~= 'radio' and not caps.toggle and s.started
+                and 'This music follows the game') or nil
+        if hint then text(hint, { style.text[1], style.text[2], style.text[3], 0.7 }) end
+        if imgui.Button('Open the player##vanasync_mini_open') then H.request('open') end
+        imgui.SameLine()
+        if imgui.Button('Close##vanasync_mini_close') then m.open = false end
+        if wrap and has('PopTextWrapPos') then pcall(imgui.PopTextWrapPos) end
+        if has('GetWindowSize') then local a, b = xy(imgui.GetWindowSize()); m.size = { a, b } end
+    end)
+    imgui.End()
+    if vars > 0 then pcall(imgui.PopStyleVar, vars) end
+    if colours > 0 then pcall(imgui.PopStyleColor, colours) end
+    if not ok then error(err, 0) end
+end
+
+-- the arrow: a narrow strip on the icon's right edge (left when there is no room), a window of its own so the icon's own
+-- click, right-click, drag and size stay exactly as they were
+local function miniArrow(x, y, size)
+    local w = displaySize()
+    local wide = math.max(14, math.floor(size * 0.4))
+    local ax = x + size + wide + 2 > w and x - wide - 2 or x + size + 2
+    imgui.SetNextWindowPos({ ax, y + math.floor((size - wide * 1.4) / 2) }, G('ImGuiCond_Always') or 1)
+    if has('SetNextWindowBgAlpha') then imgui.SetNextWindowBgAlpha(0) end
+    local vars = 0
+    if has('PushStyleVar') then
+        for _, v in ipairs({ { 'ImGuiStyleVar_WindowPadding', { 0, 0 } }, { 'ImGuiStyleVar_WindowBorderSize', 0 },
+                             { 'ImGuiStyleVar_WindowMinSize', { 1, 1 } }, { 'ImGuiStyleVar_FramePadding', { 1, 1 } } }) do
+            if G(v[1]) and pcall(imgui.PushStyleVar, G(v[1]), v[2]) then vars = vars + 1 end
+        end
+    end
+    local flags = flagsOf({ 'ImGuiWindowFlags_NoTitleBar', 'ImGuiWindowFlags_NoResize', 'ImGuiWindowFlags_NoScrollbar',
+        'ImGuiWindowFlags_NoCollapse', 'ImGuiWindowFlags_AlwaysAutoResize', 'ImGuiWindowFlags_NoSavedSettings',
+        'ImGuiWindowFlags_NoMove', 'ImGuiWindowFlags_NoFocusOnAppearing', 'ImGuiWindowFlags_NoNav' })
+    if imgui.Begin('##vanasync_mini_arrow', { true }, flags) then
+        if imgui.Button((H.mini.open and '<' or '>') .. '##vanasync_arrow', { wide, math.floor(wide * 1.4) }) then
+            H.mini.open = not H.mini.open
+        end
+        if has('IsItemHovered') and imgui.IsItemHovered() then tooltip({ H.mini.open and 'Close the mini player' or 'Mini player' }) end
+    end
+    imgui.End()
+    if vars > 0 and has('PopStyleVar') then pcall(imgui.PopStyleVar, vars) end
+end
+
 local function menu(s)
     if not (has('BeginPopup') and has('MenuItem')) then return end
     if not imgui.BeginPopup('##vanasync_hud_menu') then H.menuOpen = false; return end
@@ -610,6 +794,7 @@ function H.draw(now, status, inWorld)
     local who = identity()
     if who ~= H.who and who ~= nil then
         H.who = who
+        H.mini.open = false
         H.load(who)
     end
     local s = H.state
@@ -620,6 +805,9 @@ function H.draw(now, status, inWorld)
         H.save()
     end
     H.noteTrack(now, inWorld)
+    H.miniTick(now)
+    local mini = set.mini == true and H.canMini() and not H.cfg.hidden and H.miniBlocked(now, status, inWorld) == nil
+    if not mini then H.mini.open, H.mini.editing, H.mini.wait, H.mini.note = false, nil, nil, nil end
     if not inWorld or H.cfg.hidden or status == 4 then H.card, H.hoverAt = nil, nil end
     if not inWorld or H.cfg.hidden then return end
     if s and s.page ~= false and set.show == false then return end
@@ -708,7 +896,7 @@ function H.draw(now, status, inWorld)
             end
         end
         -- (0.6.0) the card: after a short pause on the icon, fading in; gone at once when the mouse leaves
-        if hovered and not H.menuOpen and not H.drag then
+        if hovered and not H.menuOpen and not H.drag and not H.mini.open then
             H.hoverAt = H.hoverAt or now
             local shown = now - H.hoverAt - 0.25
             if shown >= 0 then
@@ -733,7 +921,12 @@ function H.draw(now, status, inWorld)
         local okCard, errCard = pcall(card, H.card.view, H.cfg.x, H.cfg.y, size, H.card.alpha, extra)
         if not okCard and H.lastError ~= tostring(errCard) then H.lastError = tostring(errCard); H.say('the hover card: ' .. tostring(errCard)) end
     end
-    pcall(drawToast, now, H.cfg.x, H.cfg.y, size)
+    if mini then
+        local okMini, errMini = pcall(miniArrow, H.cfg.x, H.cfg.y, size)
+        if okMini and H.mini.open then okMini, errMini = pcall(miniPanel, now, H.cfg.x, H.cfg.y, size) end
+        if not okMini and H.lastError ~= tostring(errMini) then H.lastError = tostring(errMini); H.say('the mini player: ' .. tostring(errMini)) end
+    end
+    if not H.mini.open then pcall(drawToast, now, H.cfg.x, H.cfg.y, size) end
 end
 
 -- /vanasync hud [reset]

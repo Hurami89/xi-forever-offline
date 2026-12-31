@@ -216,7 +216,7 @@ class AutomatonPage(tk.Frame):
         self.icon_into(self.frame_icon, pp.PART_ITEM + pp.FRAMES[rec["frame"]][0])
         self.icon_into(self.head_icon, pp.PART_ITEM + pp.HEADS[rec["head"]][0])
 
-        have, room = pp.used(rec["attach"]), pp.capacity(rec["frame"], rec["head"])
+        have, room = pp.used(rec["attach"], rec["costs"]), pp.capacity(rec["frame"], rec["head"])
         for e, bar in enumerate(self.bars):
             bar.delete("all")
             if room[e] > 0 and have[e] > 0:
@@ -230,7 +230,7 @@ class AutomatonPage(tk.Frame):
             item_id = rec["attach"][i] if i < len(rec["attach"]) else 0
             cell["item"] = item_id
             if item_id:
-                element, cost = pp.attach_element(item_id)
+                element, cost = pp.attach_element(item_id, rec["costs"])
                 cell["name"].configure(text=pp.part_name(item_id), fg=T["FG"])
                 cell["cost"].configure(text=f"{pp.ELEMENT_LABELS[element - 1]} {cost}", fg=EL_TEXT[element - 1])
                 cell["off"].pack(side="left")
@@ -298,7 +298,7 @@ class AutomatonPage(tk.Frame):
         if not item_id:
             self.icon_into(cell["icon"], 0)
             return
-        element, _cost = pp.attach_element(item_id)
+        element, _cost = pp.attach_element(item_id, self.rec["costs"])
         self.icon_into(cell["icon"], pp.ATTACH[item_id][2], element)     # (the picture of the item you trade)
 
     # ----- changes -----

@@ -12,6 +12,7 @@
      their own items, icons and looks: model files in ROM\\508, the file tables, and the English and Japanese item
      entries (weapons\\client_items.py, weapons\\Ferrywake, weapons\\ForeverPole).
   4. Item stacks: today's stack sizes or the era's, to match the server (the "Modern item stacks" switch; stack_mode.py).
+     Automaton Inhibitor I costs one Fire in both server rulesets.
   5. Forever Beta Shirt (item 25725): its look (body model 399) and its item entry in ROM\\286\\73.DAT (forever_beta_shirt.py).
   6. Spells on squad mates: the party-only spells (Regen, Refresh, Erase, Curaga, Phalanx II, the Etudes, Wild Carrot,
      Magic Fruit) and job abilities (Cover, Accomplice, Collaborator, Martyr, Devotion, Shikikoyo, Healing Waltz,
@@ -171,9 +172,9 @@ def hide_blank_recollections(kit, game, ashita, log=print):
     if not ashita or not game:
         return None
     icb = _kit_module(kit, "install_crystalboy_items")
-    recollections = (8110, 8111, 8112, 8113, 8114, 8115)
+    recollections = (8110, 8111, 8112, 8113, 8114, 8115, 8116)
     # Moving a whole DAT also hides custom names on its ten older cartridges.
-    expected = {it["id"]: it["name"] for it in icb.ITEMS if 8100 <= it["id"] <= 8115}
+    expected = {it["id"]: it["name"] for it in icb.ITEMS if 8100 <= it["id"] <= 8116}
 
     def labels(path):
         try:
@@ -186,7 +187,7 @@ def hide_blank_recollections(kit, game, ashita, log=print):
         except (OSError, RuntimeError, ValueError):
             return {}
 
-    if len(expected) != 16 or labels(os.path.join(game, icb.DAT_REL)) != expected:
+    if len(expected) != 17 or labels(os.path.join(game, icb.DAT_REL)) != expected:
         return None
 
     def conflicts(path):
@@ -361,6 +362,49 @@ def item_stacks(kit, game, server, log=print, modern_stacks=None):
     return "Item stacks: %d item(s) in the game files now stack %s%s." % (
         changed, "as in today's game (12 / 99)" if modern else "as in the era",
         (" (%d left alone)" % skipped) if skipped else "")
+
+
+_PUPPET_FILE = "ROM/118/110.DAT"  # English item table 77, see client-patches/era_file_ids.json
+_ERA_PUPPET_SHA256 = "bbbb768a2af3508fe3707e3564ed154525929ea1ce1a019bc96a6863f64e2005"
+
+
+def corrected_inhibitor(data):
+    """Correct only the verified era table. All 13 intentional era overrides stay intact."""
+    import hashlib
+    import stack_mode
+    if len(data) != 512 * 0x1400 or hashlib.sha256(data).hexdigest() != _ERA_PUPPET_SHA256:
+        return None
+    start = (8451 - 8192) * 0x1400
+    head = stack_mode._rot_dec(data[start:start + 24])
+    if struct.unpack_from("<I12xII", head) != (8451, 3, 2):
+        return None
+    at = start + 20
+    return data[:at] + stack_mode._rot_enc(b"\x01") + data[at + 1:]
+
+
+def inhibitor_cost(kit, game):
+    """Follow the same file relocation as launcher_era_paths. Change the game copy only."""
+    import tempfile
+    if not game or not os.path.isdir(os.path.join(kit, "dat-backup")):
+        return None
+    paths = _kit_module(kit, "launcher_era_paths")
+    rel = paths.place(paths._tables(game), 77) or _PUPPET_FILE
+    path = paths._on_disk(game, rel)
+    if not os.path.isfile(path) or os.path.getsize(path) != 512 * 0x1400:
+        return None
+    with open(path, "rb") as handle:
+        fixed = corrected_inhibitor(handle.read())
+    if fixed is None:
+        return None
+    tmp = tempfile.NamedTemporaryFile(dir=os.path.dirname(path), delete=False)
+    try:
+        with tmp:
+            tmp.write(fixed)
+        os.replace(tmp.name, path)
+    finally:
+        if os.path.exists(tmp.name):
+            os.remove(tmp.name)
+    return "Automaton: Inhibitor now uses 1 Fire, matching the server."
 
 
 # ----- 4b. Dynamis currency on the auction house (2026-12-08, Torvo) -----
@@ -1139,6 +1183,7 @@ def apply_all(kit, game, server, log=print, ashita=None, modern_stacks=None):
              ("Tutorial", lambda: tutorial_text(kit, game, log)),
              ("Forever weapons", lambda: forever_weapons(kit, game, log)),
              ("Item stacks", lambda: item_stacks(kit, game, server, log, modern_stacks=modern_stacks)),
+             ("Automaton Inhibitor", lambda: inhibitor_cost(kit, game)),
              ("Dynamis currency", lambda: dyna_currency(kit, game, log)),
              ("Crossbow for every job", lambda: all_jobs_crossbow(kit, game, log)),
              ("Phoenix shields", lambda: phoenix_shields(game, server)),

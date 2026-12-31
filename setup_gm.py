@@ -131,7 +131,8 @@ def setup(cfg, connect_fn=sd.connect, graphics_module=None, hasher=sd.hash_passw
     say("2. The GM account and the rule that makes its characters GMs")
     try:
         conn = connect_fn(cfg)
-        say("   " + sd.ensure_account(conn, cfg.get("game_user", "player1"), user, password, hasher))
+        say("   " + sd.ensure_account(conn, cfg.get("game_user", "player1"), user, password, hasher,
+                                        new_login_made="game_user_gm" not in cfg and "game_pass_gm" not in cfg))
         if not column_check(conn):
             raise RuntimeError("the chars table has no gmlevel column, so this server does not use GM levels the usual way")
         say("   Rule " + trigger_fn(conn, user, GM_LEVEL) + f": a character created on '{user}' becomes GM level {GM_LEVEL}.")

@@ -192,6 +192,20 @@ if [ -d "$DL" ]; then
     fi
 fi
 
+# The character save folder: a path inside the phone's storage, picked in the app (xifo-ctl folder set <path>).
+# Bound into Ubuntu at /mnt/xifo-characters. Needs termux-setup-storage.
+SHARED="$HOME/storage/shared"
+CHARS_REL="Download/XIFO-Characters"
+[ -f "$STAGE/char-folder" ] && CHARS_REL=$(head -n 1 "$STAGE/char-folder" | tr -d '\r')
+CHARS_BOUND=0
+if [ -d "$SHARED" ] && [ -n "$CHARS_REL" ]; then
+    mkdir -p "$SHARED/$CHARS_REL" 2>/dev/null
+    if [ -d "$SHARED/$CHARS_REL" ]; then
+        BINDS+=(--bind "$(realpath "$SHARED/$CHARS_REL"):/mnt/xifo-characters")
+        CHARS_BOUND=1
+    fi
+fi
+
 inner() {
     # base64 each argument (with an x in front, so an empty one survives): proot-distro may join them
     # into one shell line, and a setting like "Billy's Phone" must arrive as it was typed.
@@ -368,6 +382,72 @@ case "${1:-status}" in
             inner "$@"
         fi
         ;;
+    folder)
+        # folder [get|set <path inside phone storage>]: where the character saves go
+        case "${2:-get}" in
+            get)
+                echo "{\"ok\":true,\"folder\":\"$CHARS_REL\",\"storage\":$([ -d "$SHARED" ] && echo true || echo false)}"
+                ;;
+            list)
+                # folder list [path]: the folders inside a folder of phone storage, for the app's folder picker
+                rel="${3:-}"
+                if [ ! -d "$SHARED" ]; then
+                    echo '{"ok":false,"error":"Termux can'"'"'t reach your phone storage. Run termux-setup-storage in Termux and allow it."}'
+                    exit 1
+                fi
+                if [ -n "$rel" ]; then
+                    case "$rel" in
+                        /*|*..*|*[!A-Za-z0-9_./\ -]*)
+                            echo '{"ok":false,"error":"That folder can'"'"'t be opened."}'
+                            exit 1 ;;
+                    esac
+                fi
+                dir="$SHARED${rel:+/$rel}"
+                if [ ! -d "$dir" ]; then
+                    echo '{"ok":false,"error":"That folder is not there any more."}'
+                    exit 1
+                fi
+                printf '{"ok":true,"path":"%s","dirs":[' "$rel"
+                first=1
+                for d in "$dir"/*/; do
+                    [ -d "$d" ] || continue
+                    n=$(basename "$d")
+                    case "$n" in *\"*|*\\*) continue ;; esac
+                    [ $first = 1 ] || printf ','
+                    printf '"%s"' "$n"
+                    first=0
+                done
+                echo ']}'
+                ;;
+            set)
+                rel="${3:-}"
+                if [ ! -d "$SHARED" ]; then
+                    echo '{"ok":false,"error":"Termux can'"'"'t reach your phone storage. Run termux-setup-storage in Termux and allow it."}'
+                    exit 1
+                fi
+                case "$rel" in
+                    ""|/*|*..*|*[!A-Za-z0-9_./\ -]*)
+                        echo '{"ok":false,"error":"Pick a folder inside your phone storage, such as Download/XIFO-Characters."}'
+                        exit 1 ;;
+                esac
+                if ! mkdir -p "$SHARED/$rel" 2>/dev/null; then
+                    echo '{"ok":false,"error":"Could not create that folder."}'
+                    exit 1
+                fi
+                printf '%s\n' "$rel" > "$STAGE/char-folder"
+                echo "{\"ok\":true,\"folder\":\"$rel\",\"message\":\"Character saves will go to $rel. Auto-save uses it from the next server start.\"}"
+                ;;
+            *) echo '{"ok":false,"error":"Unknown folder command."}'; exit 1 ;;
+        esac
+        ;;
+    char)
+        # the character saves: list, json, select, save, load (the folder must be reachable)
+        if [ "$CHARS_BOUND" != 1 ]; then
+            echo '{"ok":false,"error":"Termux can'"'"'t reach your phone storage. Run termux-setup-storage in Termux and allow it."}'
+            exit 1
+        fi
+        inner "$@"
+        ;;
     *) inner "$@" ;;
 esac
 EOF
@@ -408,6 +488,58 @@ XIFO_LAST_BACKUP_FILE=/root/.xifo-last-backup     # when the last backup was mad
 XIFO_BACKUP_MNT=/mnt/xifo-backups                 # Download/XIFO-Backups on the phone, bound in by Termux
 XIFO_AUTO_UPDATE_FILE=/root/.xifo-auto-update     # "on": install updates by themselves while the server is stopped
 XIFO_REPO_API=https://api.github.com/repos/Hurami89/xi-forever-offline-server
+
+# The auction house stocking (the launcher's ah_sim, phone copy): "off", "stock" (lists items) or "stock-buy" (also buys
+# the player's listings at fair prices). The app's Rules tab sets it in /root/xifo-state/ah-mode (default off).
+AH_DIR="$XIFO_LIB/ah"
+ah_mode() {
+    local m
+    m=$(cat /root/xifo-state/ah-mode 2>/dev/null)
+    case "$m" in stock|stock-buy) echo "$m" ;; *) echo off ;; esac
+}
+ah_running() { pgrep -f "$AH_DIR/xifo_ah_sim.py" >/dev/null 2>&1; }
+ah_stop() {
+    local apid
+    apid=$(awk '{print $1}' /root/xifo-state/ah.pid 2>/dev/null)
+    [ -n "$apid" ] && kill "$apid" 2>/dev/null
+    pkill -f "$AH_DIR/xifo_ah_sim.py" 2>/dev/null
+    rm -f /root/xifo-state/ah.pid
+}
+ah_config() {
+    mkdir -p "$AH_DIR"
+    "$XIFO_VENV/bin/python" -c 'import json,sys; pw=open(sys.argv[1]).read().strip(); json.dump({"db_host":"127.0.0.1","db_port":3306,"db_user":"xi","db_pass":pw,"db_name":"xidb"}, open(sys.argv[2],"w"))' "$XIFO_PASS_FILE" "$AH_DIR/config.json"
+    chmod 600 "$AH_DIR/config.json"
+}
+# Starts or stops the stocking so it matches the mode while the server runs (the server's supervisor calls this).
+ah_sync() {
+    local want apid amode started now extra
+    want=$(ah_mode)
+    read -r apid amode started 2>/dev/null < /root/xifo-state/ah.pid || true
+    if [ "$want" = off ] || ! pgrep -x xi_map >/dev/null; then
+        ah_stop
+        return 0
+    fi
+    if [ -n "$apid" ] && [ "$amode" = "$want" ] && kill -0 "$apid" 2>/dev/null; then
+        return 0
+    fi
+    now=$(date +%s)
+    # a run that stopped on its own waits two minutes before it is started again
+    if [ "$amode" = "$want" ] && [ -n "$started" ] && [ $((now - started)) -lt 120 ]; then
+        return 0
+    fi
+    ah_stop
+    ah_config
+    ln -sf /root/xifo-state/rates.json "$AH_DIR/rates.json"
+    extra=""
+    [ "$want" = stock ] && extra="--stock-only"
+    (cd "$AH_DIR" && exec "$XIFO_VENV/bin/python" -I "$AH_DIR/xifo_ah_sim.py" run $extra) >> "$XIFO_LOGS/ah.log" 2>&1 </dev/null &
+    echo "$! $want $now" > /root/xifo-state/ah.pid
+}
+ah_json() {
+    local running=false
+    ah_running && running=true
+    echo "{\"ok\":true,\"mode\":\"$(ah_mode)\",\"running\":$running}"
+}
 
 db_running() { mariadb-admin ping >/dev/null 2>&1; }
 
@@ -909,9 +1041,11 @@ supervise() {
             && grep -qE '"hosting": *true' /root/xifo-state/coop.json 2>/dev/null; then
             "$XIFO_VENV/bin/python" -I "$XIFO_LIB/xifo_coop.py" start >> "$XIFO_LOGS/coop.log" 2>&1
         fi
+        ah_sync
         sleep 15
     done
     bridge6_stop
+    ah_stop
 }
 
 if [ "$bg" = 1 ]; then
@@ -963,6 +1097,8 @@ done
 pkill -KILL -x 'xi_(map|world|profile|search|connect)' 2>/dev/null
 pkill -f 'tail -n 20 -F log/map-server' 2>/dev/null
 pkill -f /usr/local/bin/xifo-backup-loop 2>/dev/null
+"$XIFO_VENV/bin/python" -I "$XIFO_LIB/xifo_autosave.py" tick-halt >>"$XIFO_LOGS/autosave.log" 2>&1 || true
+ah_stop
 db_stop
 echo "Server stopped."
 EOF
@@ -1388,6 +1524,7 @@ while pgrep -x xi_map >/dev/null; do
             fi
             ;;
     esac
+    "$XIFO_VENV/bin/python" -I "$XIFO_LIB/xifo_autosave.py" tick >>"$XIFO_LOGS/autosave.log" 2>&1 || true
     sleep 60
 done
 EOF
@@ -1519,6 +1656,26 @@ XIFO_BRIDGE6_EOF
     cat > "$LIB_DIR/xifo-relay.sh" <<'XIFO_RELAY_EOF'
 @@XIFO_RELAY_SH@@
 XIFO_RELAY_EOF
+
+    # the character saves: save and restore a player's character, and the auto-save watcher
+    cat > "$LIB_DIR/xifo_autosave.py" <<'XIFO_AUTOSAVE_EOF'
+@@XIFO_AUTOSAVE_PY@@
+XIFO_AUTOSAVE_EOF
+
+    # the auction house stocking: the launcher's ah_sim (phone copy with a stock-only mode) and its price files
+    mkdir -p "$LIB_DIR/ah"
+    cat > "$LIB_DIR/ah/xifo_ah_sim.py" <<'XIFO_AH_EOF'
+@@XIFO_AH_PY@@
+XIFO_AH_EOF
+    cat > "$LIB_DIR/ah/ah_npc_prices.json" <<'XIFO_AH_NPC_EOF'
+@@XIFO_AH_NPC_JSON@@
+XIFO_AH_NPC_EOF
+    cat > "$LIB_DIR/ah/ah_famous_prices.json" <<'XIFO_AH_FAMOUS_EOF'
+@@XIFO_AH_FAMOUS_JSON@@
+XIFO_AH_FAMOUS_EOF
+    cat > "$LIB_DIR/ah/ah_craft_prices.json" <<'XIFO_AH_CRAFT_EOF'
+@@XIFO_AH_CRAFT_JSON@@
+XIFO_AH_CRAFT_EOF
 
     # the players' characters (list, delete), with the launcher's own code
     cat > "$LIB_DIR/xifo_chars.py" <<'XIFO_CHARS_EOF'
@@ -1712,7 +1869,20 @@ case "$cmd" in
         fi
         exec "$XIFO_VENV/bin/python" -I "$XIFO_LIB/xifo_chars.py" online
         ;;
-    chars|char-delete|account-delete|char-jail|char-free|account-ban|account-unban)
+    ah)
+        # the auction house stocking (the Rules tab's dropdown): off, stock (lists items) or stock-buy (also buys listings)
+        if [ "${1:-json}" = mode ]; then
+            case "${2:-}" in
+                off|stock|stock-buy) ;;
+                *) echo '{"ok":false,"error":"The auction house mode must be off, stock or stock-buy."}'; exit 1 ;;
+            esac
+            mkdir -p /root/xifo-state
+            echo "$2" > /root/xifo-state/ah-mode
+            if pgrep -x xi_map >/dev/null; then ah_sync; fi
+        fi
+        ah_json
+        ;;
+    chars|char|char-delete|account-delete|char-jail|char-free|account-ban|account-unban)
         # the players' characters (Server tab, Players); deleting one uses the launcher's own code, after a backup
         db_lock
         started=0
@@ -1722,6 +1892,7 @@ case "$cmd" in
         fi
         case "$cmd" in
             chars)          "$XIFO_VENV/bin/python" -I "$XIFO_LIB/xifo_chars.py" list ;;
+            char)           "$XIFO_VENV/bin/python" -I "$XIFO_LIB/xifo_autosave.py" "$@" ;;
             char-delete)    "$XIFO_VENV/bin/python" -I "$XIFO_LIB/xifo_chars.py" delete "$@" ;;
             account-delete) "$XIFO_VENV/bin/python" -I "$XIFO_LIB/xifo_chars.py" account-delete "$@" ;;
             char-jail)      "$XIFO_VENV/bin/python" -I "$XIFO_LIB/xifo_chars.py" jail "$@" ;;

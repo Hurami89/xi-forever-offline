@@ -1,10 +1,13 @@
 # XIFO Server by UnNamedKiller
 
-This folder holds **XIFO Server 1.18**, the Android app UnNamedKiller wrote to run a whole XI: Forever Offline world on a phone. He sent it to be built into the project's Android app, where it is **My world on this phone**. The work in this folder is his.
+This folder holds **XIFO Server 1.28**, the Android app UnNamedKiller wrote to run a whole XI: Forever Offline world on a phone. He sent it to be built into the project's Android app, where it is **My world on this phone**. The work in this folder is his.
 
-The files are exactly as he sent them (`XIFO-Server-app-source.zip` inside `XIFO-Server-1.18.zip`, 25 December 2026; 1.16 came on 24 December). Nothing here is edited by hand.
+The files are exactly as he sent them (`XIFO-Server-app-source.zip` inside `XIFO-Server-1.28-handover.zip`, 29 December 2026; 1.18 came on 25 December, 1.16 on 24 December). Nothing here is edited by hand.
 
-What 1.17 and 1.18 changed (his notes):
+What the versions since 1.16 changed (his notes):
+
+- 1.19 to 1.27: **character saves** (Players > Characters). Save now, Restore, a save folder on the phone, a save at every log off and at Stop, and an optional copy in a Google Drive folder picked with Android's own folder picker. The files are the PC launcher's own `.xichar` files (SAVE FOR ANOTHER PC).
+- 1.28: the **auction house** (Rules): Off, Stock only, or Stock and buy.
 
 - 1.17: the phone's world is always level 75 and stops at Treasures of Aht Urhgan. The level cap and the later expansions are gone from the Rules tab and kept at those values on every save, preset and load (the PC launcher hides the same rules from players).
 - 1.18: a rate saved on the Config tab (for example "From monsters") is set on the Rules tab too; a value the Rules tab does not allow stays Config-only. The Rules tab already updated the Config tab.
@@ -21,9 +24,10 @@ Left out on purpose: his build tools, which name his own signing key, his app ic
 - the pages open from the Hub page, use the app's own fonts and make room for the system's bars;
 - **PLAY ON THIS PHONE** starts the game this app carries in the phone's own world (`android/game/java/com/xifo/servercontrol/PlayHere.java`);
 - **Only this phone** is one more way to connect, and a new world starts that way;
-- a phone builds released versions unless its owner switches to the newest work.
+- a phone builds released versions unless its owner switches to the newest work;
+- the auction house runs the launcher's own `ah_sim.py` and prices, of the version the phone runs ([`phone_ah.py`](../game/phone_ah.py)). The copy in this folder also needs `server_spells.py`, which a phone does not get, so as sent it stops at once.
 
-The app's own setup script is made from `server/setup.template.sh` at build time, the same way `make_setup.py` does it, with those changes. `android/game/tests/test_apply.py` checks that the unchanged result is byte for byte the script XIFO Server 1.18 itself carries.
+The app's own setup script is made from `server/setup.template.sh` at build time, the same way `make_setup.py` does it, with those changes. `android/game/tests/test_apply.py` checks that the unchanged result is byte for byte the script XIFO Server 1.28 itself carries.
 
 ## Taking a newer XIFO Server
 
@@ -36,8 +40,8 @@ The app's own setup script is made from `server/setup.template.sh` at build time
 
 XIFO Server's own app and this one can both be installed. They drive the same world in Termux.
 
-- The phone tools this app installs call themselves `CODE * 100 + REVISION` (2502 for XIFO Server 1.18, whose own number is 25; 2301 for 1.16), so that this app can tell its tools from his.
-- XIFO Server's own app only replaces phone tools that have a lower number than its `versionCode`. Once this app has updated the tools, the standalone app keeps using them. To put the standalone app's own tools back, run its setup script in Termux with `--tools`.
+- The phone tools this app installs call themselves `CODE * 100 + REVISION` (3501 for XIFO Server 1.28, whose own number is 35; 25xx for 1.18), so that this app can tell its tools from his.
+- Since 1.28 XIFO Server's own app offers its own tools whenever the numbers differ, so it may offer to replace this app's. This app only offers its tools over older ones.
 - A world that was set up by the standalone app keeps following the newest work and keeps its way of connecting.
 
 ## Fonts and pictures

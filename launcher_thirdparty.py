@@ -763,14 +763,43 @@ def download(item, kit, found, fetch=_get):
 DOWNLOAD_TRIES = 3
 
 
+def _linux_server_download(kit, found, log):
+    """Keep interrupted bytes outside the installer's normal cleanup folder.
+    The cache is keyed by the published SHA-256 and subject to prune_downloads()."""
+    wanted = found["sha256"].lower()
+    cache = os.path.join(kit, "downloads", "server-resume")
+    os.makedirs(cache, exist_ok=True)
+    part = os.path.join(cache, wanted + ".part")
+    if os.path.isfile(part):
+        log(f"   Resuming {found['name']} at {os.path.getsize(part) / 2**20:.0f} MB.")
+    _download_part(found["url"], part, found["name"], log, 1 << 20, timeout=600)
+    digest = hashlib.sha256()
+    with open(part, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    if digest.hexdigest() != wanted:
+        os.remove(part)
+        raise RuntimeError(f"{found['name']} does not match its published checksum - not installed.")
+    folder = os.path.join(kit, "downloads", "server")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, found["name"])
+    os.replace(part, path)
+    found["sha256_actual"] = wanted
+    return path
+
+
 def _download_with_tries(item, kit, found, fetch=_get, log=print):
     """download(), started again when its connection dropped in the middle (the server files are 400 MB; setup used
     to stop there). A file that fails its checksum, a server that answers no and a stand-in fetch get one try."""
     import http.client
     if fetch is not _get:
         return download(item, kit, found, fetch)
+    resume = (item["id"] == "server" and found["name"].endswith("-linux-x64.tar.gz")
+              and re.fullmatch(r"[a-fA-F0-9]{64}", found.get("sha256") or ""))
     for attempt in range(1, DOWNLOAD_TRIES + 1):
         try:
+            if resume:
+                return _linux_server_download(kit, found, log)
             return download(item, kit, found, fetch)
         except (StoppedEarly, http.client.HTTPException, ConnectionError, TimeoutError) as problem:
             if attempt == DOWNLOAD_TRIES:
@@ -964,19 +993,19 @@ RESUME_TRIES = 4                                # how often one download_file ca
 RESUME_PAUSE = 3                                # seconds before it asks
 
 
-def _download_part(url, part, name, log, chunk):
+def _download_part(url, part, name, log, chunk, timeout=60):
     """One connection's worth of a download into `part`, carrying on from what is already there. Raises StoppedEarly
     (the part is kept) when the connection closes before the size the server promised."""
     have = os.path.getsize(part) if os.path.exists(part) else 0
     try:
-        stream = _open_url(url, 60, {"Range": f"bytes={have}-"} if have else None)
+        stream = _open_url(url, timeout, {"Range": f"bytes={have}-"} if have else None)
     except urllib.error.HTTPError as error:
         if error.code != 416 or not have:
             raise
         # The prior file may have changed in size. Never install a rejected part.
         error.close()
         log(f"   {name} cannot resume at the saved offset. Requesting the full file.")
-        stream = _open_url(url, 60, None)
+        stream = _open_url(url, timeout, None)
         have = 0
     with stream as response:
         if getattr(response, "status", 200) not in (200, 206):

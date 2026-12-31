@@ -553,6 +553,191 @@ final class Addons {
         save(new File(ashita, FETCHED), note.toString());   // last: with it the files count as whole
     }
 
+    // ----- an add-on the player brings -----
+    /* A file the player picked that cannot be installed; the message says why. */
+    private static IOException refused(String why) {
+        return new IOException(why);
+    }
+
+    /* Copies no more than `most` bytes. Returns how many it copied. */
+    private static long copy(InputStream in, File to, long most) throws IOException {
+        folderFor(to);
+        byte[] buf = new byte[1 << 16];
+        long done = 0;
+        try (OutputStream out = new FileOutputStream(to)) {
+            for (int n; (n = in.read(buf)) > 0;) {
+                done += n;
+                if (done > most)
+                    throw refused("That add-on is too large.");
+                out.write(buf, 0, n);
+            }
+        }
+        return done;
+    }
+
+    private static void wipe(File file) {
+        File[] inside = file.listFiles();
+        if (inside != null)
+            for (File f : inside)
+                wipe(f);
+        file.delete();
+    }
+
+    /* A dot file, or something in a dot folder. ".." is not one: safe() refuses it. */
+    private static boolean hidden(String path) {
+        for (String part : path.split("/"))
+            if (part.startsWith(".") && !part.equals(".") && !part.equals(".."))
+                return true;
+        return false;
+    }
+
+    private static String stem(String path) {
+        String file = path.substring(path.lastIndexOf('/') + 1);
+        int dot = file.lastIndexOf('.');
+        return dot < 0 ? file : file.substring(0, dot);
+    }
+
+    /*
+     * The add-on's main file among a zip's paths: of the .lua files nearest the top, the one named as its folder
+     * is (at the very top: as the zip is), else the only one there.
+     */
+    private static String main(Set<String> paths, String zipName) throws IOException {
+        int nearest = Integer.MAX_VALUE;
+        List<String> near = new ArrayList<>();
+        for (String path : paths) {
+            if (!lower(path).endsWith(".lua"))
+                continue;
+            int depth = path.split("/").length;
+            if (depth < nearest) {
+                nearest = depth;
+                near.clear();
+            }
+            if (depth == nearest)
+                near.add(path);
+        }
+        if (near.isEmpty())
+            throw refused("There is no add-on in that file: it holds no .lua file.");
+        List<String> named = new ArrayList<>();
+        for (String path : near) {
+            String[] parts = path.split("/");
+            String folderName = parts.length > 1 ? parts[parts.length - 2] : zipName;
+            if (stem(path).equalsIgnoreCase(folderName))
+                named.add(path);
+        }
+        if (named.size() == 1)
+            return named.get(0);
+        if (named.isEmpty() && near.size() == 1)
+            return near.get(0);
+        throw refused("That zip holds more than one add-on, or it is not clear which file starts it. Zip one "
+                + "add-on's folder, with <name>.lua inside.");
+    }
+
+    /* Puts the picked add-on's files, as they will lie in its folder, into `staged`. Returns its name. */
+    private String stage(String fileName, File picked, File staged) throws IOException {
+        if (lower(fileName).endsWith(".lua")) {
+            String name = stem(fileName);
+            checkName(name);
+            try (InputStream in = new FileInputStream(picked)) {
+                copy(in, new File(staged, name + ".lua"), FILE_MOST);
+            }
+            return name;
+        }
+        try (ZipFile zip = new ZipFile(picked)) {
+            TreeMap<String, ZipEntry> files = new TreeMap<>();
+            int seen = 0;
+            for (Enumeration<? extends ZipEntry> all = zip.entries(); all.hasMoreElements();) {
+                ZipEntry e = all.nextElement();
+                if (++seen > FILES_MOST)
+                    throw refused("That add-on is too large.");
+                String path = e.getName();
+                // left out: folders, hidden files and a Mac's extras, and programs for Windows
+                if (e.isDirectory() || path.startsWith("__MACOSX/") || hidden(path) || windows(path))
+                    continue;
+                if (!safe(path))
+                    throw refused("That zip has a file name this app cannot use: " + path);
+                files.put(path, e);
+            }
+            String main = main(files.keySet(), stem(fileName));
+            String name = stem(main);
+            checkName(name);
+            String top = main.substring(0, main.lastIndexOf('/') + 1);
+            long left = UNPACKED_MOST;
+            for (Map.Entry<String, ZipEntry> e : files.entrySet()) {
+                if (!e.getKey().startsWith(top))
+                    continue;                                   // beside the add-on's folder: not part of it
+                String rel = e.getKey().equals(main) ? name + ".lua" : e.getKey().substring(top.length());
+                try (InputStream in = zip.getInputStream(e.getValue())) {
+                    left -= copy(in, new File(staged, rel), Math.min(FILE_MOST, left));
+                }
+            }
+            return name;
+        } catch (ZipException e) {
+            throw refused("That file is not a .zip or a .lua file this app can read.");
+        }
+    }
+
+    private void checkName(String name) throws IOException {
+        if (!name(name))
+            throw refused("An add-on's name can have only letters, numbers, _ and -, and \"" + name
+                    + "\" does not fit. Rename the file and try again.");
+        boolean taken = own(name);
+        List<String> said = lines(new File(ashita, FETCHED));
+        for (int i = 1; i < said.size(); i++)
+            taken |= said.get(i).trim().equalsIgnoreCase(name);
+        if (taken)
+            throw refused("The app already has an add-on named " + name + ", so yours was not installed. Give it "
+                    + "another name.");
+    }
+
+    /* Moves what is staged over `home`, file by file: what an installed copy keeps there of its own stays. */
+    private static void settle(File from, File home) throws IOException {
+        File[] inside = from.listFiles();
+        if (inside == null)
+            throw new IOException("This phone could not keep that. Free some space and try again.");
+        for (File f : inside) {
+            File dest = new File(home, f.getName());
+            if (f.isDirectory()) {
+                settle(f, dest);
+            } else {
+                folderFor(dest);
+                replace(f, dest);
+            }
+        }
+    }
+
+    /*
+     * Installs the player's own add-on from a .zip of its folder, or from a single .lua file. A new one starts
+     * switched off; installing one again updates its files and keeps its switch. Returns its name.
+     */
+    synchronized String add(String fileName, InputStream in) throws IOException {
+        if (!ready())
+            throw refused("Get the add-on files first.");
+        String low = lower(fileName);
+        if (!low.endsWith(".lua") && !low.endsWith(".zip"))
+            throw refused("Pick a .zip of the add-on's folder, or a single .lua file.");
+        File work = new File(ashita, "xifo-adding"), picked = new File(work, "picked"), staged = new File(work, "files");
+        wipe(work);                                             // what an interrupted try left
+        try {
+            copy(in, picked, ARCHIVE_MOST);
+            String name = stage(fileName, picked, staged);
+            String[] there = folder.list();
+            if (there != null)
+                for (String had : there)
+                    if (had.equalsIgnoreCase(name))
+                        name = had;                             // an update goes where the older copy is
+            File home = new File(folder, name);
+            settle(staged, home);
+            Switches s = Switches.read(cfg);
+            if (!s.knows(name)) {
+                s.set(name, false);
+                s.write(cfg);
+            }
+            return name;
+        } finally {
+            wipe(work);
+        }
+    }
+
     // ----- which add-ons start with the game -----
     /* The game's own file, as it stands. */
     Switches switches() {

@@ -7,8 +7,10 @@ test_passport.py has the same two cases against a real scratch database (it need
   python test_stale_login.py
 """
 import inspect
+import io
 import os
 import sys
+from unittest.mock import Mock, patch
 
 KIT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, KIT)
@@ -82,10 +84,13 @@ check(with_map_server(False, lambda: pp.in_game(cur, 7)) is False and len(cur.de
 
 print("== is the world awake?")
 import launcher_core            # noqa: E402
+import launcher_linux as linux  # noqa: E402
 
 asked = []
 real = launcher_core.is_running
+on_linux = launcher_core.IS_LINUX
 try:
+    launcher_core.IS_LINUX = False
     launcher_core.is_running = lambda name: asked.append(name) or True
     check(pp.map_server_running() is True and asked == ["xi_map"], "awake when xi_map runs (asked for xi_map)")
     launcher_core.is_running = lambda name: False
@@ -98,6 +103,49 @@ try:
     check(pp.map_server_running() is True, "when that cannot be checked, a login row is trusted")
 finally:
     launcher_core.is_running = real
+    launcher_core.IS_LINUX = on_linux
+
+
+def linux_login(processes):
+    """Run the real process checks with a small in-memory /proc and a scratch cursor."""
+    def listing(path):
+        assert path == "/proc"
+        if isinstance(processes, Exception):
+            raise processes
+        return [str(pid) for pid in processes]
+
+    def read(path, mode):
+        _, root, pid, field = path.split("/")
+        assert root == "proc" and mode == "rb"
+        value = processes[int(pid)][field == "cmdline"]
+        if isinstance(value, Exception):
+            raise value
+        return io.BytesIO(value)
+
+    cur = Cursor([7, 8])
+    with patch.object(launcher_core, "IS_LINUX", True), patch.object(launcher_core, "IS_WINDOWS", False), \
+            patch.object(linux, "IS_MAC", False), patch.object(linux.os, "getpid", return_value=99), \
+            patch.object(linux.os, "listdir", listing), patch.object(linux, "open", read, create=True):
+        online = pp.in_game(cur, 7)
+        game = linux.game_running(Mock(poll=lambda: 0))
+        check(linux.game_running(Mock(poll=lambda: None)), "a live Proton parent is always respected")
+        return online, game, cur.logged_in
+
+
+print("== Linux process states")
+dead = {41: (b"41 (xi_map) Z 1 0 0", b""), 42: (b"42 (xiloader.exe) Z 1 0 0", b"")}
+check(linux_login(dead) == (False, False, {8}), "unreaped map and loader do not block an offline return")
+check(linux_login({**dead, 43: (b"43 (xi_map) S 1 0 0", b"")}) == (True, False, {7, 8}),
+      "live map alongside dead map still protects both logins")
+check(linux_login({44: (b"44 (name) Z fake) R 1 0 0", b"/kit/xi_map\0")}) == (True, False, {7, 8}),
+      "a closing parenthesis inside comm is not a zombie state")
+check(linux_login({45: (b"45 (xiloader.exe) D 1 0 0", b"")}) == (False, True, {8}),
+      "a sleeping loader stays running")
+check(linux_login(PermissionError("proc"))[2] == {7, 8}, "an unreadable process list preserves the login")
+check(linux_login({41: (b"41 (xi_map) S 1 0 0", PermissionError("cmdline"))})[2] == {7, 8},
+      "an inaccessible live process is not proof that the world is asleep")
+check(linux_login({41: (FileNotFoundError("gone"), b"")})[2] == {8},
+      "an exited process vanishing before stat can be skipped")
 
 print("== who asks it")
 depart, restore = inspect.getsource(pp.depart), inspect.getsource(pp.restore_backup)

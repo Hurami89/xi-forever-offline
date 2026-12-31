@@ -1,6 +1,7 @@
 package com.xiforever.game;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
@@ -8,12 +9,14 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.database.Cursor;
 import android.graphics.drawable.BitmapDrawable;
 import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -1643,6 +1646,7 @@ public final class HubActivity extends Activity {
     // ----- add-ons -----
     private List<Addons.Info> addonList = new ArrayList<>();
     private Addons.Switches addonSwitches;
+    private static final int PICK_ADDON = 41;
 
     /* Opens the add-ons page, with what is on the phone read first, off the main thread. */
     private void openAddons(final boolean push) {
@@ -1790,6 +1794,15 @@ public final class HubActivity extends Activity {
                     }
                 });
             }
+            card("Your own add-on");
+            text("Install an Ashita v4 add-on from this phone: a .zip of its folder, or a single .lua file. It "
+                    + "starts switched off. Install only add-ons you trust.", 14, Look.DIM);
+            button("Install your own add-on", new Runnable() {
+                @Override
+                public void run() {
+                    pickAddon();
+                }
+            });
             card("How to use them");
             text("In the game, tap the Squads button, or type in the chat line: /menu for Squads and its Orders "
                     + "bar, /gambits for Gambits, /trove for the Trove.", 15, Look.INK);
@@ -1820,6 +1833,86 @@ public final class HubActivity extends Activity {
             }
         }
     };
+
+    /* Android's own file picker: the app needs no permission for the one file the player picks. */
+    private void pickAddon() {
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        pick.addCategory(Intent.CATEGORY_OPENABLE);
+        pick.setType("*/*");                // phones disagree on what a .lua or even a .zip is
+        try {
+            startActivityForResult(pick, PICK_ADDON);
+        } catch (ActivityNotFoundException e) {
+            say("This phone has no file picker.");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == PICK_ADDON && result == RESULT_OK && data != null && data.getData() != null)
+            installAddon(data.getData());
+    }
+
+    /* The picked file's name, which says what kind it is and may name the add-on. */
+    private String fileName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null)
+                return c.getString(0);
+        } catch (RuntimeException e) { // the app the file came from would not say
+            return "";
+        }
+        String last = uri.getLastPathSegment();
+        return last == null ? "" : last;
+    }
+
+    private void installAddon(final Uri uri) {
+        final float scale = addonScale();
+        work("Installing the add-on...", new Job() {
+            @Override
+            public Runnable run() throws Exception {
+                final String name;
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (in == null)
+                        throw new IOException("That file could not be opened.");
+                    name = addons.add(fileName(uri), in);
+                }
+                addons.sync(scale);
+                final List<Addons.Info> found = addons.list();
+                final Addons.Switches switches = addons.switches();
+                return new Runnable() {
+                    @Override
+                    public void run() {
+                        addonList = found;
+                        addonSwitches = switches;
+                        if (current == addonsPage)
+                            show(addonsPage);
+                        if (switches.on(name) || name.equalsIgnoreCase("chatfix")) {
+                            say(name + " is updated.");
+                            return;
+                        }
+                        say(name + " is installed, and switched off.");
+                        confirm(name + " is installed. Switch it on now? If the game closes right after it starts, "
+                                + "switch it off again.", "Switch on", new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    addonSwitches.set(name, true);
+                                    addons.keep(addonSwitches);
+                                } catch (IOException e) {
+                                    addonSwitches = addons.switches();
+                                    say("This phone could not keep that. Free some space and try again.");
+                                    return;
+                                }
+                                if (current == addonsPage)
+                                    show(addonsPage);
+                                say(name + " is on.");
+                            }
+                        });
+                    }
+                };
+            }
+        });
+    }
 
     /* Gets Ashita's files, then puts the app's own add-ons beside them. The page says how far it is. */
     private void fetchAddons() {

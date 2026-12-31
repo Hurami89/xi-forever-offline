@@ -143,6 +143,13 @@ ITEMS = [
         "desc": "A crystal tablet that remembers a\nmoogle tennis final in Jeuno.\nUse it with a Crystal Boy.",
         "icon": "cart_tennis.png",
     },
+    # (2026-12-30) Gobbiebag Part VIII, Blitzball
+    {
+        "id": 8116, "key": "blitz_recollection", "name": "Blitz Recollection",
+        "log": "Recollection of the Blitz", "plural": "Recollections of the Blitz", "article": 0,
+        "desc": "A crystal tablet that remembers a\nseason of blitzball underwater.\nUse it with a Crystal Boy.",
+        "icon": "cart_blitz.png",
+    },
 ]
 
 

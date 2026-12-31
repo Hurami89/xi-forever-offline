@@ -41,7 +41,12 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/media.js": ("media.js", "text/javascript; charset=utf-8"),         # (0.15.0) media keys, Windows Now Playing
           "/loudness.js": ("loudness.js", "text/javascript; charset=utf-8"),   # (0.6.0) loudness levelling
           "/style.css": ("style.css", "text/css; charset=utf-8"),
-          "/shell.js": ("shell.js", "text/javascript; charset=utf-8")}   # (0.11.0) the themed window
+          "/shell.js": ("shell.js", "text/javascript; charset=utf-8"),   # (0.11.0) the themed window
+          # (0.23.0, J-NULL and NØX's Signature UX proposal) the player's own icon, for its window and the taskbar
+          "/favicon.ico": ("branding/vanasync.ico", "image/vnd.microsoft.icon"),
+          "/icon.svg": ("branding/vanasync.svg", "image/svg+xml"),
+          "/icon-32.png": ("branding/vanasync-32.png", "image/png"),
+          "/icon-256.png": ("branding/vanasync-256.png", "image/png")}
 ID = re.compile(r"[a-f0-9]{32}")
 MAX_IMPORT = 128 * 1024 * 1024
 META = "meta.json"          # (2026-11-27) beside an imported track: its tags and the player's corrections
@@ -897,6 +902,10 @@ class GameBridge:
     # the page is the only authority over modes, playback and the library, so these are requests it checks itself.
     COMMANDS = {"playpause", "next", "prev", "start", "listen:game", "listen:playlist", "listen:radio",
                 "listen:fishing", "listen:venture", "listen:mount"}
+    # (0.23.0) the mini player names the mode it was drawn for ("next@radio"): the page ignores it in any other mode
+    IN_MODE = re.compile(r"(?:playpause|next|prev|vol:(?:100|\d{1,2}))@(?:game|playlist|radio|podcast|fishing|venture|mount)")
+    CAPS = ("prev", "toggle", "next", "volume")
+    LEAD_QUIET = 1.5    # (0.23.0) a game this long silent is no longer the one the player follows
 
     def __init__(self, port):
         self.lock = threading.Lock()
@@ -909,6 +918,9 @@ class GameBridge:
         self.open_asked = False
         self.open_taken = -self.OPEN_QUIET
         self.page_at = None
+        self.windows = {}         # (0.23.0) a window's own mark (the launcher puts it in its address) -> when it last asked
+        self.lead = None          # (0.23.0) the game the player follows, when two run on this PC: its address
+        self.lead_at = 0.0
         self.hud = None           # (0.4.0) the player's own report for the in-game icon
         self.hud_at = 0.0
         self.commands = []        # requests from the icon, waiting for the page
@@ -1033,8 +1045,17 @@ class GameBridge:
             boss_hp = self.boss_hp(data)
             request = self.request_of(data)
             now = time.monotonic()
+            front = b'"front":true' in data
             with self.lock:
-                self.state, self.received, self.boss_seen = state, now, boss_hp
+                # (0.23.0, NOX's battle trigger report) two games on one PC (dual boxing) both send here. Until now the
+                # last snapshot won, so a fight of the other character switched this one's music, back and forth. The
+                # player follows the game whose window is in front, else the one it followed; the others are answered.
+                if (self.lead is None or address == self.lead or front or asks or request
+                        or now - self.lead_at > self.LEAD_QUIET):
+                    self.lead, self.lead_at = address, now
+                leads = address == self.lead
+                if leads:
+                    self.state, self.received, self.boss_seen = state, now, boss_hp
                 own = self.owner and now - self.owner_at < self.OWNER_FRESH
                 battle = self.battle and now - self.owner_at < self.OWNER_FRESH
                 if asks and now - self.open_taken > self.OPEN_QUIET:
@@ -1043,7 +1064,7 @@ class GameBridge:
                     self.seen_seq = request[0]
                     self.take_request(request[1], now)
                 reply = {"own": own}
-                if battle:
+                if battle and leads:
                     reply["battle"] = True
                 if request:
                     reply["ack"] = request[0]
@@ -1071,7 +1092,8 @@ class GameBridge:
                 or not isinstance(raw[1], str)):
             return None
         name = raw[1][:24]
-        if name in ("toggle", "open") or name in GameBridge.COMMANDS or re.fullmatch(r"vol:(?:100|\d{1,2})", name):
+        if name in ("toggle", "open") or name in GameBridge.COMMANDS or re.fullmatch(r"vol:(?:100|\d{1,2})", name) \
+                or GameBridge.IN_MODE.fullmatch(name):
             return raw[0] % 1000000, name
         return None
 
@@ -1099,6 +1121,15 @@ class GameBridge:
             out, self.commands = self.commands, []
             return out
 
+    @staticmethod
+    def caps_of(raw):
+        """(0.23.0) {"v": 1, "listen": mode, "prev"/"toggle"/"next"/"volume": bool, "channel": text}, checked; else None."""
+        if not isinstance(raw, dict) or raw.get("v") != 1 or raw.get("listen") not in (
+                "game", "playlist", "radio", "podcast", "fishing", "venture", "mount"):
+            return None
+        return {"v": 1, "listen": raw["listen"], "channel": clean_text(raw.get("channel"))[:24],
+                **{k: raw.get(k) is True for k in GameBridge.CAPS}}
+
     def set_hud(self, raw):
         """(0.4.0) The player page's report for the icon: checked, bounded, never a file path."""
         if not isinstance(raw, dict):
@@ -1118,7 +1149,9 @@ class GameBridge:
                # (0.6.0) the icon's look (one of four, else Music Box), the sound profile's name, NOX's remarks
                "skin": raw.get("skin") if raw.get("skin") in ("musicbox", "crystal", "nox", "vsr") else "musicbox",
                "profile": text("profile", 20), "jokes": raw.get("jokes") is True,
-               "set": {**{k: settings.get(k) is True for k in ("show", "badge", "glow", "toast", "artist",
+               # (0.23.0) which controls mean something now, for the mini player; None from an older page
+               "caps": self.caps_of(raw.get("caps")),
+               "set": {**{k: settings.get(k) is True for k in ("show", "badge", "glow", "toast", "artist", "mini",
                                                                "quietInCombat", "hideInCutscene", "strictLock")},
                        # (0.7.0) restart the player window by itself after a crash (on unless switched off)
                        "autoRecover": settings.get("autoRecover") is not False}}
@@ -1150,9 +1183,13 @@ class GameBridge:
                 self.open_taken = time.monotonic()
             return asked
 
-    def seen_page(self):
+    def seen_page(self, window=None):
         with self.lock:
             self.page_at = time.monotonic()
+            if window:
+                if window not in self.windows and len(self.windows) >= 8:
+                    self.windows.pop(min(self.windows, key=self.windows.get))
+                self.windows[window] = self.page_at
 
     def said_bye(self):
         """(0.7.0) A page is going away (pagehide). A crash never says this, so a window that ends after it was closed
@@ -1205,6 +1242,7 @@ class WindowPrefs:
         self.data = Path(data)
         self.lock = threading.Lock()
         self.themed_available = False      # set by the launcher when it has a see-through window to offer
+        self.browsers = []                 # (0.23.0) set by the launcher: [{"id", "name", "note"}] this PC can use
 
     def _read(self, name):
         try:
@@ -1217,12 +1255,25 @@ class WindowPrefs:
         shape = self._read("window.json").get("shape")
         return shape if shape in self.SHAPES else "standard"
 
+    def _keep(self, **changes):
+        with self.lock:
+            self.data.mkdir(parents=True, exist_ok=True)
+            write_atomic(self.data / "window.json", json.dumps({**self._read("window.json"), **changes}) + "\n")
+
     def set_shape(self, shape):
         if shape not in self.SHAPES:
             raise ValueError("bad shape")
-        with self.lock:
-            self.data.mkdir(parents=True, exist_ok=True)
-            write_atomic(self.data / "window.json", json.dumps({"shape": shape}) + "\n")
+        self._keep(shape=shape)
+
+    def browser(self):
+        """(0.23.0, NOX's request of 30 Dec) the browser the Standard window opens in: "auto" or one of `browsers`."""
+        chosen = self._read("window.json").get("browser")
+        return chosen if isinstance(chosen, str) and re.fullmatch(r"[a-z]{2,16}", chosen) else "auto"
+
+    def set_browser(self, browser):
+        if browser != "auto" and browser not in [b["id"] for b in self.browsers]:
+            raise ValueError("bad browser")
+        self._keep(browser=browser)
 
     def prefs(self):
         return self._read("prefs.json")
@@ -1360,11 +1411,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, self.server.launcher.status())
         if path == "/api/window":
             return self.reply(200, {"shape": self.server.window.shape(),
-                                    "themedAvailable": self.server.window.themed_available})
+                                    "themedAvailable": self.server.window.themed_available,
+                                    "browser": self.server.window.browser(), "browsers": self.server.window.browsers})
         if path == "/api/prefs":
             return self.reply(200, self.server.window.prefs())
         if path == "/api/game":
-            self.server.game.seen_page()
+            self.server.game.seen_page(self.window_of_query())
             # (0.7.0) the in-game icon's requests go to the page that plays, never to a silent one
             page = self.page_of_query()
             commands = self.server.game.take_commands() if self.server.lease.may(page) else []
@@ -1402,6 +1454,11 @@ class Handler(BaseHTTPRequestHandler):
             if name == "page" and Lease.valid(value):
                 return value
         return None
+
+    def window_of_query(self):
+        """(0.23.0) "&win=<mark>": the window the launcher opened, by the mark it put in its address."""
+        match = re.search(r"[?&]win=([0-9a-f]{8})(?:&|$)", self.path)
+        return match.group(1) if match else None
 
     def stream(self, handle, media_type):
         length = os.fstat(handle.fileno()).st_size
@@ -1472,6 +1529,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(200, {"ok": self.server.window.set_prefs(body)})
                 if "shape" in body:
                     self.server.window.set_shape(body.get("shape"))
+                if "browser" in body:
+                    self.server.window.set_browser(body.get("browser"))
                 if body.get("reopen") is True:
                     self.server.game.ask_window("reopen")
                 return self.reply(200, {"ok": True, "shape": self.server.window.shape()})

@@ -126,6 +126,14 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(bosses, ["BOSS CHRONICLES 01-01 - The Tunnels Have Teeth.mp3", "BOSS CHRONICLES 01-02 - A Throne Built on Sorrow.mp3",
                                   "BOSS CHRONICLES 01-03 - When the Crown Breaks.mp3", "BOSS CHRONICLES 01-04 - VanaSync Boss Victory Fanfare.mp3"])
         extra = [e for e in extra if e not in bosses]
+        # (0.22.0) Before the World Awoke (A010), 01-05: extras, no slot
+        awoke = [e for e in extra if e.startswith("BEFORE THE WORLD AWOKE ")]
+        self.assertEqual(awoke, ["BEFORE THE WORLD AWOKE 01 - The Shore That Waited (Chamber Overture).mp3",
+                                 "BEFORE THE WORLD AWOKE 02 - The Sun Goes Down Twice.mp3",
+                                 "BEFORE THE WORLD AWOKE 03 - Kaerimichi.mp3",
+                                 "BEFORE THE WORLD AWOKE 04 - The Sun Goes Down Twice (Remix).mp3",
+                                 "BEFORE THE WORLD AWOKE 05 - The Shore That Waited (Piano Reprise).mp3"])
+        extra = [e for e in extra if e not in awoke]
         # (0.14.0, 0.14.1) Gilded Empire by CANDESCENCE, 01-06 of 12: extras, no slot
         gilded = [e for e in extra if e.startswith("GILDED EMPIRE ")]
         self.assertEqual(gilded, ["GILDED EMPIRE 01 - East of Everything.mp3", "GILDED EMPIRE 02 - Silk and Gold.mp3",
@@ -217,7 +225,7 @@ class CatalogTest(unittest.TestCase):
         shared, sets = load_shared()
         by = {s["id"]: s for s in sets}
         for set_id in ("G001", "G002", "G003", "G004", "G005", "G006", "A001", "A002", "A003", "A004", "A005", "A006",
-                       "A007", "A008", "A009", "P001"):
+                       "A007", "A008", "A009", "A010", "P001"):
             self.assertEqual(by[set_id]["art"], "/art/" + set_id + "/cover.webp")
         # (0.18.0) every track shows its set's cover, but for the one track with a picture of its own
         # (0.19.0) and the tracks of the two battle profiles that have a cover of their own: Vol. XX (variant 5, its
@@ -228,7 +236,10 @@ class CatalogTest(unittest.TestCase):
         profiles = {track_id: "/art/G001/profile-%d.webp" % volume(track) for track_id, track in shared.items()
                     if track["set"] == "G001" and volume(track) in (5, 6)}
         self.assertEqual(sorted(profiles.values()), ["/art/G001/profile-5.webp"] * 4 + ["/art/G001/profile-6.webp"] * 3)
-        self.assertEqual(own, {ROOTS: "/art/A007/" + ROOTS + ".webp", **profiles})
+        # (0.22.0) and the five songs of Before the World Awoke (A010), each with a picture of its own
+        ep = {track_id: "/art/A010/" + track_id + ".webp" for track_id, track in shared.items() if track["set"] == "A010"}
+        self.assertEqual(len(ep), 5)
+        self.assertEqual(own, {ROOTS: "/art/A007/" + ROOTS + ".webp", **profiles, **ep})
         # the bonus track is no battle theme: no mode, so no set, default or reset can choose it
         bonus = shared["1142a2df610662628fafe558647c4f4e"]
         self.assertEqual((bonus["set"], bonus["role"], bonus.get("mode"), bonus.get("variant"), bonus["volume"], bonus["bonus"]),
@@ -257,9 +268,10 @@ class CatalogTest(unittest.TestCase):
                           ("A005", "また、ヴァナ・ディールで。｜See You Again in Vana’diel"), ("A006", "Holiday Specials"),
                           ("A007", "VANA AFTER HOURS"),        # (0.18.0) a new album after them, the next unused id
                           ("A008", "The Dunes"),               # (0.19.0) and the next
-                          ("A009", "Melodies of Forever — Boss Chronicles Vol. 01")])      # (0.21.0)
+                          ("A009", "Melodies of Forever — Boss Chronicles Vol. 01"),       # (0.21.0)
+                          ("A010", "Before the World Awoke | 世界が目覚める前に")])      # (0.22.0)
         # (0.21.0) that album says it is never Radio's, for the set and for each of its tracks; no other one does
-        self.assertEqual([s["id"] for s in sets if s.get("radio") is False], ["A009"])
+        self.assertEqual([s["id"] for s in sets if s.get("radio") is False], ["A009"])      # (0.23.0) the EP A010 is on Radio
         self.assertEqual({t["set"] for t in shared.values() if t.get("radio") is False}, {"A009"})
         self.assertEqual(sum("radio" in t for t in shared.values()), 4)
         self.assertFalse(any("splitFrom" in s or s["name"] == "Launcher Themes" for s in sets))
@@ -415,7 +427,7 @@ class HTTPTest(unittest.TestCase):
     def test_packaged_art_only(self):
         self.assertIn("img-src 'self'", self.request("/")[1]["Content-Security-Policy"])
         # (0.17.0) the only pictures served: each set's cover.webp
-        for set_id in ("A001", "A004", "A005", "A006", "A007", "A008", "A009", "G001", "L001", "P001"):
+        for set_id in ("A001", "A004", "A005", "A006", "A007", "A008", "A009", "A010", "G001", "L001", "P001"):
             status, headers, payload = self.request("/art/" + set_id + "/cover.webp")
             self.assertEqual((status, headers["Content-Type"]), (200, "image/webp"))
             self.assertEqual(payload, (PACK.parent / "app/art" / set_id / "cover.webp").read_bytes())
@@ -431,7 +443,7 @@ class HTTPTest(unittest.TestCase):
             self.assertEqual((status, headers["Content-Type"]), (200, "image/webp"))
             self.assertEqual(payload, (PACK.parent / "app/art/G001" / ("profile-%d.webp" % variant)).read_bytes())
             self.assertNotEqual(payload, (PACK.parent / "app/art/G001/cover.webp").read_bytes())
-        for gone in ("/art/nox/Album_Cover.png", "/art/nox/05_CHASE_THE_WIND.png", "/art/A999/cover.webp", "/art/A010/cover.webp",
+        for gone in ("/art/nox/Album_Cover.png", "/art/nox/05_CHASE_THE_WIND.png", "/art/A999/cover.webp", "/art/A011/cover.webp",
                      # (0.19.0) a profile cover only where its own file is, under its one address
                      "/art/G001/profile-0.webp", "/art/G001/profile-4.webp", "/art/G001/profile-7.webp",
                      "/art/G001/profile-05.webp", "/art/G001/profile-5.png", "/art/G001/profile-5.webp/x",
@@ -543,7 +555,7 @@ class SharedCatalogTest(unittest.TestCase):
         self.assertEqual(sorted(bundled), sorted(shared))
         # (0.17.1) the albums run A001 to A006: Launcher Themes is retired, Holiday Specials is A006
         self.assertEqual([s["id"] for s in sets], ["G001", "G002", "G003", "G004", "G005", "G006", "A001", "A002", "A003",
-                                                   "A004", "A005", "A006", "A007", "A008", "A009", "P001"])    # (0.18.0) A007, (0.19.0) A008
+                                                   "A004", "A005", "A006", "A007", "A008", "A009", "A010", "P001"])    # (0.18.0) A007, (0.19.0) A008
         # gameplay sets hold gameplay tracks; (0.6.0) the VSR album (A002) holds listening music only
         # (0.12.0) a podcast series (P###) holds episodes only
         kinds = {"A": "album", "P": "podcast"}

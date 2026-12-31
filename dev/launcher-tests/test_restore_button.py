@@ -218,6 +218,29 @@ class Page(unittest.TestCase):
         keep.restore_world_copy({}, self.kit, "y.sql.gz", False)
         self.assertEqual(calls, [("restore", "y.sql.gz")])
 
+    def test_a_backup_from_before_a_reinstall_asks_again(self):
+        # (2026-12-29) the first try only asks; only a yes restores, and only then with other_world
+        from tkinter import filedialog
+        self.replace(filedialog, "askopenfilename", lambda **k: "x/db-manual-20261219-101500.sql")
+        self.replace(self.lp, "RestoreConfirm", lambda parent, name: types.SimpleNamespace(choose=lambda: True))
+        calls, asked, notes = [], [], []
+
+        def restore(cfg, path, kit, backup_first, log=None, other_world=False):
+            calls.append(other_world)
+            if not other_world:
+                raise trove.TroveRefusal(trove.OTHER_WORLD, "From another installation.")
+            return {"out": {}, "saved": None, "kept": None}
+        self.replace(trove, "restore_backup_file", restore)
+        self.page.load = lambda: None
+        self.page.coop = types.SimpleNamespace(log=None, note=notes.append, job=lambda work, done, label=None: done(work()))
+        for answer in (False, True):
+            self.replace(self.lp.messagebox, "askyesno", lambda title, text, **k: (asked.append((text, k["default"])), answer)[1])
+            self.page.restore_database()
+        self.assertEqual(calls, [False, False, True])
+        self.assertTrue(asked[0][0].startswith("From another installation.") and asked[0][1] == "no")
+        self.assertIn("not changed", notes[0])
+        self.assertEqual([b[0] for b in self.boxes], ["showinfo"])
+
     def test_the_question(self):
         box = self.lp.RestoreConfirm(self.root, "db-manual-20261219-101500.sql")
         self.addCleanup(lambda: box.winfo_exists() and box.destroy())

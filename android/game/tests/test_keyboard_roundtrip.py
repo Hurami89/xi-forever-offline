@@ -26,10 +26,11 @@ def program(root):
 
     editor = read(apply.DISPLAY, apply.BLOBS[apply.DISPLAY])
     host = read(apply.HOST, apply.BLOBS[apply.HOST])
-    registry = read("runtime/portable/winapi/reg.c", "2e5e2c69736f4cd9a25a7e00c11adf6ace944aee")
+    registry = read(apply.REGISTRY, apply.BLOBS[apply.REGISTRY])
     if not os.environ.get("XIFO_TEST_OLD"):
         editor = apply.display(editor)
         host = apply.keyboard(host)
+        registry = apply.registry(registry)
     return r"""
 #include <stdio.h>
 #include <stdlib.h>

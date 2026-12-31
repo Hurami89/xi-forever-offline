@@ -169,6 +169,79 @@ class GameTests(unittest.TestCase):
         self.assertEqual(lg.pol_trouble(cfg, whole), "")
         self.assertIn("value 1000", lg.pol_trouble(cfg, FakeReg()))
 
+    def _pol_install(self, lang="US"):
+        """The player's own installed game, whole on disk, and what Windows should say about it."""
+        ffxi, viewer = self.copy["ffxi"], self.copy["viewer"]
+        dll = os.path.join(viewer, "viewer", "com", lg.POLCORE_DLL[lang])
+        self._touch(ffxi, "FFXiMain.dll")
+        self._touch(viewer, "pol.exe")
+        self._touch(os.path.dirname(dll), os.path.basename(dll))
+        dll = viewer + "\\viewer\\com\\" + lg.POLCORE_DLL[lang]      # as Windows writes it (the tests run anywhere)
+        folder = rf"SOFTWARE\{lg.LANG_KEY[lang]}\InstallFolder"
+        polcore = rf"SOFTWARE\Classes\CLSID\{lg.POLCORE_CLSID[lang]}\InprocServer32"
+        return {"ffxi_client_dir": ffxi}, folder, polcore, dll, {(folder, "0001"): ffxi, (folder, "1000"): viewer,
+                                                                 (polcore, ""): dll, (polcore, "ThreadingModel"): "Both"}
+
+    def test_pol_repair(self):
+        # (2026-12-30, Dexee) every break pol_trouble names is put right, and only what is wrong is written
+        for lang in ("US", "EU", "JP"):
+            cfg, folder, polcore, dll, good = self._pol_install(lang)
+            self.assertEqual(lg.pol_repair_plan(cfg, FakeReg(good)), [])
+            for name, bad in (("1000", None), ("1000", ""), ("1000", 5), ("1000", "x" * 260), ("1000", "/gone")):
+                reg = FakeReg({**good, (folder, name): bad} if bad is not None else {k: v for k, v in good.items() if k != (folder, name)})
+                with self.subTest(lang=lang, viewer=bad):
+                    self.assertEqual([tuple(c) for c in lg.pol_repair_plan(cfg, reg)], [(folder, "1000", self.copy["viewer"])])
+            for bad in (None, "", 7, "polcore.dll", r"C:viewer\polcore.dll", "/gone/polcore.dll"):
+                values = dict(good)
+                values.pop((polcore, "")) if bad is None else values.update({(polcore, ""): bad})
+                with self.subTest(lang=lang, dll=bad):
+                    self.assertEqual(lg.pol_repair_plan(cfg, FakeReg(values)), [(polcore, "", dll)])
+            os.remove(dll.replace("\\", os.sep))
+
+    def test_pol_repair_whole_key_missing(self):
+        cfg, folder, polcore, dll, _good = self._pol_install()
+        reg = FakeReg({(polcore, lg.MSI_DESCRIPTOR): ["x>y"]})
+        changes = lg.pol_repair_plan(cfg, reg)
+        self.assertEqual(changes, [(folder, "1000", self.copy["viewer"]), (folder, "0001", self.copy["ffxi"]), (polcore, "", dll),
+                                   (polcore, "ThreadingModel", "Apartment"), (polcore, lg.MSI_DESCRIPTOR, None)])
+        plan, undo = lg.write_pol_repair(self.kit, changes, reg)
+        before = dict(reg.v)
+        self.assertEqual(lg.pol_repair_apply(plan, reg), 0)
+        with open(plan + ".done", encoding="utf-8") as handle:
+            self.assertEqual(handle.readline().strip(), "0")
+        self.assertEqual(lg.pol_trouble(cfg, reg), "")
+        self.assertEqual(lg.pol_repair_plan(cfg, reg), [])
+        self.assertIsNone(reg.get(polcore, lg.MSI_DESCRIPTOR))
+        with open(undo, encoding="utf-16", newline="") as handle:
+            text = handle.read()
+        self.assertTrue(text.startswith("Windows Registry Editor Version 5.00\r\n"))
+        self.assertIn("[HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\PlayOnlineUS\\InstallFolder]\r\n\"1000\"=-", text)
+        self.assertIn("\r\n@=-\r\n", text)
+        self.assertIn('"InprocServer32"=hex(7):78,00,3e,00,79,00,00,00,00,00', text)
+        self.assertEqual(before, {(polcore, lg.MSI_DESCRIPTOR): ["x>y"]})
+
+    def test_pol_repair_refuses_what_it_cannot_mend(self):
+        cfg, folder, polcore, dll, good = self._pol_install()
+        os.remove(dll.replace("\\", os.sep))               # PlayOnline itself is broken: nothing to point Windows at
+        with self.assertRaises(ValueError):
+            lg.pol_repair_plan(cfg, FakeReg(good))
+        self.assertEqual(lg.pol_repair_plan(dict(cfg, game_copy=True), FakeReg()), [])
+
+    def test_pol_repair_writes_only_playonline_values(self):
+        cfg, folder, polcore, _dll, _good = self._pol_install()
+        for change in ((r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", "x", "evil.exe"), (folder, "0002", "x"),
+                       (folder, "1000", None), (polcore, "Other", "x"), (polcore, lg.MSI_DESCRIPTOR, "x")):
+            plan = os.path.join(self.kit, "plan.json")
+            with open(plan, "w", encoding="utf-8") as handle:
+                json.dump({"changes": [[folder, "1000", "ok"], list(change)]}, handle)
+            reg = FakeReg()
+            self.assertEqual(lg.pol_repair_apply(plan, reg), 1)
+            self.assertEqual(reg.v, {})                      # not even the good one before it
+
+    def test_reg_file_values(self):
+        self.assertEqual([lg._reg_file_value(v) for v in (None, 1, b"\x01\xff", 'C:\\a "b"')],
+                         ["-", "dword:00000001", "hex:01,ff", '"C:\\\\a \\"b\\""'])
+
     def test_msi_descriptors_removed_during_the_game_and_put_back(self):
         # the official installer is an MSI: its descriptor made COM load the retail DLLs whatever the default value
         # said (2026-11-18: crash in the retail FFXiMain.dll right after the switch)

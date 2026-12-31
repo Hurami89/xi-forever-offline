@@ -1232,7 +1232,7 @@ class LogsPage(w.ScrollPage):
         trouble = w.Card(self.body, "Troubleshooting")
         trouble.pack(fill="x", pady=(10, 0))
         trouble.note("When a dev asks for your logs, press Bundle logs for the devs. It makes one zip and opens its folder: "
-                     "drag that zip into Discord.", wrap=980)
+                     "drag that zip into Discord. It also lists your add-ons, plugins, HD packs, shaders and mods.", wrap=980)
         bar = tk.Frame(trouble.body, bg=PANEL)
         bar.pack(fill="x", pady=(4, 2))
         self.bundle_btn = w.button(bar, "Bundle logs for the devs", self.make_bundle, primary=True, small=True)
@@ -1242,6 +1242,17 @@ class LogsPage(w.ScrollPage):
         self.bundle_said = tk.Label(trouble.body, text="", bg=PANEL, fg=DIM, font=(UI_FONT, 9), anchor="w",
                                     justify="left", wraplength=980)
         self.bundle_said.pack(fill="x", pady=(2, 0))
+        # (2026-12-30, Dexee) only there while something is wrong with a player's own installed PlayOnline (App.check_pol)
+        self.pol_box = tk.Frame(trouble.body, bg=PANEL)
+        self.pol_why = tk.Label(self.pol_box, text="", bg=PANEL, fg=GOLD, font=(UI_FONT, 10), anchor="w", justify="left",
+                                wraplength=980)
+        self.pol_why.pack(fill="x", pady=(8, 4))
+        self.pol_btn = w.button(self.pol_box, "Repair PlayOnline's settings", self.repair_pol, small=True)
+        self.pol_btn.pack(anchor="w")
+        self.pol_seen, self.pol_busy = "", False
+        self.pol_said = tk.Label(trouble.body, text="", bg=PANEL, fg=FG, font=(UI_FONT, 9), anchor="w", justify="left",
+                                 wraplength=980)
+        self.pol_said.pack(fill="x")
 
         # the links that sat beside PLAY: PLAY's character screen does all three; these open them directly
         more = w.Card(self.body, "Characters and windows")
@@ -1266,6 +1277,27 @@ class LogsPage(w.ScrollPage):
         w.button(bar, "Start the world only (for another game client)", app.start_world_only, small=True).pack(side="left")
         self.tick()
 
+    def repair_pol(self):
+        if self.pol_busy:
+            return
+        self.pol_busy = True
+        try:
+            self.pol_said.configure(text=self.app.repair_pol())
+        finally:
+            self.pol_busy = False
+
+    def show_pol(self):
+        """The Repair button comes when PLAY has found PlayOnline's settings broken, and goes once they are right."""
+        found = getattr(self.app, "pol_trouble", "") or ""
+        if found == self.pol_seen:
+            return
+        self.pol_seen = found
+        if found:
+            self.pol_why.configure(text=f"PlayOnline's settings in Windows look broken: {found}.")
+            self.pol_box.pack(fill="x", before=self.pol_said)
+        else:
+            self.pol_box.pack_forget()
+
     def make_bundle(self):
         """Bundle logs for the devs: the zip is made in the background, then its folder opens with it selected."""
         if getattr(self, "bundling", False):
@@ -1282,7 +1314,9 @@ class LogsPage(w.ScrollPage):
                                                 logs_dir=G.LOGS, ashita_dir=app.cfg.get("ashita_dir"),
                                                 mariadb_dir=app.cfg.get("mariadb_dir"),
                                                 vanacore_dir=lb.vanacore_folder(G.HERE, app.cfg, G.LOGS),
-                                                setup=lb.setup_lines(G.HERE, app.cfg))
+                                                setup=lb.setup_lines(G.HERE, app.cfg),
+                                                game_dir=app.cfg.get("ffxi_client_dir"),
+                                                boot_name=app.cfg.get("ashita_boot"))
             except Exception as e:
                 done["error"] = e
 
@@ -1323,6 +1357,7 @@ class LogsPage(w.ScrollPage):
                 colour = app.dots[name].cget("fg")
                 if dot.cget("fg") != colour:
                     dot.configure(fg=colour)
+            self.show_pol()
             end = app.log.index("end-1c")
             if end != self.seen:
                 self.seen = end
@@ -1588,20 +1623,28 @@ class CharactersPage(w.ScrollPage):
         import launcher_trove as trove
         cfg, coop = self.app.cfg, self.coop
 
-        def work():
+        def work(other_world=False):
             try:
                 if path.lower().endswith(".gz"):
                     return ("ok", keep.restore_world_copy(cfg, G.HERE, path, backup_first, log=coop.log))
-                return ("ok", trove.restore_backup_file(cfg, path, G.HERE, backup_first, log=coop.log))
+                return ("ok", trove.restore_backup_file(cfg, path, G.HERE, backup_first, log=coop.log, other_world=other_world))
             except keep.KeepError as e:
                 return ("no", str(e))
-            except (trove.TroveRefusal, RuntimeError) as e:
+            except trove.TroveRefusal as e:
+                return ("other" if e.code == trove.OTHER_WORLD and not other_world else "no", str(e))
+            except RuntimeError as e:
                 return ("no", str(e))
             except Exception as e:
                 return ("no", f"The restore stopped: {type(e).__name__}: {e}")
 
         def done(result):
             kind, value = result
+            if kind == "other":                 # (2026-12-29) a backup from before a reinstall: only after a second yes
+                if messagebox.askyesno(title, value + "\n\nReplace the world you have now?", icon="warning", default="no", parent=self):
+                    coop.job(lambda: work(True), done, f"Restoring your world from {name}. This can take several minutes...")
+                else:
+                    coop.note("Nothing was restored. Your world was not changed.")
+                return
             if kind != "ok":
                 coop.note(value)
                 messagebox.showwarning(title, value, parent=self)
@@ -1615,6 +1658,7 @@ class CharactersPage(w.ScrollPage):
                 pass
             if value["saved"]:
                 text += f" Your world from before is saved as {os.path.basename(value['saved'])}."
+            text += "".join(" " + note for note in (value["out"] or {}).get("notes", ()))
             coop.note(text)
             if value["kept"]:
                 text += "\n\nThe copy the restore kept of your world from before was not removed: " + value["kept"]

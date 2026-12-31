@@ -164,13 +164,14 @@ def nibble(slots, element):
     return (int(slots) >> (4 * (element - 1))) & 15
 
 
-def attach_element(item_id):
+def attach_element(item_id, costs=None):
     """(element 1..8, what it costs) of an attachment; (0, 0) for anything else."""
     row = ATTACH.get(item_id)
     if not row:
         return 0, 0
+    slots = costs.get(item_id, row[1]) if costs else row[1]
     for element in range(1, 9):
-        cost = nibble(row[1], element)
+        cost = nibble(slots, element)
         if cost:
             return element, cost
     return 0, 0
@@ -182,10 +183,10 @@ def capacity(frame, head):
     return [nibble(f, e) + nibble(h, e) for e in range(1, 9)]
 
 
-def used(items):
+def used(items, costs=None):
     out = [0] * 8
     for item_id in items:
-        element, cost = attach_element(item_id)
+        element, cost = attach_element(item_id, costs)
         if element:
             out[element - 1] += cost
     return out
@@ -207,7 +208,7 @@ def part_name(item_id):
     return pretty(row[0]) if row else f"attachment {item_id}"
 
 
-def fit_reason(frame, head, items, item_id):
+def fit_reason(frame, head, items, item_id, costs=None):
     """The way the map server checks an attachment: None when it fits, else the reason."""
     if item_id not in ATTACH:
         return "not an attachment"
@@ -215,8 +216,8 @@ def fit_reason(frame, head, items, item_id):
         return "already on"
     if len(items) >= SLOTS:
         return f"all {SLOTS} slots are full"
-    element, cost = attach_element(item_id)
-    have, room = used(items)[element - 1], capacity(frame, head)[element - 1]
+    element, cost = attach_element(item_id, costs)
+    have, room = used(items, costs)[element - 1], capacity(frame, head)[element - 1]
     if have + cost > room:
         return f"not enough {ELEMENTS[element - 1]} capacity ({have} of {room} used, it needs {cost})"
     return None
@@ -348,7 +349,16 @@ def later_allowed(rates):
 def context(conn, charid, mate, free, later):
     """What this world and this squad allow for one mate: her own level, the two switches, and what the squad has."""
     owned = set() if free else squad_parts(conn, charid) | own_parts(conn, charid)
-    return {"level": sq.job_level(mate, mate["mjob"]), "free": bool(free), "later": bool(later), "owned": owned}
+    # Era SQL changes some attachment costs. Keep the effective values with this world's setup.
+    try:
+        rows = sq._all(conn, "SELECT itemid, element FROM item_puppet WHERE slot = 3")
+    except Exception as exc:
+        if getattr(exc, "errno", None) != 1146 and "no such table: item_puppet" not in str(exc).lower():
+            raise
+        rows = []  # Standalone squad databases may omit server item data.
+    costs = {int(item): int(slots) for item, slots in rows if slots and int(item) in ATTACH}
+    return {"level": sq.job_level(mate, mate["mjob"]), "free": bool(free), "later": bool(later),
+            "owned": owned, "costs": costs}
 
 
 def has(ctx, item_id):
@@ -368,7 +378,7 @@ def attach_why(frame, head, items, item_id, ctx):
         return "later", "it is from after this world's era"
     if not has(ctx, item_id):
         return "locked", "your squad does not have one yet (trade one to a squad mate)"
-    why = fit_reason(frame, head, items, item_id)
+    why = fit_reason(frame, head, items, item_id, ctx.get("costs"))
     return ("fit", why) if why else (None, None)
 
 
@@ -436,7 +446,7 @@ def record(conn, charid, mate, ctx, R):
     frame, head, items, held, left = settle(wanted, ctx, R)
     rec = {"frame": frame, "head": head, "attach": items, "held": held, "left": left, "custom": state == 1,
            "preset": preset, "chosen": state != 1 and 2 <= state < len(R["order"]) + 2, "role_preset": role_preset,
-           "role": role, "level": ctx["level"], "saved": saved}
+           "role": role, "level": ctx["level"], "saved": saved, "costs": ctx.get("costs")}
     if saved["M"] == 0:
         rec["maneuvers"], rec["man_from"] = preset_wanted(preset or role_preset, R)["maneuvers"], "preset"
     elif saved["M"] == 9:
@@ -455,8 +465,8 @@ def part_state(rec, ctx, item_id):
         return "locked"
     if len(rec["attach"]) >= SLOTS:
         return "full"
-    element, cost = attach_element(item_id)
-    if used(rec["attach"])[element - 1] + cost > capacity(rec["frame"], rec["head"])[element - 1]:
+    element, cost = attach_element(item_id, rec.get("costs"))
+    if used(rec["attach"], rec.get("costs"))[element - 1] + cost > capacity(rec["frame"], rec["head"])[element - 1]:
         return "cap"
     return "fits"
 
@@ -472,7 +482,7 @@ def part_rows(rec, ctx, element=0, text=""):
     for item_id in ATTACH_ORDER:
         if ATTACH[item_id][3] and not ctx["later"]:
             continue
-        el, cost = attach_element(item_id)
+        el, cost = attach_element(item_id, rec.get("costs"))
         name = part_name(item_id)
         # An attachment and the inventory item traded to unlock it have different IDs.
         if element and el != element:
@@ -489,7 +499,7 @@ def part_preview(rec, row):
     item_id, name, element, cost, _state = row
     idx = element - 1
     room = capacity(rec["frame"], rec["head"])[idx]
-    have = used(rec["attach"])[idx]
+    have = used(rec["attach"], rec.get("costs"))[idx]
     return (f"{name}   {ELEMENT_LABELS[idx]} {cost}   ({have}/{room} used)\n"
             f"Attachment {item_id}   Trade item {ATTACH[item_id][2]}")
 
@@ -498,7 +508,7 @@ def state_text(rec, row):
     """A row's state in a few words."""
     _id, _name, element, cost, state = row
     if state == "cap":
-        free = capacity(rec["frame"], rec["head"])[element - 1] - used(rec["attach"])[element - 1]
+        free = capacity(rec["frame"], rec["head"])[element - 1] - used(rec["attach"], rec.get("costs"))[element - 1]
         return f"needs {cost} {ELEMENT_LABELS[element - 1]}, {max(0, free)} free"
     return {"on": "attached", "fits": "fits", "full": "all 12 slots are used", "locked": "your squad has none yet"}[state]
 
@@ -514,7 +524,7 @@ def why_text(rec, row, who):
     if state == "full":
         return "All 12 slots are used: take an attachment off first."
     if state == "cap":
-        have, room = used(rec["attach"])[element - 1], capacity(rec["frame"], rec["head"])[element - 1]
+        have, room = used(rec["attach"], rec.get("costs"))[element - 1], capacity(rec["frame"], rec["head"])[element - 1]
         return (f"Not enough {label} capacity: {have} of {room} used, {name} needs {cost}. Take a {label} attachment "
                 f"off, or choose a frame or head with more {label}.")
     return (f"Your squad does not have {name} yet. In the game, trade one to a squad mate (or !squad give): every "
@@ -578,7 +588,7 @@ def change(conn, charid, mate, rec, ctx, R, verb, value=None):
         frame, head = (value, head) if verb == "frame" else (frame, value)
         kept, dropped = [], []
         for item_id in items:
-            (kept if fit_reason(frame, head, kept, item_id) is None else dropped).append(item_id)
+            (kept if fit_reason(frame, head, kept, item_id, ctx.get("costs")) is None else dropped).append(item_id)
         _save_own(conn, charid, mate_id, frame, head, kept)
         off = (" No longer fits, taken off: " + ", ".join(part_name(i) for i in dropped) + ".") if dropped else ""
         return True, f"{name}: {pretty(value)} {verb}.{off}"

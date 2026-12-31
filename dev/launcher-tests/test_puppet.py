@@ -167,6 +167,29 @@ class SetupInForce(unittest.TestCase):
         self.assertIn("it needs 2", pp.fit_reason("harlequin", "harlequin", rec["attach"], 8459))
         self.assertEqual(rec["attach"], [8452, 8453])
 
+    def test_era_costs_apply_to_the_loadout_and_add_list(self):
+        self.conn.execute("CREATE TABLE item_puppet (itemid INT, slot INT, element INT)")
+        self.conn.executemany("INSERT INTO item_puppet VALUES (?,3,?)", [(8452, 3), (8451, 1), (8459, 2)])
+        rec, ctx = self.rec(free=True, later=True)
+        rec.update(frame="harlequin", head="harlequin", attach=[8452, 8453])
+        spring, = pp.part_rows(rec, ctx, text="2241")
+        self.assertEqual(spring[3], 3)
+        first, = pp.part_rows(rec, ctx, text="2240")
+        self.assertEqual(first, (8451, "Inhibitor", 1, 1, "cap"))
+        self.assertIn("5/5 used", pp.part_preview(rec, first))
+        self.assertEqual(pp.state_text(rec, first), "needs 1 Fire, 0 free")
+        ok, why = pp.change(self.conn, 7, mate(), rec, ctx, BUILT_IN, "attach", 8451)
+        self.assertFalse(ok)
+        self.assertIn("5 of 5 used", why)
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM char_vars").fetchone()[0], 0)
+
+        rec["attach"] = [8452, 8449]
+        self.assertEqual(pp.part_state(rec, ctx, 8451), "fits")
+        self.assertEqual(pp.part_state(rec, ctx, 8459), "cap")
+        self.assertTrue(pp.change(self.conn, 7, mate(), rec, ctx, BUILT_IN, "attach", 8451)[0])
+        self.assertEqual(self.rec(free=True, later=True)[0]["attach"], [8452, 8449, 8451])
+        self.assertEqual(pp.attach_element(8452), (1, 2))  # Another world can still use the base data.
+
     def test_equipped_preview_counts_the_selected_part_once(self):
         rec, ctx = self.rec(free=True, later=True)
         rec.update(frame="harlequin", head="harlequin", attach=[8451])

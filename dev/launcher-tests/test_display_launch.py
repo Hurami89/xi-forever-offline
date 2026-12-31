@@ -124,6 +124,7 @@ class Display(unittest.TestCase):
     def test_close_keeps_graphics_without_play(self):
         close = self.method("on_close")
         close.__globals__["ERASING"] = SimpleNamespace(is_set=lambda: False)
+        close.__globals__["restoring"] = lambda: False
         close.__globals__["messagebox"] = SimpleNamespace(askyesno=lambda *_: False)
         closed = []
         page = SimpleNamespace(collect_draw=lambda: {"world": 1, "entity": 2})

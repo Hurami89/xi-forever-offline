@@ -16,11 +16,28 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • XIFO Hub on Android: your own Confirm button stays after a new login.
 • XIFO Hub on Android: Download also repairs an old copy of the two game libraries. A repair that was stopped goes on where it left off, also with little space free.
 • My world on this phone: PLAY waits for every part of the world, and the world no longer starts a program again after you pressed Stop.
+• My world on this phone saves your characters: Server > Players > Characters has Save now and Restore, and every character is saved when it logs off. Pick any folder on the phone, or a Google Drive folder. They are the PC's own .xichar files, so a character can move between your phone and your PC. Thanks UnNamedKiller.
+• My world on this phone has an auction house: Rules > Auction house, off until you choose Stock only, or Stock and buy, which also buys what you list. Same items and prices as on PC. Thanks UnNamedKiller.
+• XIFO Hub on Android: add your own Ashita add-ons. This phone > Add-ons > Install your own add-on takes a .zip or a .lua file. It starts switched off; install only add-ons you trust. Thanks UnNamedKiller.
+• These come with newer phone tools: open Server > Updates and tap Update phone tools with the world stopped.
 • 3DS setup picks another free port when Windows keeps the usual one, so "no first area for zone 235" no longer stops it. It also repairs a copy that was cut short, on your PC and on the SD card.
 • 3DS setup checks that the first area is whole before it goes on the SD card, and keeps your last working app if a new copy goes wrong.
 
+### Add-ons
+• Autobox plays Puppetmaster: Deploy and the maneuvers in your sheet are used now, on new and saved sheets. Maneuvers wait while you are Overloaded. Thanks UnNamedKiller.
+• Squad Trade's Gear view opens again instead of closing with an error. Thanks UnNamedKiller.
+
 ### Era+
 • Era+ characters have mounts now: earn them in the classic content and ride with /mount. !mounts lists the ones you still miss. Era stays with chocobos.
+
+### VanaSync
+• New album: Before the World Awoke | 世界が目覚める前に, a five-song EP by J-NULL × NØX. Find it in Playlist Mode and in the XIFO app; each song has its own artwork. It plays on Radio too. Thanks JØ.
+• Battle music starts with a real fight: the moment you draw on a monster, or with the first hit, shot, spell or attack by or against your party. Targeting or walking past a monster starts nothing, and a monster you left behind no longer keeps it going. Thanks JØ and NØX.
+• Playing two characters on one PC? The music follows the game window in front.
+• If the player freezes or crashes, the launcher reopens it more reliably, and a song that gets stuck starts again where it was.
+• Pick the browser the player opens in: More settings > Window and look.
+• New controls under the song: Previous, Play or Pause, Next, Mute and volume. The player also has its own taskbar icon, designed by JØ and NØX.
+• New mini player beside the in-game icon, off until you choose it: More settings > In-game icon > Mini player on the icon.
 
 ### Crystal Boy
 • New game: Pom Pop! Moogle Mail. Help a moogle courier pop his way through sixty deliveries across twelve zones. It is the Courier Recollection, Bluffnix's reward for the Gobbiebag Part VI in Lower Jeuno.
@@ -28,6 +45,8 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • Already finished Part VI? The Courier Recollection comes to your delivery box.
 • Moogle Tennis joins Crystal Boy. Scout seven rivals and play for the trophy in Ru'Lude Gardens. Bluffnix gives you the Rally Recollection for The Gobbiebag Part VII. If you finished it earlier, check your delivery box.
 • After three hours of play, log back in for 35,000 gil, a Page from the Dragon Chronicles, an Anniversary Ring and another 1% experience under Signet.
+• Blitzball surfaces on the Crystal Boy. Run a six-a-side team through league seasons and cups, scout free agents, learn techniques by marking rivals, or take a team of Vana'diel's heroes into the water. It is the Blitz Recollection, Bluffnix's reward for The Gobbiebag Part VIII. If you finished that part earlier, check your delivery box.
+• Three hours of Blitzball pay 40,000 gil, a Page from the Dragon Chronicles, an Anniversary Ring and another 1% experience under Signet at your next log in.
 
 ### Squadmates
 • Plan > Support: choose when healers cure the tank, by the tank's jobs and the healer's job, and whether it gets Regen. It follows the tank the monster is really on, so an off tank that takes over gets the cures. Thanks blitz.
@@ -43,6 +62,38 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • Back takes you to the page of the list you came from.
 • Your world closes cleanly when a menu is still open.
 • A late answer to an old question can no longer dismiss the wrong squad mate or send the wrong message. Next and Prev always show your squad and rule sets as they are now.
+
+### Squads
+• Gear you trade to a squad mate shows up in the Gear view right away, and Reload always asks for the newest list.
+• The Gear view no longer keeps asking the server when your squad owns no gear yet.
+• Profile has a Close button of its own, and /sq sheet close shuts it too. Unsaved gear changes are asked about first.
+• Paladin mates are no longer told they miss Banishga, which Paladins do not learn in this era.
+• Renaming a gear set changes it for that job only, not for another job with a set of the same name.
+• Squad bags: the Power Gi from Overnight Delivery and the White Cape from Distant Loyalties can be bought for your mates once you did the quest.
+• With Geomancer and Rune Fencer on, Geomancers can put merits into Geomancy and Handbell skill.
+• The Automaton page and menu count Fire and the other elements the way your world does, so a part that does not fit is no longer offered.
+• Camp: monsters that have not appeared yet no longer show as level 0 or get picked for a pull.
+• Merits: a squad mate restored from a backup no longer shows twice.
+• Gambits: "Uses MP" is now called "Maximum MP above 0". Merits or gear can give a Ranger MP, so use Party role to pick who gets Refresh. Your saved rules stay the same.
+• Squad mates no longer pick up spells for free that still need a scroll, after a recall or by shopping in town. Spells they already know stay.
+• Auto gear compares a Light Crossbow and its bolts with stat ammo, so a White Mage can wear a Mantra Coin. Rangers, Corsairs, pullers and slots you locked keep their crossbow.
+• A puller that gets stuck on its way back no longer sends the whole camp after a monster far away.
+• Gambits: "Use in turn" on an enemy item, such as Terroanima, now keeps its wait for the whole party or alliance.
+• Corsairs: Quick Draw is a menu, so pick a shot by name, such as Fire Shot. The Gambits lists only offer the shots now. A saved rule with Quick Draw is skipped until you change it.
+
+### More fixes
+• StinkShell shows each line once, also when two launchers are open.
+• XIFO Hub on Android: in Borderless, taps should land where you see the buttons, also near the right edge. The soft keyboard button keeps working after you change areas.
+• Linux setup goes on where a stopped server download left off, instead of starting over.
+• An update that stops halfway keeps your working launcher and is offered again, so it can finish.
+• Co-op: Take back never quietly uses the character from before the visit. When the last saved copy is missing or damaged it asks you first, and No keeps the visit open.
+• Puppetmaster: Inhibitor costs 1 Fire in the game's own menu too, as it always did in your world.
+• Your Rules stay safe when a save is cut short, and the launcher tells you when it cannot save them.
+• XIFO Hub on Android: Windowed mode also stays set when you play on another world.
+• Linux: a first start of Proton that failed is tried again with PLAY, and a program that has already ended no longer keeps your character logged in.
+• !merits list shows both merit groups of your current job in chat, also for the optional jobs whose tab the game hides.
+• Co-op: a visitor marked LEAVING has a Return help button that says what to do next.
+• Ventures: the Wingrats in Garlaige Citadel are bats again, not a rabbit.
 
 ## v0.5.10 · 28 December 2026
 
@@ -196,7 +247,10 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • Tools: the XI Forever Character Editor installs its newest version, 2.0.12.
 • PLAY checks every custom item for missing data, not only some, and points you to Repair when one is broken.
 • An add-on texture pack no longer hides the name of the Spire item.
-• A new Normal character no longer starts as Era because you once began an Era character with the same name.
+• A new Normal character no longer starts as Era, Iron, Steel, Silver or Randomized because you once began one with the same name. This holds in a world open to friends too. Thanks Dexee.
+• Create a Character says that choosing Era or Era+ is permanent, and log bundles now include your list of characters waiting to start.
+• PLAY says when PlayOnline's settings in Windows are broken, and SYSTEM > Logs now has a button that repairs them. The old values are kept in a file first. Thanks Dexee.
+• Older Windows worlds no longer warn about latin1 at every start. Your saved data is not touched. Thanks Dexee.
 • A world with Pankration switched off keeps Zandjarl's rings you already own: PLAY puts their item data back when an update left it out.
 • XIFO Hub on Android: a fix for Windowed going back to another mode at the next start.
 • XITrove: Stop stays in view during a long sale, and the count shows how many pieces are listed.

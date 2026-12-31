@@ -8,6 +8,7 @@ The add-on and the bridge talk through three files in Ashita's config/addons/sti
   people.txt  written by the bridge: "#me|<screen name>" for each local character, then the people in the room
 No tkinter here. Tests: dev/launcher-tests/test_stinkshell.py.
 """
+import errno
 import json
 import os
 import secrets
@@ -20,6 +21,8 @@ FOLDER = os.path.join("config", "addons", "stinkshell")
 KEY_FILE = "stinkshell.json"            # in the kit folder: this launcher's own random key (never sent to anyone else)
 SCREEN_LIMIT = 24                      # relay's 15-character name plus "website: " or "discord: "
 KEEP_TIMEOUT = 75                      # tolerate four missed 15-second heartbeats
+_bridges = {}                          # one reader/writer for each shared Ashita folder
+_bridges_lock = threading.Lock()
 
 
 def key_for(kit):
@@ -206,15 +209,63 @@ class Bridge:
             self.seq = max(since, max((int(line["seq"]) for line in lines), default=cursor))
 
     # ---------------------------------------------------------------- the thread
+    def _try_lock(self):
+        """Keep the same file in place. Closing it releases the OS lock, even on a crash."""
+        handle = open(self.path("bridge.lock"), "a+b")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            handle.close()
+            if error.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                return None
+            raise
+        return handle
+
     def start(self):
-        if self.thread and self.thread.is_alive():
-            return
         os.makedirs(self.folder, exist_ok=True)
-        for name in ("in.txt", "out.txt"):
-            open(self.path(name), "w").close()
-        self.stop_flag.clear()
-        self.thread = threading.Thread(target=self.run, daemon=True)
-        self.thread.start()
+        folder = os.path.normcase(os.path.realpath(self.folder))
+        with _bridges_lock:
+            if self.thread and self.thread.is_alive():
+                return
+            owner = self._try_lock()
+            previous = _bridges.get(folder)
+            if previous is not None:
+                previous.stop()
+            try:
+                if owner is not None and previous is None:
+                    for name in ("in.txt", "out.txt"):
+                        open(self.path(name), "w").close()
+                self.stop_flag.clear()
+                self.thread = threading.Thread(target=self._serve, args=(folder, owner), daemon=True)
+                self.thread.start()
+                _bridges[folder] = self
+            except Exception:
+                if owner is not None:
+                    owner.close()
+                raise
+
+    def _serve(self, folder, owner):
+        # A previous long poll can take 25 seconds to finish. Wait off the UI
+        # thread and preserve messages queued by the game during the handover.
+        try:
+            while owner is None:
+                if self.stop_flag.wait(0.5):
+                    return
+                owner = self._try_lock()
+            if not self.stop_flag.is_set():
+                self.run()
+        finally:
+            if owner is not None:
+                owner.close()
+            with _bridges_lock:
+                if _bridges.get(folder) is self:
+                    del _bridges[folder]
 
     def stop(self):
         self.stop_flag.set()
@@ -222,6 +273,13 @@ class Bridge:
     def run(self):
         sender = threading.Thread(target=self.send_loop, daemon=True)
         sender.start()
+        try:
+            self.poll_loop()
+        finally:
+            self.stop_flag.set()
+            sender.join()  # the folder is still ours while a send finishes
+
+    def poll_loop(self):
         wait = 2
         while not self.stop_flag.is_set():
             if self.name is None:

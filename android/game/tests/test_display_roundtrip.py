@@ -38,6 +38,7 @@ def compile_program(folder):
 #include <errno.h>
 #include <math.h>
 #define FFXI_MOBILE 1
+#define __ANDROID__ 1
 static int g_display_live, g_now_w, g_now_h, g_host_touched;
 static float g_ui_aspect, transform;
 static void user32_set_ui_aspect(float v) { transform = v; }
@@ -94,7 +95,14 @@ static int SDL_RenamePath(const char *tmp, const char *dst) {
 #define FFXI_MODERN 1
 #define frametrace_presented() ((void)0)
 #define d3d8_window() 1u
-#define user32_set_window(...) ((void)0)
+static int client_w, client_h, window_mode;
+static void user32_set_window(uint32_t hwnd, int mode, int w, int h) {
+    /* Mode 3 substitutes the physical desktop. Mode 2 uses the requested
+       borderless client dimensions. The drawable stays full screen. */
+    window_mode = mode;
+    client_w = mode == 3 ? 2400 : w;
+    client_h = mode == 3 ? 1080 : h;
+}
 #define rd32(...) 0u
 #define rd8(...) 0
 #define wr32(...) ((void)0)
@@ -115,7 +123,26 @@ static void menu_apply(int w, int h) { target_w = w; target_h = h; }
 }
 int main(int argc, char **argv) {
     if (argc != 3) return 1;
-    if (!strcmp(argv[1], "resume")) {
+    if (!strcmp(argv[1], "touch") || !strcmp(argv[1], "saved_touch")) {
+        g_mode = atoi(argv[2]);
+        if (!strcmp(argv[1], "saved_touch")) {
+            g_win_w=2280; g_win_h=1026; g_menu_w=1140; g_menu_h=512;
+        }
+        modern_window_size(2280, 1026, 1140, 512);
+        display_apply();
+        if (client_w != 2280 || client_h != 1026 || back_w != client_w || back_h != client_h) return 95;
+        if (g_mode != atoi(argv[2]) || window_mode != (g_mode == 3 ? 2 : g_mode)) return 96;
+        /* Render to the safe area and invert the mapping at both edges.
+           ImGui uses the back buffer divided by the add-on scale. */
+        for (int i = 0; i <= 10; ++i) {
+            float x = i * 110.0f, tap = 54 + x * 2 * 2300 / back_w;
+            float hit = (tap - 54) * client_w / 2300 / 2;
+            if (fabsf(hit - x) > 0.01f) return 97;
+        }
+        modern_window_size(2280, 1026, 1140, 512);
+        display_apply();
+        if (attempts != 1) return 98;
+    } else if (!strcmp(argv[1], "resume")) {
         fail_resize = 1;
         window_resized(1, 1280, 720);
         display_apply();
@@ -248,6 +275,14 @@ class Display(unittest.TestCase):
     def invoke(self, action, mode=1):
         result = subprocess.run([self.exe, action, str(mode)], cwd=self.root, capture_output=True)
         self.assertEqual(result.returncode, 0, (action, mode, result.returncode, result.stderr))
+
+    def test_borderless_touch_tracks_scaled_backbuffer(self):
+        for mode in (0, 1, 3):
+            with self.subTest(mode=mode):
+                self.invoke("touch", mode)
+
+    def test_cached_borderless_size_still_syncs_on_first_fit(self):
+        self.invoke("saved_touch", 3)
 
     def test_compositor_resize_can_fail_for_a_frame_on_resume(self):
         self.invoke("resume")

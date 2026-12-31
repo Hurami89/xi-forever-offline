@@ -16,7 +16,8 @@ What changes:
   - "Only this phone" is one more way players connect: the world at 127.0.0.1, which needs no Wi-Fi;
   - the phone builds released versions, the ones PC players have, unless its owner switches to the newest work
     (the Updates card). A server that was installed before this keeps following the newest work;
-  - a new server starts as "Only this phone".
+  - a new server starts as "Only this phone";
+  - the auction house (Rules) runs the launcher's own simulator, of the version the phone runs (phone_ah.py).
 """
 import hashlib
 from pathlib import Path
@@ -26,8 +27,8 @@ HERE = Path(__file__).resolve().parent
 KIT = HERE.parents[1]
 SOURCE = "android/server/"
 AUTHOR = "UnNamedKiller"
-VERSION, CODE = "1.18", 25      # XIFO Server's own version and versionCode (app/AndroidManifest.xml)
-REVISION = 9                    # raise with every change here to the phone setup script
+VERSION, CODE = "1.28", 35      # XIFO Server's own version and versionCode (app/AndroidManifest.xml)
+REVISION = 1                    # raise with every change here to the phone setup script
 TOOLS = CODE * 100 + REVISION   # what the phone tools call themselves: above every XIFO Server versionCode
 PACKAGE = "com/xifo/servercontrol/"
 PAGES = "com.xifo.servercontrol.MainActivity"
@@ -35,15 +36,15 @@ LOCALHOST = "127.0.0.1"
 
 # SHA-256 of every file in android/server: what the edits below were written for. The folder holds nothing else
 # but its README.md (SOURCE_ZIP is the archive they came out of, "XIFO-Server-app-source.zip").
-SOURCE_ZIP = "09e998b7cacbe17e4229049c603f72fb8bc099e1a79efafd3419a0c779c3692a"
+SOURCE_ZIP = "1c47baaa6a28a1b0de52cf11dca11860ca903d7d04b4cf933b9fb726df727a14"
 FILES = {
-    "app/AndroidManifest.xml": "7f94354df2192328410e19ac41054780be996f1f4fd8cbc67429e199bb79b556",
+    "app/AndroidManifest.xml": "6344c206d00a96a821a3369f897bb0a4e1aa4ba9a36df5ae94a0f17f1dfefda6",
     "app/assets/fonts/FONTS-LICENSE.txt": "f47d1cf71cc39b567cbcc94920f8513ad2fbe5f5c45fbda55f5f8789ce7bd13c",
     "app/src/com/xifo/servercontrol/ApkProvider.java": "0a9132bd50fb0676f557c571c71fe23e754ee545e901ebddde94a69e89c5a343",
     "app/src/com/xifo/servercontrol/CrashCatcher.java": "03f47206e6f2db7d0385c8a70dd8778c8b3fe19dc15e0e56e82e787c71369454",
     "app/src/com/xifo/servercontrol/Icon.java": "8ac4d10eb4ff2fa321feffd98d89e35787add3a007391a2a01e6d4cfebd89864",
     "app/src/com/xifo/servercontrol/Look.java": "a782f35d8dab4bb11fd288d632dad567ed406059391d01169aa8e09eff45e929",
-    "app/src/com/xifo/servercontrol/MainActivity.java": "32f53acab841e426056c2e6ca1c0115c5880f342f984004a619f499c46d452ee",
+    "app/src/com/xifo/servercontrol/MainActivity.java": "cb7f25e02db8eec4949a902833dc8577bd95a5fe9145f3e11976ddcbf7206e1d",
     "app/src/com/xifo/servercontrol/Notifier.java": "9d5b79bbb4798089d06369c720098985c5574778266517203a47f2ec43b93b00",
     "app/src/com/xifo/servercontrol/SetupKit.java": "2aba6eb87339608c9d3983e5a8081bbb9e0be50f483061b4a40d74a0016d7238",
     "app/src/com/xifo/servercontrol/Termux.java": "cea80f541898ecb6df69b03b546912dd92254876e877d875be88f6df56b8bf71",
@@ -58,11 +59,16 @@ FILES = {
     "app/res/drawable-xhdpi/ic_stat_xifo.png": "e4b6c41d0f008ddb071461a7365b1baa76ded1121fac5177ed441a30138ac72e",
     "app/res/drawable-xxhdpi/ic_stat_xifo.png": "7a83cf70b658e8fe9d778316463143d0bc7c56b82805572411f439fbcfab029f",
     "app/res/drawable-xxxhdpi/ic_stat_xifo.png": "6d5662bdd1d23dc4312b630f86458624ee1b8c087c6dfd7f8ec6d6bf000a96e7",
+    "server/ah_craft_prices.json": "b3710c5572aec1426947b1cc939590fcbcaa4c6a4b13952cdd5bf69ac624cea3",
+    "server/ah_famous_prices.json": "de88ca1d4682861027d4cbda6a9d6367f2a145fd90fc6d8cb12993846afdf66c",
+    "server/ah_npc_prices.json": "bc103a358b4fa0e8a1e2cbe86c1c51d9ea449a52efcaa5dc4cf1afcd307ae373",
     "server/launcher_bridge6.py": "268c4ed2a70bab56d83a2120074256197b1795cf29def8ee256c4c7b59f0aefb",
-    "server/make_setup.py": "02f145454d3e8a8f3856e403e449c78def91b09b34d6dde75feb6acfe6a67364",
+    "server/make_setup.py": "9f74b1b2f58a32f45dc77a06d7befeadf7f11d2bf924bcc701bac9e909f37aeb",
     "server/relay.sh": "d04be20259914eb3527957a8ae0729e69bb8dde59adec3dec0fcb1c33fd94f07",
-    "server/setup.template.sh": "d8a505f767495b29ec9764501fc2b7672799d3d601c3e45363affc6686cf21ff",
+    "server/setup.template.sh": "db40be6439b72ec8002a11330e7861afa712d1143d143fd119e024567de289fc",
     "server/xifo_accounts.py": "778be6e44a2a87be9fb6663d7772e050de09c2d9d29fe53b75895d3e25e32de3",
+    "server/xifo_ah_sim.py": "1c50a23ba6dbfc9f39d2331206522e6e657e6e2040dc4370f769070c0327857b",
+    "server/xifo_autosave.py": "a2ac8cb83aca50936afb6ad7f45409db4e2e9667b8ba9c0e4a548d3fe3d8b42d",
     "server/xifo_chars.py": "e90be0db78a3f228106e631780f3a85d71626095fdb23f2493f06e8c21f23c1e",
     "server/xifo_coop.py": "acc6e60f59f72f49c59f46f9c3ef0f488614d81da573c6c389ab1239ef4cce8d",
     "server/xifo_gm.py": "85c4b1ccb97b0511da39f995fe8e5382e13fd9f5c96767d990ae075a3344fedb",
@@ -86,9 +92,29 @@ PARTS = (("@@XIFOCTL_LUA@@", "xifoctl.lua"), ("@@XIFO_ACCOUNTS_PY@@", "xifo_acco
          ("@@BOT_HABITS_LUA@@", "zz_xifo_phone_bot_habits.lua"), ("@@XIFO_RULES_PY@@", "xifo_rules.py"),
          ("@@XIFO_COOP_PY@@", "xifo_coop.py"), ("@@XIFO_CHARS_PY@@", "xifo_chars.py"), ("@@XIFO_RELAY_SH@@", "relay.sh"),
          ("@@XIFO_BRIDGE6_PY@@", "launcher_bridge6.py"), ("@@XIFO_SERVMES_LUA@@", "xifo_server_message.lua"),
-         ("@@XIFO_GM_PY@@", "xifo_gm.py"), ("@@XIFO_PERF_PY@@", "xifo_perf.py"), ("@@XIFO_GM_LUA@@", "xifo_gm_queue.lua"))
+         ("@@XIFO_GM_PY@@", "xifo_gm.py"), ("@@XIFO_PERF_PY@@", "xifo_perf.py"), ("@@XIFO_GM_LUA@@", "xifo_gm_queue.lua"),
+         ("@@XIFO_AUTOSAVE_PY@@", "xifo_autosave.py"), ("@@XIFO_AH_PY@@", "xifo_ah_sim.py"),
+         ("@@XIFO_AH_NPC_JSON@@", "ah_npc_prices.json"), ("@@XIFO_AH_FAMOUS_JSON@@", "ah_famous_prices.json"),
+         ("@@XIFO_AH_CRAFT_JSON@@", "ah_craft_prices.json"))
 # the setup script XIFO Server VERSION carries, before this app's edits: its own packager makes exactly this
-SCRIPT_AS_SENT = "da35fca43a3b1195c5ce7ee6cdc10f04a7be79a38b2b77b19ca40fcb99283c0c"
+SCRIPT_AS_SENT = "b50985b0bf7fc9db7ab52b29a90180766f86e5fa17727e1862ff9233d835d1a3"
+
+# (XIFO Hub) The auction house. XIFO Server 1.28 carries a copy of ah_sim.py that also needs server_spells.py, which the
+# phone does not get, so it stops at once; and its copy ages. The phone fetches the launcher's files of its own version
+# anyway (get_launcher_kit): ah_sim.py, server_spells.py and the prices come with them, and phone_ah.py runs them.
+AH_RUNNER = "phone_ah.py"
+AH_EDITS = (
+    ("KIT_FILES=('/launcher_*.py' /travel/fast_travel.lua)\n",
+     "KIT_FILES=('/launcher_*.py' /travel/fast_travel.lua /ah_sim.py /server_spells.py '/ah_*.json')\n"),
+    ('ah_config() {\n    mkdir -p "$AH_DIR"\n',
+     'ah_config() {\n    mkdir -p "$AH_DIR"\n'
+     '    # (XIFO Hub) the launcher\'s own simulator and prices, of the version this phone runs\n'
+     '    cp -f /root/xifo-kit/ah_sim.py /root/xifo-kit/server_spells.py /root/xifo-kit/ah_*prices*.json "$AH_DIR/" 2>/dev/null || true\n'),
+    ('"db_name":"xidb"}, open(sys.argv[2],"w"))\' "$XIFO_PASS_FILE" "$AH_DIR/config.json"\n',
+     '"db_name":"xidb","server_dir":sys.argv[3]}, open(sys.argv[2],"w"))\' "$XIFO_PASS_FILE" "$AH_DIR/config.json" "$XIFO_SRV"\n'),
+    # (9: the database lock. A program that keeps it open would hold up every later command)
+    ('run $extra) >> "$XIFO_LOGS/ah.log" 2>&1 </dev/null &\n', 'run $extra) >> "$XIFO_LOGS/ah.log" 2>&1 </dev/null 9>&- &\n'),
+)
 
 # What the app must be allowed, beyond what the Hub page and the game need.
 PERMISSIONS = (
@@ -196,6 +222,10 @@ def main_activity(s):
                      ("fonts/Cinzel-Bold.ttf", "xifo/fonts/Cinzel-Bold.ttf")):
         s = replace(s, f'Typeface.createFromAsset(getAssets(), "{old}");\n',
                     f'Typeface.createFromAsset(getAssets(), "{new}");\n')
+    # 1.28 offers its own tools whenever the numbers differ. Here only over older ones: a phone that tried a newer
+    # test build keeps the newer tools
+    s = replace(s, "                boolean older = have != app;\n", "                boolean older = have < app;\n")
+    s = replace(s, "                // any other number means the tools came from another build (for example a test script): update them\n", "")
     # "newer phone tools" is about the setup script this app carries, not about the app's own version
     s = replace(s, "            return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;\n",
                 f"            return {TOOLS};       // (XIFO Hub) the phone tools this app carries: android/game/xifoserver.py\n")
@@ -881,6 +911,8 @@ def phone_setup(kit=KIT, edited=True):
         s = replace(s, KIT_OLD, KIT_NEW)
         s = replace(s, CHECK_OLD, CHECK_NEW)
         s = replace(s, CONFIG_OLD, CONFIG_NEW)
+        for old, new in AH_EDITS:
+            s = replace(s, old, new)
         s = replace(s, 'echo "XIFO_UPDATE_DONE $(git -C "$XIFO_SRV" rev-parse --short HEAD)"\n',
                     'echo "XIFO_UPDATE_DONE $(installed_version)"\n')
         # what a phone starts with, before anything is fetched: the tools update and the full setup
@@ -894,6 +926,8 @@ def phone_setup(kit=KIT, edited=True):
         part = read(kit, "server/" + name).decode("utf-8").rstrip("\n")
         if mark in part or re.search(r"@@XIFO[A-Z0-9_]*@@|@@BOT_HABITS_LUA@@", part):
             raise ValueError(f"{name} holds a mark of the setup template")
+        if edited and name == "xifo_ah_sim.py":
+            part = (HERE / AH_RUNNER).read_text(encoding="utf-8").rstrip("\n")
         if edited and name == "xifo_rules.py":
             for old, new in RULES_EDITS:
                 part = replace(part, old, new)

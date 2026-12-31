@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.23.0 — Battle music at the right moment, a watched window, and one row of controls (2026-12-30)
+
+From NØX's two reports of J-NULL's playtest and their Signature UX proposal. Add-on 0.9.0.
+
+- **Battle music starts with a real fight.** Drawing on a monster starts it at once, before the first hit; so does the first
+  hostile action by or against you, your party or a pet: a hit, a shot, a finished spell or ability, or a monster attacking
+  one of you. A target, a monster nearby or an attack you only asked for starts nothing. What was wrong: a monster that had
+  gone out of view still counted as fighting you, so the battle music could stay on until (and before) the next fight; and
+  the add-on looked for the monster you fight in the wrong place, so drawing alone never started the music.
+  `/vanasync battle` says what started the last fight; `/vanasync battle aggro` switches to "only when I draw".
+- **Two games on one PC:** the player follows the game whose window is in front. Before, a fight of the other character
+  switched this one's music.
+- **The window is watched again when a VanaSync browser was still open.** Edge can keep running on the player's own profile
+  after its window closed, and then takes the next window over. The launcher now finds that browser by the profile it runs on
+  and watches it as its own. Browsers on any other profile are never touched. A window it cannot find is never closed.
+- **Sound that stands still** while the page runs is started again at the same place (three times in five minutes at most).
+  Export diagnostics now tells a stuck sound, a page that stood still and a silent game apart.
+- **Choose the browser** (More settings > Window and look): Automatic, an installed Edge, Chrome, Brave or Vivaldi, or
+  Windows' default browser. A default browser that cannot open a window of its own opens a tab; the note there says what
+  that means.
+- **One row of controls** under the track: Previous, Play or Pause, Next, Mute and the volume that sounds now. What means
+  nothing right now is faint and says why.
+- **The player has its own icon** on the taskbar, J-NULL and NØX's Crystal Signal. The launcher keeps its own.
+- **Mini player in the game** (More settings > In-game icon, off): an arrow on the icon opens the track, the same controls
+  and the volume beside it. It is closed at login and closes by itself in a fight, a cutscene, while you type and between
+  areas. Mouse only.
+- **Before the World Awoke is on Radio.** Untick it there if you want it only when you pick it.
+
+## 0.22.0 — Before the World Awoke (2026-12-30)
+
+J-NULL and NØX's five-track EP, Beta Testers' Edition.
+
+- **New album: Before the World Awoke | 世界が目覚める前に (A010):** The Shore That Waited — 帰る場所 (Chamber Overture), The Sun
+  Goes Down Twice, 帰り道, The Sun Goes Down Twice (Remix) and The Shore That Waited — 帰る場所 (Piano Reprise). Search also
+  finds the songs under their earlier names.
+- **A picture for every song** while it plays; the album shows its cover.
+- **It plays when you pick it.** It was not on Radio in this version, and no game music changes.
+
 ## 0.21.0 — Boss Chronicles Vol. 01 and the Boss Victory Fanfare (2026-12-27)
 
 J-NULL and NØX's four recordings for Boss Encounter Melodies, and the victory fanfare of their technical handoff v1.4.

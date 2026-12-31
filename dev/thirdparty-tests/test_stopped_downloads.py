@@ -6,6 +6,7 @@ import io
 import os
 import shutil
 import sys
+import tarfile
 import tempfile
 import unittest
 import urllib.error
@@ -304,6 +305,83 @@ class ItemDownload(Base):
             self.get(fetch)
         self.assertEqual(calls, ["u"])
         self.sleep.assert_not_called()
+
+
+class LinuxServerSetup(Base):
+    def setUp(self):
+        super().setUp()
+        self.item = next(i for i in tp.load_manifest(KIT, "linux") if i["id"] == "server")
+        self.found = {"url": "u", "name": "xi-forever-offline-server-v0.5.10-linux-x64.tar.gz",
+                      "sha256": self.sha, "version": "v0.5.10"}
+
+    def get(self):
+        return tp._download_with_tries(self.item, self.folder, self.found, log=self.lines.append)
+
+    def test_server_restarts_at_the_last_byte_and_verifies_the_combined_file(self):
+        self.answers = [Answer(self.data[:2300], length=10000), self.rest(2300)]
+        path = self.get()
+        self.assertEqual(self.asked, [None, "bytes=2300-"])
+        with open(path, "rb") as handle:
+            self.assertEqual(handle.read(), self.data)
+        self.assertEqual(self.found["sha256_actual"], self.sha)
+
+    def test_three_cutoffs_then_pressing_install_again_resumes_and_extracts(self):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as archive:
+            for name in ("xi_map", "sql/example.sql"):
+                member = tarfile.TarInfo("server/" + name)
+                member.size = len(self.data)
+                archive.addfile(member, io.BytesIO(self.data))
+        self.data = buf.getvalue()
+        self.found["sha256"] = hashlib.sha256(self.data).hexdigest()
+        self.answers = [Answer(self.data[:1000], length=len(self.data)), self.rest(1000), self.rest(2000)]
+        for reply in self.answers[1:]:
+            reply.buf = io.BytesIO(reply.buf.read(1000))
+        dest = os.path.join(self.folder, "server")
+        with mock.patch.object(tp, "resolve", return_value=self.found):
+            with self.assertRaises(tp.StoppedEarly):
+                tp.install(self.item, self.folder, None, server=dest, log=self.lines.append)
+            self.assertFalse(os.path.exists(os.path.join(dest, "xi_map")))
+            self.assertEqual(self.asked, [None, "bytes=1000-", "bytes=2000-"])
+            self.answers = [self.rest(3000)]
+            self.assertEqual(tp.install(self.item, self.folder, None, server=dest, log=self.lines.append), "v0.5.10")
+        self.assertEqual(self.asked[-1], "bytes=3000-")
+        self.assertTrue(os.path.isfile(os.path.join(dest, "xi_map")))
+        self.assertTrue(os.path.isfile(os.path.join(dest, "sql", "example.sql")))
+
+    def test_invalid_resume_range_cannot_mix_two_downloads(self):
+        self.answers = [Answer(self.data[:3000], length=10000), self.rest(2000), self.rest(3000)]
+        self.get()
+        self.assertEqual(self.asked, [None, "bytes=3000-", "bytes=3000-"])
+
+    def test_a_host_that_ignores_the_range_can_restart_from_zero(self):
+        self.answers = [Answer(self.data[:2000], length=10000), Answer(self.data)]
+        self.get()
+        self.assertEqual(self.asked, [None, "bytes=2000-"])
+
+    def test_a_rejected_saved_offset_starts_a_fresh_verified_copy(self):
+        refused = urllib.error.HTTPError("u", 416, "Range not satisfiable", {}, None)
+        self.answers = [Answer(self.data[:2000], length=10000), refused, Answer(self.data)]
+        self.get()
+        self.assertEqual(self.asked, [None, "bytes=2000-", None])
+
+    def test_mismatch_cannot_be_installed_or_reused(self):
+        self.answers = [Answer(b"x" * 1000, length=10000), self.rest(1000)]
+        with self.assertRaisesRegex(RuntimeError, "checksum"):
+            self.get()
+        self.assertFalse(os.path.isfile(os.path.join(self.folder, "downloads", "server", self.found["name"])))
+        self.answers = [Answer(self.data)]
+        self.get()
+        self.assertEqual(self.asked, [None, "bytes=1000-", None])
+
+    def test_a_different_published_digest_never_resumes_the_old_part(self):
+        self.answers = [Answer(self.data[:1000], length=10000), ConnectionResetError(), ConnectionResetError()]
+        with self.assertRaises(ConnectionResetError):
+            self.get()
+        self.found["sha256"] = hashlib.sha256(b"replacement").hexdigest()
+        self.answers = [Answer(b"replacement")]
+        self.get()
+        self.assertEqual(self.asked, [None, "bytes=1000-", "bytes=1000-", None])
 
 
 if __name__ == "__main__":

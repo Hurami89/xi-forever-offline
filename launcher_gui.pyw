@@ -2820,6 +2820,16 @@ class GfxModTab(tk.Frame):
 ERASING = threading.Event()
 
 
+def restoring():
+    """(2026-12-29) Is THIS launcher restoring a backup just now? It is not closed meanwhile (on_close)."""
+    try:
+        import launcher_trove
+        held = launcher_trove.busy(HERE) or {}
+        return held.get("what") == "restore" and held.get("pid") == os.getpid()
+    except Exception:
+        return False
+
+
 class UpdatesTab(tk.Frame):
     """The Settings page: a GM account for testing, and updates from Phoenix. setup_gm.py and server_update.py do the work; this page shows what they say."""
 
@@ -2947,6 +2957,10 @@ class UpdatesTab(tk.Frame):
     def setup_again(self):
         if ERASING.is_set():                        # (it closes this launcher: not while the world is being started over)
             messagebox.showwarning("Starting the world over", "The world is being started over. Wait for the message that "
+                                   "says it is done, then run setup again.", parent=self)
+            return
+        if restoring():
+            messagebox.showwarning("Restoring a backup", "A backup is being restored (CHARACTERS). Wait for the message that "
                                    "says it is done, then run setup again.", parent=self)
             return
         if self.app.running:
@@ -5449,10 +5463,7 @@ class App(tk.Tk):
             return
         self.rates = self.rates_tab.collect()
         self.saved_play_rates = dict(self.rates)  # before any session-only Hardcore, Era or DLSS overrides
-        try:
-            core.save_rates(HERE, self.rates)
-        except OSError:
-            pass
+        self.save_rules(self.rates)
         try:                                   # (2026-11-23) HARDCORE: the server's hardcore files, and PLAY HARDCORE's rules
             import launcher_hardcore_gui       # for this session only (rates.json above stays your own)
             self.rates = launcher_hardcore_gui.before_play(self, self.rates)
@@ -5793,7 +5804,7 @@ class App(tk.Tk):
         place and on the same page: the same code as a start, so each theme changes exactly what it changes at a start.
         Not while the world runs (launcher_theme's set_theme waits for the next start then), nor while the world is being
         started over (the theme waits for the next start then too)."""
-        if self.running or ERASING.is_set():
+        if self.running or ERASING.is_set() or restoring():
             return
         try:
             x, y = self.winfo_x(), self.winfo_y()
@@ -5817,6 +5828,17 @@ class App(tk.Tk):
         except tk.TclError:
             pass
 
+    def save_rules(self, rates):
+        while True:
+            try:
+                core.save_rates(HERE, rates)
+                return
+            except OSError as problem:
+                if not messagebox.askretrycancel("Rules could not be saved",
+                        f"{core.rates_path(HERE)}\n\n{problem}\n\nCheck free space and write access, then retry. "
+                        "Cancel continues without saving these changes.", parent=self):
+                    return
+
     def on_close(self):
         # (2026-12-20, Discord "Server Crashing after World Reset") closing while the world was being started over stopped
         # the database half way: the world stayed empty and the game could not start. Not until it is done.
@@ -5824,6 +5846,11 @@ class App(tk.Tk):
             messagebox.showwarning("Starting the world over", "The world is being started over (SYSTEM > Settings). Closing "
                                    "the launcher now would leave your world half made, and the game would not start.\n\n"
                                    "Wait for the message that says it is done (a few minutes), then close.", parent=self)
+            return
+        if restoring():
+            messagebox.showwarning("Restoring a backup", "A backup is being restored (CHARACTERS). Closing the launcher now "
+                                   "would cut that short.\n\nWait for the message that says it is done (a few minutes), then "
+                                   "close.", parent=self)
             return
         if self.running and not messagebox.askyesno("Quit", "The servers are running. Stop them and quit?"):
             return
@@ -5840,9 +5867,9 @@ class App(tk.Tk):
         # (2026-11-21, Tasou: "Squad gets all gear" was unticked again after a restart) the Rules page is kept on quit too,
         # not only when PLAY is pressed
         try:
-            core.save_rates(HERE, self.rates_tab.collect())
-        except Exception:
-            pass
+            self.save_rules(self.rates_tab.collect())
+        except Exception as problem:
+            messagebox.showwarning("Rules could not be saved", str(problem), parent=self)
         # Keep a change made after PLAY or before closing without PLAY. Preserve empty automatic size fields.
         try:
             if getattr(self, "graphics_tab", None) is not None:
@@ -6135,6 +6162,11 @@ class App(tk.Tk):
                 problem = wk.unfinished_world(cfg, HERE)
                 if problem:
                     raise RuntimeError(problem)
+            try:                              # (2026-12-30, Dexee) an older Windows world: latin1 as its default, a warning at every start
+                if not dev:
+                    launcher_setup.ensure_charset(cfg, log=self.say)
+            except Exception as e:
+                self.say(f"Could not check the database's text setting ({e}) - starting anyway.")
             try:                              # the map server stops at start when a trigger is missing
                 if not dev:                   # (a dev install's database is brought up to date by dbtool below)
                     launcher_setup.ensure_triggers(cfg, cfg["server_dir"], log=self.say)
@@ -6583,6 +6615,16 @@ class App(tk.Tk):
             self.say(f"Still waiting for confirmation from xi_map after {seconds} seconds. Continuing startup.")
         return seconds
 
+    def log_setup(self, boot):
+        """The add-ons and plugins this start loads, and what changed since the last PLAY, in launcher.log only."""
+        try:
+            import launcher_setup_report as report
+            mode = report.mode_text(getattr(self, "hardcore_mode", 0), getattr(self, "hardcore_perma", False))
+            for line in report.play_lines(LOGS, self.ashita, boot, self.cfg.get("ffxi_client_dir"), mode):
+                self.q.put(("logfile", line))
+        except Exception as e:                  # (a list for the devs never stops a PLAY)
+            self.q.put(("logfile", f"Setup: could not be listed ({type(e).__name__})."))
+
     def launch_ashita(self):
         if linux is not None:
             return self.launch_ashita_linux()
@@ -6604,6 +6646,7 @@ class App(tk.Tk):
         self.logfiles.append(alog)
         boot = getattr(self, "launch_boot", None) or cfg.get("ashita_boot", core.DEFAULT_BOOT)      # the GM game starts with its own boot file
         self.launch_boot = None
+        self.log_setup(boot)
         self.apply_game_lang(boot)
         if cfg.get("game_copy"):     # our own copy of the game: point PlayOnline at it until every game window closes
             import launcher_game as lg
@@ -6972,7 +7015,46 @@ class App(tk.Tk):
 
     def say_pol_trouble(self):
         self.say(f"PlayOnline's settings in Windows look broken: {self.pol_trouble}. The game may close right after it "
-                 "starts. Installing PlayOnline again puts them right.")
+                 "starts. SYSTEM > Logs > Repair PlayOnline's settings puts them right.")
+
+    def repair_pol(self):
+        """(2026-12-30, Dexee) The button on SYSTEM > Logs: says what will be written, keeps the old values in a .reg file,
+        and has Windows ask for permission. Returns the line the page shows, or '' when the player said no."""
+        import launcher_game as lg
+        again = "Installing PlayOnline again puts it right."
+        try:
+            changes = lg.pol_repair_plan(self.cfg)
+        except ValueError as e:
+            return f"The launcher can't repair this one: {e} {again}"
+        except Exception as e:
+            return f"PlayOnline's settings could not be read ({e})."
+        if not changes:
+            self.pol_trouble = ""
+            return "PlayOnline's settings in Windows are fine. Nothing was changed."
+        if core.is_running("xiloader") or core.is_running("pol"):
+            return "Close the game and PlayOnline first, then press this again."
+        shown = "\n".join(f"\u2022 {value}" for _path, _name, value in changes if value and value != lg.POL_THREADING)
+        if not messagebox.askyesno("Repair PlayOnline's settings", "Windows will be told again where PlayOnline is:\n\n"
+                                   f"{shown}\n\nThe old values are kept in a file first, and no game file is changed. "
+                                   "Windows may ask for permission next: choose Yes.\n\nRepair it?", parent=self):
+            return ""
+        try:
+            plan, undo = lg.write_pol_repair(HERE, changes)
+            run_elevated(["polrepair", plan])
+            for _ in range(120):
+                if os.path.exists(plan + ".done"):
+                    break
+                self.update()
+                time.sleep(0.25)
+            left = lg.pol_trouble(self.cfg)
+        except Exception as e:
+            return f"PlayOnline's settings were not repaired ({e})."
+        self.pol_trouble = left
+        if left:
+            return f"PlayOnline's settings are still not right: {left}. {again}"
+        said = f"PlayOnline's settings are repaired. Press PLAY. The old values are in {undo} (double-click it to undo this)."
+        self.say(said)
+        return said
 
     def explain_quick_close(self, began, appdata=None, launched_at=None):
         """(2026-11-22) A game that closes within a minute of starting says nothing about why: the loader's own log does.
@@ -7043,6 +7125,7 @@ class App(tk.Tk):
         self.logfiles.append(alog)
         boot = getattr(self, "launch_boot", None) or cfg.get("ashita_boot", core.DEFAULT_BOOT)
         self.launch_boot = None
+        self.log_setup(boot)
         core.check_offline_boot(self.ashita, boot)
         try:
             lang = linux.apply_boot_lang(os.path.join(self.ashita, "config", "boot", boot), linux.game_lang(cfg))

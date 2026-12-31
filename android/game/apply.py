@@ -53,6 +53,7 @@ PACKAGER = "tools/build_android_apk.py"
 LOGIN = "host/signin/lsb_login.c"
 DISPLAY = "host/modern.c"
 HOST = "host/host64.c"
+REGISTRY = "runtime/portable/winapi/reg.c"
 # git blob ids at REVISION
 BLOBS = {
     MANIFEST: "ffd33426bec13b72f9a1ab5a4996bedfaf86f46e",
@@ -62,6 +63,7 @@ BLOBS = {
     LOGIN: "cdbc278c4f342afbff7bbf2d8474ff3a100bd3f4",
     DISPLAY: "bcf58956207a536cdddd676fd84402cb034a7b82",
     HOST: "28a580f90a780d3a8fd5bb78aee560dc6bb89f4c",
+    REGISTRY: "2e5e2c69736f4cd9a25a7e00c11adf6ace944aee",
 }
 JAVA = ("Json.java", "Pin.java", "HubException.java", "HubHttp.java", "HubApi.java", "BackupCode.java",
         "Fetch.java", "GameFiles.java", "Addons.java", "Vault.java", "Look.java", "LocalWorld.java", "Stink.java",
@@ -605,6 +607,11 @@ static void xifo_keyboard_follow(void)
 			return;
 		}
 		xifo_owner = player;
+	} else if (bound && cur == 1 && xifo_pending) {
+		/* Assigning a button while the keyboard is already On is still
+		 * an explicit request. Keep it for this character if a zone
+		 * reloads an older cnf.dat, just as after a successful SET. */
+		xifo_owner = player;
 	} else if (!bound || cur == 2)
 		xifo_owner = 0;
 	if (xifo_pending) {
@@ -706,7 +713,15 @@ def display(s):
 		menu_size(menu_w, menu_h, 1.0f, &mw, &mh);
 	else
 		menu_size(w, h, scale_now(), &mw, &mh);
-	if (w == g_win_w && h == g_win_h && mw == g_menu_w && mh == g_menu_h)
+	int sync_borderless = 0;
+#ifdef __ANDROID__
+	/* A cached resolution can match the first fitted buffer even when
+	 * the initial borderless window still has desktop dimensions. */
+	static int fitted_once;
+	sync_borderless = !fitted_once && g_mode == 3;
+	fitted_once = 1;
+#endif
+	if (!sync_borderless && w == g_win_w && h == g_win_h && mw == g_menu_w && mh == g_menu_h)
 		return;
 	g_win_w = w, g_win_h = h;
 	g_menu_w = mw, g_menu_h = mh;
@@ -740,6 +755,15 @@ def display(s):
 		menu_size(w, h, scale, &mw, &mh);
 #else
 """ + fit + "#endif\n")
+    # On Android the outer surface is always fullscreen. A desktop-sized
+    # client (mode 3) stretches hit testing past the fitted back buffer.
+    # Give user32 the sized borderless variant while retaining the player's
+    # actual mode in the game and in settings.reg.
+    window = "		user32_set_window(hwnd, g_mode, w, h);"
+    s = replace(s, window, """#ifdef __ANDROID__
+		user32_set_window(hwnd, g_mode == 3 ? 2 : g_mode, w, h);
+#else
+""" + window + "\n#endif")
     # During resume the compositor can announce a valid size before the
     # back buffer accepts it. A failed first resize cleared g_display_live,
     # leaving menus at the old logical size until a second user action.
@@ -819,6 +843,11 @@ def display(s):
 
 def keyboard(s):
     """Keep the original mobile default until the player edits this binding in the game."""
+    # Android already passes settings.reg as the writable overlay. If the
+    # sign-in screen also names it as a final file, display edits bypass the
+    # in-memory registry and a subsequent pad save reverts the display mode.
+    signin = '\t\t\tif (!nfinals)\n\t\t\t\tfinals[nfinals++] = strdup(sr.settings_reg);'
+    s = replace(s, signin, signin.replace('!nfinals', '!nfinals && (!overlay || strcmp(overlay, sr.settings_reg))'))
     # settings.reg is automatically loaded after the saved control overlay.
     # A stale pad map in that display file used to mask an explicit edit,
     # including a new keyboard binding. Explicit --reg-final still wins.
@@ -888,11 +917,22 @@ def keyboard(s):
     return replace(s, read, marker + read + legacy)
 
 
+def registry(s):
+    """Preserve the last good settings if a write fails, including on close."""
+    return replace(s, '\tfclose(f);\n\tplat_rename(tmp, g_overlay);', r"""	int failed = ferror(f);
+	if (fclose(f) || failed) {
+		remove(tmp);
+		fprintf(stderr, "[registry] Could not save settings. Kept the previous file.\n");
+		return;
+	}
+	plat_rename(tmp, g_overlay);""")
+
+
 def plan(root, cfg):
     """{path under root: bytes} for everything the overlay writes."""
     out = {}
     edits = {MANIFEST: manifest, ACTIVITY: activity, STARTER: starter, PACKAGER: lambda s: packager(s, cfg),
-             LOGIN: login, DISPLAY: display, HOST: keyboard}
+             LOGIN: login, DISPLAY: display, HOST: keyboard, REGISTRY: registry}
     for name, edit in edits.items():
         data = (root / name).read_bytes()
         if blob(data) != BLOBS[name]:

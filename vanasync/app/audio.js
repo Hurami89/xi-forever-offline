@@ -49,6 +49,7 @@ function dispose(audio) {
 // (0.6.0) a transition cut short by another (rapid zoning, a mode change in the middle of a crossfade) does not stop
 // dead: what was fading out finishes fading in this long, at most, so there is no click
 const TAIL = 0.25;
+const STALL = 6;            // (0.23.0) seconds a playing track may stand still before it counts as stuck
 const TRIM_RAMP = 1.5;      // seconds a loudness correction takes to settle (no sudden volume jump)
 
 export class Mixer {
@@ -75,6 +76,33 @@ export class Mixer {
   duration(key) {
     const d = this.live?.target.key === key ? this.live.audio.duration : null;
     return Number.isFinite(d) && d > 0 ? d : null;
+  }
+
+  // (0.23.0, NØX's freeze report) the live track should be moving but is not: the same place, look after look, for
+  // STALL seconds (or the browser paused it by itself). Looks far apart (the PC slept) start the count again.
+  stalled(now = performance.now()) {
+    const deck = this.live;
+    if (!deck || this.pending || deck.audio.ended) return this.watch = null;
+    const at = deck.audio.currentTime;
+    const w = this.watch;
+    if (!w || w.deck !== deck || w.at !== at || now - w.seen > 3000) {
+      this.watch = { deck, at, since: now, seen: now };
+      return null;
+    }
+    w.seen = now;
+    if (now - w.since < STALL * 1000) return null;
+    this.watch = null;
+    return { id: deck.target.id, key: deck.target.key, at, paused: deck.audio.paused === true,
+      ready: deck.audio.readyState, network: deck.audio.networkState };
+  }
+
+  // the live track again, from a fresh element at the same place; the stuck one is let go. If it will not play, nothing
+  // of VanaSync's plays, so the game gets its own music back.
+  restart(catalog) {
+    const deck = this.live;
+    if (!deck) return null;
+    const target = { ...deck.target, position: deck.audio.currentTime || 0 };
+    return this.reconcile([target], catalog, 0, true);
   }
 
   trimOf(deck, now = performance.now()) {

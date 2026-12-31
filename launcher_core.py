@@ -2048,11 +2048,28 @@ def load_rates(here):
 
 
 def save_rates(here, rates):
+    import tempfile
     data = dict(rates)
     data["main.SQUAD_BODIES"] = 2
     data.pop("main.SQUAD_MATES_RAISABLE", None)
-    with open(rates_path(here), "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
+    # PLAY and EXIT both save here. A partial JSON file would load as defaults on the next start.
+    path = os.path.realpath(rates_path(here))
+    if os.path.exists(path) and not os.access(path, os.W_OK):
+        raise PermissionError(f"{path} is read-only")
+    temp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=os.path.dirname(path),
+                                       prefix=".rates-", suffix=".tmp", delete=False)
+    try:
+        with temp:
+            json.dump(data, temp, indent=2)
+        if os.path.exists(path):
+            shutil.copymode(path, temp.name)
+        os.replace(temp.name, path)
+    except Exception:
+        try:
+            os.unlink(temp.name)
+        except OSError:
+            pass
+        raise
 
 
 # --- Rate profiles (2026-11-18): save the Rates tab under a name, load it later, share it as a .txt file -----------
@@ -2573,7 +2590,49 @@ def apply_rates(server_dir, rates):
             messages.append(note)
     except OSError as problem:
         messages.append(f"pankration: modules/init.txt could not be changed ({problem})")
+    # (2026-12-29, FalconX51, Syfin) Geomancer and Rune Fencer on the game's own job lists while their switch is on for
+    # this session (optional_item_jobs.py). Here and not with the other game-file changes: those run before the
+    # session's values are known, and this one has to follow them (off in an Era or Era+ session).
+    try:
+        note = optional_item_jobs(server_dir, rates)
+        if note:
+            messages.append(note)
+    except Exception as problem:
+        messages.append(f"Optional jobs: the game's item files could not be changed ({problem})")
     return messages
+
+
+def optional_item_jobs(server_dir, rates, kit=None):
+    """Only for the kit's own world and game (config.json): a world started from another server folder changes no game
+    file. Returns the step's line, or None."""
+    kit = kit or os.path.dirname(os.path.abspath(__file__))
+    try:
+        config = load_config(os.path.join(kit, "config.json"))
+        game, own = config.get("ffxi_client_dir", ""), config.get("server_dir", "")
+        if not game or not own or not os.path.samefile(own, server_dir):
+            return None
+    except (OSError, ValueError):
+        return None
+    try:
+        on = int(float(rates.get("main.ENABLE_GEO_RUN", 0) or 0)) != 0
+    except (TypeError, ValueError):
+        on = False
+    if kit not in sys.path:
+        sys.path.insert(0, kit)
+    note, failed = None, True
+    try:
+        note = __import__("optional_item_jobs").apply(game, on)
+        failed = False
+    finally:
+        if note or failed:
+            # the era check of the next PLAY compares each game file with what was remembered after our changes
+            # (launcher_setup.record_era_state): remembered again (also when the step stopped halfway), or it would
+            # take this change for a game update and save the changed file as the game's original
+            try:
+                __import__("launcher_setup").record_era_state(kit, game)
+            except Exception:
+                pass
+    return note
 
 
 # ---------- graphics (the [ffxi.registry] section of the Ashita boot file) ----------

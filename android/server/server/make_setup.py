@@ -7,6 +7,11 @@ habits = (here / 'zz_xifo_phone_bot_habits.lua').read_text().rstrip('\n')
 rules = (here / 'xifo_rules.py').read_text().rstrip('\n')
 coop = (here / 'xifo_coop.py').read_text().rstrip('\n')
 chars = (here / 'xifo_chars.py').read_text().rstrip('\n')
+autosave = (here / 'xifo_autosave.py').read_text().rstrip('\n')
+ah_py = (here / 'xifo_ah_sim.py').read_text().rstrip('\n')
+ah_npc = (here / 'ah_npc_prices.json').read_text().rstrip('\n')
+ah_famous = (here / 'ah_famous_prices.json').read_text().rstrip('\n')
+ah_craft = (here / 'ah_craft_prices.json').read_text().rstrip('\n')
 relay = (here / 'relay.sh').read_text().rstrip('\n')
 bridge6 = (here / 'launcher_bridge6.py').read_text().rstrip('\n')
 servmes = (here / 'xifo_server_message.lua').read_text().rstrip('\n')
@@ -20,6 +25,10 @@ assert 'XIFO_SERVMES_EOF' not in servmes and tpl.count('@@XIFO_SERVMES_LUA@@') =
 assert 'XIFO_BRIDGE6_EOF' not in bridge6 and tpl.count('@@XIFO_BRIDGE6_PY@@') == 1
 assert 'XIFO_RELAY_EOF' not in relay and tpl.count('@@XIFO_RELAY_SH@@') == 1
 assert 'XIFO_CHARS_EOF' not in chars and tpl.count('@@XIFO_CHARS_PY@@') == 1
+assert 'XIFO_AUTOSAVE_EOF' not in autosave and tpl.count('@@XIFO_AUTOSAVE_PY@@') == 1
+assert 'XIFO_AH_EOF' not in ah_py and tpl.count('@@XIFO_AH_PY@@') == 1
+for _name, _text in (('NPC', ah_npc), ('FAMOUS', ah_famous), ('CRAFT', ah_craft)):
+    assert ('XIFO_AH_%s_EOF' % _name) not in _text and tpl.count('@@XIFO_AH_%s_JSON@@' % _name) == 1
 assert 'XIFO_COOP_EOF' not in coop and tpl.count('@@XIFO_COOP_PY@@') == 1
 assert 'XIFO_RULES_EOF' not in rules and tpl.count('@@XIFO_RULES_PY@@') == 1
 assert 'XIFO_BOT_HABITS_EOF' not in habits and tpl.count('@@BOT_HABITS_LUA@@') == 1
@@ -35,6 +44,11 @@ out.write_text(tpl.replace('@@XIFOCTL_LUA@@', lua).replace('@@XIFO_ACCOUNTS_PY@@
                 .replace('@@XIFO_RULES_PY@@', rules)
                 .replace('@@XIFO_COOP_PY@@', coop)
                 .replace('@@XIFO_CHARS_PY@@', chars)
+                .replace('@@XIFO_AUTOSAVE_PY@@', autosave)
+                .replace('@@XIFO_AH_PY@@', ah_py)
+                .replace('@@XIFO_AH_NPC_JSON@@', ah_npc)
+                .replace('@@XIFO_AH_FAMOUS_JSON@@', ah_famous)
+                .replace('@@XIFO_AH_CRAFT_JSON@@', ah_craft)
                 .replace('@@XIFO_RELAY_SH@@', relay)
                 .replace('@@XIFO_BRIDGE6_PY@@', bridge6)
                 .replace('@@XIFO_SERVMES_LUA@@', servmes)

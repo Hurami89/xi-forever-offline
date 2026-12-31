@@ -83,7 +83,7 @@ test("The Dunes: one album, A008, six songs in J's order with his titles, credit
   assert.deepEqual(dunes.tracks.map(t => [t.no, t.title, t.artist]), DUNES.map(([no, title]) => [no, title, "J-NULL × NØX"]));
   assert.deepEqual(dunes.tracks.map(t => t.id), dunesIds);                      // the id is the audio, as for every bundled song
   // the next unused id: it follows A007, before the podcast
-  assert.deepEqual(catalog.sets.map(s => s.id).slice(-4), ["A007", "A008", "A009", "P001"]);
+  assert.deepEqual(catalog.sets.map(s => s.id).slice(-5), ["A007", "A008", "A009", "A010", "P001"]);
   // the braces, the question marks and <call14> are the titles: nothing trimmed them
   assert.equal(dunes.tracks.filter(t => /[{}]/.test(t.title)).length, 6);
   assert.equal(dunes.tracks[2].title.endsWith("<call14>"), true);
@@ -162,7 +162,7 @@ test("Vol. VI — The Linkshell Calls: three new battle themes of their own, wit
   // no recording twice: ids are unique in the whole catalog, and these three are only here
   const every = catalog.sets.flatMap(s => s.tracks.map(t => t.id));
   assert.equal(new Set(every).size, every.length);
-  assert.equal(every.length, 112);      // (0.21.0) Boss Chronicles 4
+  assert.equal(every.length, 117);      // (0.21.0) Boss Chronicles 4, (0.22.0) the EP 5
   // the bundled defaults are the ones they were: nothing of Vol. VI is a default
   assert.deepEqual([pack.solo, pack.party, pack.alliance].map(e => e.sha256.slice(0, 32)), [DEFAULTS.solo, DEFAULTS.party, DEFAULTS.alliance]);
   assert.deepEqual(Object.fromEntries(pack.extras.filter(e => e.slot).map(e => [e.slot, e.sha256.slice(0, 32)])),
@@ -316,7 +316,7 @@ test("profile covers: Vol. XX and Vol. VI each show their own, the other volumes
   assert.equal(Object.values(lib.tracks).filter(t => t.art === "/art/G001/profile-6.webp").length, 3);
   assert.equal(lib.tracks["9c66b7937662c2ab3decdd756805756d"].art, "/art/G001/cover.webp");  // Choose to Fight: no profile
   // no other set gained a profile cover or a track picture
-  for (const folder of readdirSync(here("app/art")).filter(name => !["G001", "A007"].includes(name)))
+  for (const folder of readdirSync(here("app/art")).filter(name => !["G001", "A007", "A010"].includes(name)))
     assert.deepEqual(readdirSync(here("app/art/" + folder)), ["cover.webp"], folder);
   // Windows Now Playing is told the profile's picture and collection, and the picture changes back with the music
   const told = id => mediaPlan({ enabled: true, listen: "playlist", keys: true, session: true, track: { ...lib.tracks[id] } }).metadata;
@@ -423,7 +423,7 @@ test("consistency: every older track is where it was, under the id and number it
   // with this round's ten new records that is the whole catalog, and every set still lists its tracks by number
   const added = Object.keys(where).filter(id => ![...CHANGED, ...UNCHANGED].some(row => row[2] === id));
   assert.deepEqual(sorted(added), sorted([...dunesIds, ...vol6Ids, BONUS,
-    ...sets.A009.tracks.map(t => t.id)]));        // (0.21.0) Boss Chronicles Vol. 01
+    ...sets.A009.tracks.map(t => t.id), ...sets.A010.tracks.map(t => t.id)]));        // (0.21.0) Boss Chronicles Vol. 01, (0.22.0) the EP
   for (const s of catalog.sets) assert.deepEqual(s.tracks.map(t => t.no), sorted(s.tracks.map(t => t.no)).sort((a, b) => a - b), s.id);
   assert.equal(catalog.version, 4);                    // no id was reused or renumbered: the catalog's revision stays
   assert.equal(CATALOG_VERSION, 2);
@@ -499,7 +499,8 @@ test("consistency: the approved titles, credits and collection names, spot-check
     ["A003", "CHAINS OF CREATION", "DISSØNANCE"], ["A004", "GILDED EMPIRE", "CANDESCENCE"],
     ["A005", "また、ヴァナ・ディールで。｜See You Again in Vana’diel", "NØX"], ["A006", "Holiday Specials", sets.A006.artist],
     ["A007", "VANA AFTER HOURS", "NØX"], ["A008", "The Dunes", "J-NULL × NØX"],
-    ["A009", "Melodies of Forever — Boss Chronicles Vol. 01", "J-NULL × NØX"]]);
+    ["A009", "Melodies of Forever — Boss Chronicles Vol. 01", "J-NULL × NØX"],
+    ["A010", "Before the World Awoke | 世界が目覚める前に", "J-NULL × NØX"]]);
   assert.deepEqual([...new Set(g.filter(t => t.mode).map(t => t.profile))], BATTLE_SETS.map(set => BATTLE_SET_NAMES[set])
     .sort((a, b) => g.findIndex(t => t.profile === a) - g.findIndex(t => t.profile === b)));
   // the two recordings that share a title now are told apart by their album, never merged
@@ -624,9 +625,9 @@ test("the page: the battle menus list each size's themes Vol. I to VI and then X
 
 test("the release: the version is the same everywhere it is written", () => {
   const pkg = JSON.parse(readFileSync(here("package.json"), "utf8"));
-  assert.equal(pkg.version, "0.21.0");
-  assert.match(readFileSync(here("app/index.html"), "utf8"), /<footer>VanaSync · 0\.21\.0 <span>/);
-  assert.match(readFileSync(here("CHANGELOG.md"), "utf8"), /^## 0\.21\.0\b/m);
+  assert.equal(pkg.version, "0.23.0");
+  assert.match(readFileSync(here("app/index.html"), "utf8"), /<footer>VanaSync · 0\.23\.0 <span>/);
+  assert.match(readFileSync(here("CHANGELOG.md"), "utf8"), /^## 0\.23\.0\b/m);
 });
 
 // ---------- (0.19.1) NØX's editorial decisions of 27 Dec ----------

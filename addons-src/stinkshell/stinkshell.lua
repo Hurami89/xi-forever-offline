@@ -1,5 +1,5 @@
 --[[
-stinkshell 3.2  (XI: Forever Offline, 2026-12-24)
+stinkshell 3.4  (XI: Forever Offline, 2026-12-30)
 One linkshell for every XI: Forever Offline world. Your screen name is your character's name (the first player to use a
 name keeps it; anyone else gets Name2). Off by default; it needs the internet and the launcher running, which carries
 the lines to chat.xiforever.com and back (launcher_stinkshell.py).
@@ -38,7 +38,8 @@ command.
 
 addon.name    = 'stinkshell';
 addon.author  = 'XI: Forever Offline';
-addon.version = '3.3';   -- (3.3, 2026-12-28) a pearl worn from the Mog Satchel counts too
+addon.version = '3.4';   -- (3.4, 2026-12-30) a replay of a relay row is shown only once
+                         -- (3.3, 2026-12-28) a pearl worn from the Mog Satchel counts too
                          -- (3.2, 2026-12-24) the panel never reads a line as a printf format: a '%' in it could end the game
                          -- (3.1, 2026-12-23, Darkroot) the ignore list takes website, app and Discord names
 addon.desc    = 'Equip the green Stinkshell pearl in LS1 or LS2 for public chat with Discord, the app and the web.';
@@ -79,6 +80,7 @@ local S = {
     scroll = false,
     slots = {},             -- server-confirmed { bag, index } for each LS slot
     echoes = {},            -- native lines the game already displayed locally
+    seen = {}, recent = {}, nextRow = 1, -- bounded replay filter for this character
     waiting = false,        -- the launcher has not answered yet
     startedAt = os.clock(),
     options = false,        -- the panel's options row
@@ -319,6 +321,9 @@ local function join()
     S.offset = f and f:seek('end') or 0;
     if f then f:close(); end
     if not write('keep', S.name) then return false; end
+    if S.seenName ~= S.name then
+        S.seenName, S.seen, S.recent, S.nextRow = S.name, {}, {}, 1;
+    end
     S.joined, S.startedAt, S.lastKeep, S.waiting = S.name, now(), now(), true;
     return true;
 end
@@ -340,6 +345,18 @@ local function say(text, native)
 end
 
 -- ---------------------------------------------------------------- reading what the launcher wrote
+local function replay(row, seq)
+    -- Keep one relay history. Include the timestamp and payload because a
+    -- restarted relay can reuse sequence numbers. Local notices have ID zero.
+    if (tonumber(seq) or 0) <= 0 then return false; end
+    if S.seen[row] then return true; end
+    local old = S.recent[S.nextRow];
+    if old then S.seen[old] = nil; end
+    S.seen[row], S.recent[S.nextRow] = true, row;
+    S.nextRow = S.nextRow % 300 + 1;
+    return false;
+end
+
 local function readIn(slot)
     local d = dir();
     if not d then return; end
@@ -368,8 +385,8 @@ local function readIn(slot)
                 S.offset = S.offset + last;
                 local fresh = {};
                 for row in chunk:sub(1, last):gmatch('[^\n]+') do
-                    local _, kind, screen, text = row:match('^(%d*)|([^|]*)|([^|]*)|([^|]*)');
-                    if kind then
+                    local seq, kind, screen, text = row:match('^(%d*)|([^|]*)|([^|]*)|([^|]*)');
+                    if kind and not replay(row:gsub('\r$', ''), seq) then
                         S.waiting = false;
                         if not ((kind == 'say' or kind == 'enter' or kind == 'leave') and ignored(screen)) then
                             table.insert(fresh, addLine(kind, screen, text));

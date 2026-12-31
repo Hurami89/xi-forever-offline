@@ -139,14 +139,18 @@ def _mac_table():
     return [row for row in rows if row[0] in keep]
 
 
-def _proc_table():
-    """[(pid, ppid, comm, argv)] for every process we can see."""
+def _proc_table(*, strict=False):
+    """Live (pid, ppid, comm, argv) rows. Never infer a safe logout from an incomplete strict scan."""
     if IS_MAC:
         return _mac_table()
     out = []
     try:
         names = os.listdir("/proc")
+        if strict and not any(name.isdigit() for name in names):
+            raise OSError("No process information in /proc")
     except OSError:
+        if strict:
+            raise
         return out
     for name in names:
         if not name.isdigit():
@@ -155,11 +159,20 @@ def _proc_table():
         try:
             with open(f"/proc/{pid}/stat", "rb") as handle:
                 stat = handle.read().decode("utf-8", "replace")
-            comm = stat[stat.index("(") + 1:stat.rindex(")")]
-            ppid = int(stat[stat.rindex(")") + 2:].split()[1])
+            # comm can contain spaces and parentheses. The state follows its final ')'.
+            end = stat.rindex(")")
+            comm = stat[stat.index("(") + 1:end]
+            fields = stat[end + 1:].split()
+            if fields[0] in ("Z", "X", "x"):  # exited, awaiting collection by the parent
+                continue
+            ppid = int(fields[1])
             with open(f"/proc/{pid}/cmdline", "rb") as handle:
                 argv = [part.decode("utf-8", "replace") for part in handle.read().split(b"\0") if part]
+        except (FileNotFoundError, ProcessLookupError):
+            continue  # exited since listdir
         except (OSError, ValueError, IndexError):
+            if strict:
+                raise
             continue
         out.append((pid, ppid, comm, argv))
     return out
@@ -705,20 +718,29 @@ def prepare_prefix(kit, cfg, log=print, run=None, fetch=None):
     want = wanted_state(kit, cfg)
     prepare_dlss5(kit, cfg, log=log, fetch=fetch)
     regedit = os.path.join(prefix_path(kit), "drive_c", "windows", "syswow64", "regedit.exe")
-    if (prefix_state(kit) == want and os.path.isdir(os.path.join(prefix_path(kit), "drive_c"))
+    # Proton can create drive_c before its first run fails or is interrupted.
+    # Retry in place without removing the player's prefix or installed files.
+    pending = os.path.join(prefix_path(kit), "xiforever-proton.pending")
+    creating = (not os.path.isdir(os.path.join(prefix_path(kit), "drive_c"))
+                or (not IS_MAC and os.path.isfile(pending)))
+    if (not creating and prefix_state(kit) == want
             and (not IS_MAC or os.path.isfile(regedit))):
         return ensure_vc_runtime(kit, cfg, log=log, run=run, fetch=fetch)
     os.makedirs(prefix_path(kit), exist_ok=True)
     os.makedirs(os.path.join(kit, "logs"), exist_ok=True)
     with open(os.path.join(kit, "logs", "proton-setup.log"), "ab") as out:
-        if not os.path.isdir(os.path.join(prefix_path(kit), "drive_c")):
+        if creating:
             log("Creating a private Wine folder..." if IS_MAC else
                 "Making the game's Windows folder (Proton's first start downloads its runtime, a few minutes)...")
+            if not IS_MAC:
+                with open(pending, "a"):
+                    pass
             code = run(["createprefix"], log_file=out, timeout=1800)
             if IS_MAC and (code not in (0, None) or not os.path.isdir(os.path.join(prefix_path(kit), "drive_c"))):
                 raise RuntimeError(f"Wine could not create the game folder (code {code}). See logs/proton-setup.log.")
-            if not os.path.isdir(os.path.join(prefix_path(kit), "drive_c")):
-                raise RuntimeError(f"Proton could not make the game's Windows folder (code {code}); see logs/proton-setup.log.")
+            if code not in (0, None) or not os.path.isdir(os.path.join(prefix_path(kit), "drive_c")):
+                raise RuntimeError(f"Proton could not finish creating the game's Windows folder (code {code}). "
+                                   "Press PLAY to retry. See logs/proton-setup.log.")
         if IS_MAC and not os.path.isfile(regedit):
             raise RuntimeError("Ashita needs 32-bit Wine support. Select a macOS Wine build with WoW64. "
                                "The private Wine folder has no 32-bit regedit.exe.")
@@ -734,6 +756,8 @@ def prepare_prefix(kit, cfg, log=print, run=None, fetch=None):
             raise RuntimeError(f"Registering the game in Proton failed (code {code}); see logs/proton-setup.log.")
     with open(os.path.join(prefix_path(kit), PREFIX_STAMP), "w", encoding="utf-8") as handle:
         json.dump(want, handle, indent=1)
+    if creating and not IS_MAC:
+        os.remove(pending)
     prepare_dlss5(kit, cfg, log=log, fetch=fetch)       # again: the prefix (and its Windows folder) may be new
     ensure_vc_runtime(kit, cfg, log=log, run=run, fetch=fetch)
     return True

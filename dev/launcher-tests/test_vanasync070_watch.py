@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 KIT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, KIT)
@@ -187,6 +188,122 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.opened, [False])            # one window, never opened again
         self.assertTrue(any("already open" in line for line in self.logs))
 
+    # ---- (0.23.0, NØX's report of 30 Dec: "it is not watched this session") ----
+    def handed_over(self, found):
+        saved = vs.adopt
+        self.addCleanup(lambda: setattr(vs, "adopt", saved))
+        self.asked = []
+        vs.adopt = lambda profile: self.asked.append(profile) or found
+        self.player.window.code = 0
+        self.watch(3.0)
+
+    def adopted(self):
+        class Theirs(vs.Adopted):                          # a browser on our own profile, without Windows
+            code = None
+            terminated = False
+
+            def __init__(self):
+                pass
+
+            def poll(self):
+                return self.code
+
+            def wait(self, timeout=None):
+                return self.code
+
+            def terminate(self):
+                self.terminated, self.code = True, 1
+        return Theirs()
+
+    def test_a_handed_over_window_is_watched_through_the_browser_on_our_profile(self):
+        theirs = self.adopted()
+        self.handed_over(theirs)
+        self.assertEqual(self.asked, [os.path.join(str(self.player.data), "window")])
+        self.assertIs(self.player.window, theirs)
+        for _ in range(20):
+            self.watch(3.0)
+        self.assertEqual(self.opened, [False])            # it plays on, no second window
+        for _ in range(int(vs.Player.HANG // 3) + 1):     # its page stops answering
+            self.watch(3.0, page=False)
+        self.assertTrue(theirs.terminated)                # quiet first
+        self.assertEqual(self.opened, [False])
+        self.watch(2.0, page=False)
+        self.assertEqual(self.opened, [False, True])      # then one new window
+
+    def test_the_browser_on_our_profile_crashes(self):
+        theirs = self.adopted()
+        self.handed_over(theirs)
+        self.watch()
+        theirs.code = 0
+        self.watch(1.0, page=False)
+        self.watch(2.0, page=False)
+        self.assertEqual(self.opened, [False, True])
+
+    def test_a_handed_over_window_closed_on_purpose_stays_closed(self):
+        theirs = self.adopted()
+        self.handed_over(theirs)
+        self.watch()
+        self.game.said_bye()
+        with self.game.lock:
+            self.game.bye_at = self.now
+        for _ in range(30):                               # its browser stays in the background
+            self.watch(3.0, page=False)
+        self.assertEqual(self.opened, [False])
+        self.assertFalse(theirs.terminated)
+        self.player.reopen()                              # by hand: one new window, the old browser let go
+        self.assertTrue(theirs.terminated)
+        self.assertEqual(len(self.opened), 2)
+
+    def test_a_window_nobody_can_find_is_never_closed(self):
+        self.handed_over(None)
+        self.assertTrue(self.player.loose)
+        saved = vs.find_player_windows
+        self.addCleanup(lambda: setattr(vs, "find_player_windows", saved))
+        vs.find_player_windows = lambda user32=None: [77]
+        for _ in range(30):
+            self.watch(3.0, page=False)
+        self.assertEqual(self.opened, [False])            # it is there but silent: said once, nothing done
+        self.assertEqual(sum("not the launcher's to close" in line for line in self.logs), 1)
+        vs.find_player_windows = lambda user32=None: []   # gone without a goodbye: a crash
+        self.watch(3.0, page=False)
+        self.watch(2.0, page=False)
+        self.assertEqual(self.opened, [False, True])
+
+    def test_another_tab_does_not_count_as_our_windows_sign_of_life(self):
+        self.player.mark = "0123abcd"
+        with self.game.lock:
+            self.game.windows["0123abcd"] = self.now
+        ours = self.player.window
+        for _ in range(int(vs.Player.HANG // 3) + 2):     # another VanaSync tab goes on asking
+            self.watch(3.0)
+        self.assertTrue(ours.terminated)
+
+    def test_browsers(self):
+        with tempfile.TemporaryDirectory() as root:
+            def put(*parts):
+                path = os.path.join(root, *parts)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, "w").close()
+                return path
+            with mock.patch.dict(os.environ, {"ProgramFiles(x86)": os.path.join(root, "x86"),
+                                              "ProgramFiles": os.path.join(root, "pf"), "LOCALAPPDATA": os.path.join(root, "la")}):
+                self.assertEqual(vs.pick_browser("auto"), (None, "window"))
+                chrome = put("pf", "Google", "Chrome", "Application", "chrome.exe")
+                self.assertEqual(vs.pick_browser("auto"), (chrome, "window"))          # no Edge: Chrome, as before
+                self.assertEqual(vs.pick_browser("chrome"), (chrome, "window"))
+                edge = put("x86", "Microsoft", "Edge", "Application", "msedge.exe")
+                self.assertEqual(vs.pick_browser("auto"), (edge, "window"))
+                self.assertEqual(vs.pick_browser("chrome"), (chrome, "window-chrome"))
+                self.assertEqual(vs.pick_browser("vivaldi"), (edge, "window"))         # gone: Automatic
+                with mock.patch.object(vs, "default_browser", lambda: None):
+                    self.assertEqual(vs.pick_browser("system"), (None, "window"))
+                    self.assertIn("tab", vs.browser_choices()[-1]["note"])
+                with mock.patch.object(vs, "default_browser", lambda: "chrome"):
+                    self.assertEqual(vs.pick_browser("system"), (chrome, "window-chrome"))
+                    self.assertEqual([b["id"] for b in vs.browser_choices()], ["edge", "chrome", "system"])
+        line = vs.window_command("b.exe", "D", "http://127.0.0.1:1/?live=1", "window-chrome")
+        self.assertIn(f"--user-data-dir={os.path.join('D', 'window-chrome')}", line)
+
     def test_code_0_and_no_page_ever_still_counts(self):
         self.player.window.code = 0
         self.watch(vs.Player.FIRST_LOAD + 1, page=False)
@@ -195,9 +312,9 @@ class WatchTest(unittest.TestCase):
     def test_a_window_already_open_is_used_not_doubled(self):
         # (JØ's Single Player Window hotfix) the real open_window, with a VanaSync window already on the screen
         started = []
-        saved = vs.find_player_windows, vs.find_edge, vs.subprocess.Popen
+        saved = vs.find_player_windows, vs.pick_browser, vs.subprocess.Popen
         vs.find_player_windows = lambda user32=None: [4242]
-        vs.find_edge = lambda: "msedge.exe"
+        vs.pick_browser = lambda choice="auto": ("msedge.exe", "window")
         vs.subprocess.Popen = lambda *a, **k: started.append(a) or Window()
         try:
             self.real_open(self.player)
@@ -209,7 +326,7 @@ class WatchTest(unittest.TestCase):
             self.real_open(self.player)
             self.assertEqual(len(started), 1)
         finally:
-            vs.find_player_windows, vs.find_edge, vs.subprocess.Popen = saved
+            vs.find_player_windows, vs.pick_browser, vs.subprocess.Popen = saved
 
     def test_a_reload_is_not_a_close(self):
         self.watch()

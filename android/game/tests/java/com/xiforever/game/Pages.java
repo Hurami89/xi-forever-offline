@@ -1,6 +1,7 @@
 package com.xiforever.game;
 
 import android.app.Activity;
+import android.net.Uri;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
@@ -305,6 +306,35 @@ public final class Pages {
         answers.get(yes ? 1 : 0).performClick();
         ok(asking() == null, "an answer closes the question");
         settle();
+    }
+
+    /* Presses the install button, and hands back a file as the phone's picker would. */
+    private static void pick(String name, byte[] data) throws InterruptedException {
+        answered();
+        int before = app.picked.size();
+        tap("Install your own add-on");
+        same(before + 1, app.picked.size(), "the phone's file picker is asked for");
+        Intent asked = app.picked.get(before), result = new Intent();
+        result.data = Uri.parse("content://files/" + name);
+        Activity.documents.put(result.data.toString(), new Object[] {name, data});
+        app.onActivityResult(asked.request, Activity.RESULT_OK, result);
+        settle();
+    }
+
+    private static void answered() throws InterruptedException {
+        if (asking() != null)
+            back();
+    }
+
+    private static byte[] zipOf(String... pairs) throws java.io.IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(out)) {
+            for (int i = 0; i < pairs.length; i += 2) {
+                zip.putNextEntry(new java.util.zip.ZipEntry(pairs[i]));
+                zip.write(pairs[i + 1].getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        return out.toByteArray();
     }
 
     private static void back() throws InterruptedException {
@@ -1114,6 +1144,54 @@ public final class Pages {
         same("[mine | 0.1 | My own add-on. | Off]", line("mine"), "the player's own add-on");
         ok(Files.readAllLines(cfg.toPath(), StandardCharsets.UTF_8).contains("mine = off"), "known to the game, and off");
         back();
+        // --- install your own: the phone's file picker, then the page asks whether to switch it on ---
+        sees("Your own add-on");
+        pick("notes.txt", new byte[] {1});
+        told("Pick a .zip of the add-on's folder, or a single .lua file.");
+        pick("broken.zip", new byte[] {1, 2, 3});
+        told("not a .zip");
+        pick("Gambits.lua", new byte[] {1});
+        told("The app already has an add-on named Gambits");
+        pick("FPS.lua", new byte[] {1});
+        told("The app already has an add-on named FPS");
+        pick("empty.zip", zipOf("readme.md", "x"));
+        told("holds no .lua file");
+        pick("two.zip", zipOf("a/a.lua", "x", "b/b.lua", "x"));
+        told("more than one add-on");
+        pick("escape.zip", zipOf("../evil.lua", "x"));
+        told("a file name this app cannot use");
+        ok(!new File(ashita, "evil.lua").exists() && !new File(ashita, "addons/evil.lua").exists(), "nothing escapes");
+        // a zip as GitHub packs one: a folder around the add-on's folder, with extras
+        pick("repo-main.zip", zipOf("repo-main/README.md", "about", "repo-main/camp/camp.lua", "addon.name = 'camp';\n",
+                "repo-main/camp/libs/help.lua", "return 1\n", "repo-main/camp/native.dll", "MZ",
+                "__MACOSX/camp/._camp.lua", "junk"));
+        answer("camp is installed", false);
+        File camp = new File(ashita, "addons/camp");
+        ok(new File(camp, "camp.lua").isFile() && new File(camp, "libs/help.lua").isFile()
+                && !new File(camp, "native.dll").exists() && !new File(camp, "README.md").exists()
+                && !new File(ashita, "xifo-adding").exists(), "the add-on's folder alone is installed");
+        ok(Files.readAllLines(cfg.toPath(), StandardCharsets.UTF_8).contains("camp = off"), "switched off");
+        // one file, switched on from the question
+        pick("solo.lua", "addon.name = 'solo';\n".getBytes(StandardCharsets.UTF_8));
+        answer("solo is installed", true);
+        ok(Files.readAllLines(cfg.toPath(), StandardCharsets.UTF_8).contains("solo = on"), "switched on");
+        // again: an update, which keeps the switch and what the add-on saved
+        write(new File(ashita, "addons/solo/saved.txt"), new byte[] {1});
+        pick("solo.lua", "addon.name = 'solo';\n-- newer\n".getBytes(StandardCharsets.UTF_8));
+        told("solo is updated.");
+        ok(asking() == null && new File(ashita, "addons/solo/saved.txt").isFile()
+                && Files.readAllLines(cfg.toPath(), StandardCharsets.UTF_8).contains("solo = on"), "an update");
+        // backing out of the picker does nothing
+        tap("Install your own add-on");
+        app.onActivityResult(app.picked.get(app.picked.size() - 1).request, Activity.RESULT_CANCELED, null);
+        settle();
+        for (String name : new String[] {"camp", "solo"}) {
+            new File(ashita, "addons/" + name + "/libs/help.lua").delete();
+            new File(ashita, "addons/" + name + "/libs").delete();
+            new File(ashita, "addons/" + name + "/saved.txt").delete();
+            new File(ashita, "addons/" + name + "/" + name + ".lua").delete();
+            new File(ashita, "addons/" + name).delete();
+        }
         back();
 
         // --- into the game with add-ons: its add-on host is switched on, after everything the Hub page asks for ---

@@ -79,6 +79,10 @@ class CoopError(Exception):
     """Something the player can be told as it is."""
 
 
+class CheckpointUnavailable(CoopError):
+    """The advertised checkpoint could not be used. Only the player may choose an older copy."""
+
+
 class Unreachable(CoopError):
     """The other launcher did not answer (off, asleep, wrong address, blocked)."""
 
@@ -1100,7 +1104,8 @@ def character_mode(conn, charid, kit=None):
             named = cur.fetchone()
             import launcher_hardcore
             for entry in launcher_hardcore.settings(kit).get("pending", []):
-                if named and isinstance(entry, dict) and str(entry.get("name", "")).lower() == str(named[0]).lower():
+                if named and isinstance(entry, dict) and str(entry.get("name", "")).lower() == str(named[0]).lower() \
+                        and int(entry.get("charid") or charid) == int(charid):
                     return int(entry.get("mode", 0))
         return 0
     except Exception:
@@ -1432,6 +1437,21 @@ def _save_host(cfg, charid, host, connect, generation=None):
         conn.close()
 
 
+def _check_checkpoint(row, data, offered=None):
+    """Check the transfer before it replaces a good file. The import still checks all the rows."""
+    host = row["host"]
+    saved = pp.unpack(data, pp.OPEN_PASSPORT_BYTES if host.get("open") else pp.MAX_PASSPORT_BYTES)
+    generation, home = saved.get("generation"), saved.get("home")
+    where = (host.get("world") or {}).get("id")
+    if (saved.get("kind") != "checkpoint" or saved.get("nonce") != row["nonce"]
+            or not isinstance(home, dict) or home.get("charid") != row["charid"]
+            or (where and (not isinstance(saved.get("world"), dict) or saved["world"].get("id") != where))
+            or type(generation) is not int or generation < max(row["generation"], host.get("checkpoint_gen", 0))
+            or (offered is not None and (type(offered) is not int or generation != offered))):
+        raise pp.PassportError("That saved copy does not match the latest visit.")
+    return generation
+
+
 def keep_visit(cfg, kit, row, log=print, post=None, connect=None, now=None):
     """One look at a visit (the launcher does this every 20 seconds or so): is the host there, is it time for a fresh
     copy, was the character sent home. Returns a short word for what happened."""
@@ -1472,9 +1492,12 @@ def keep_visit(cfg, kit, row, log=print, post=None, connect=None, now=None):
         try:
             reply, data = _guest_call(host, {"op": "checkpoint"}, timeout=60, post=post)
             if data:
+                generation = _check_checkpoint(row, data, reply.get("generation", 0))
                 _write(checkpoint_file(kit, charid), data)
-                host.update({"checkpoint_at": int(now), "checkpoint_gen": int(reply.get("generation", 0))})
+                host.update({"checkpoint_at": int(now), "checkpoint_gen": generation})
                 result = "checkpoint"
+        except pp.PassportError:
+            log("Co-op: the host sent an unusable checkpoint. The previous copy was kept.")
         except CoopError:
             pass
     if changed or result != "ok" or now - host.get("saved_at", 0) > 120:
@@ -1542,31 +1565,55 @@ def come_home(cfg, kit, charid, force=False, log=print, post=None, connect=None)
     return result
 
 
-def take_back(cfg, kit, charid, log=print, connect=None):
-    """Ends a visit without the host: from the newest checkpoint when there is one, else as the character was before."""
+def take_back(cfg, kit, charid, log=print, connect=None, *, before_visit=False, expected_visit=None):
+    """End a visit without the host. Never silently discard a promised checkpoint."""
     connect = connect or (lambda: pp.connect(cfg))
+    row = _away_row(cfg, charid, connect)
+    host = row["host"]
+    visit = (row["nonce"], row["generation"])
+    if (before_visit or expected_visit is not None) and expected_visit != visit:
+        raise CoopError("The visit or its latest saved copy changed. Refresh the list and check it again.")
+    if expected_visit is not None and not can_take_back(host)[0]:
+        raise CoopError("The host is reachable again. Try Come home first.")
+    backup_dir = os.path.join(kit, "backups", "coop")
     checkpoint = None
     try:
         with open(checkpoint_file(kit, charid), "rb") as handle:
-            checkpoint = handle.read()
-    except OSError:
-        pass
-    try:
-        strict = bool(_away_row(cfg, charid, connect)["host"].get("open"))
-    except CoopError:
-        strict = False
+            checkpoint = handle.read(pp.MAX_PASSPORT_BYTES + 1)
+    except FileNotFoundError:
+        if not before_visit and (host.get("checkpoint_at") or host.get("checkpoint_gen") or row["generation"] > 1):
+            raise CheckpointUnavailable("The last saved copy is missing.")
+    except OSError as e:
+        raise CoopError("The saved copy cannot be read. Check access to coop/checkpoints and try again.") from e
+    kept = None
+    if before_visit and checkpoint is not None:
+        if len(checkpoint) > pp.MAX_PASSPORT_BYTES:
+            raise CoopError("The saved copy is too large. Keep it somewhere safe before continuing.")
+        os.makedirs(backup_dir, exist_ok=True)
+        kept = f"checkpoint-{int(charid)}-{secrets.token_hex(6)}.zip"
+        with open(os.path.join(backup_dir, kept), "xb") as handle:
+            handle.write(checkpoint)
+            handle.flush()
+            os.fsync(handle.fileno())
+        checkpoint = None
     conn = connect()
     try:
         try:
-            result = pp.take_back(conn, charid, checkpoint=checkpoint, backup_dir=os.path.join(kit, "backups", "coop"), strict=strict)
-        except pp.PassportError:
+            if checkpoint is not None:
+                _check_checkpoint(row, checkpoint)
+            result = pp.take_back(conn, charid, checkpoint=checkpoint, backup_dir=backup_dir,
+                                  strict=bool(host.get("open")), expected_visit=visit)
+        except pp.TroveBlocked:
+            raise
+        except pp.PassportError as e:
             if checkpoint is None:
                 raise
-            result = pp.take_back(conn, charid)            # a checkpoint of some older visit: use the pre-visit copy
-            checkpoint = None
+            raise CheckpointUnavailable(str(e)) from e
     finally:
         conn.close()
     result["from_checkpoint"] = checkpoint is not None
+    if kept:
+        result.setdefault("notes", []).append(f"The unused copy is in backups/coop/{kept}.")
     _remove(checkpoint_file(kit, charid))
     _remove(_outgoing(kit, charid))
     log(f"{result['name']} was taken back.")

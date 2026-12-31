@@ -313,7 +313,7 @@ try:
     hc.add_pending(pk, None, "Fated", 4, 50, perma=True, rsquad=True)
     hc.add_pending(pk, None, "Ironfist", 1, perma=True, rsquad=True)  # only Randomized takes the two
     lua = hc.pending_lua(pk)
-    check("name = 'Fated', mode = 4, perma = 1, rsquad = 1 }" in lua and "name = 'Ironfist', mode = 1 }" in lua,
+    check("name = 'Fated', mode = 4, perma = 1, rsquad = 1, charid = 50 }" in lua and "name = 'Ironfist', mode = 1 }" in lua,
           "pending: permadeath and random squad go to the server for a Randomized character only")
     db.execute("CREATE TABLE char_vars(charid INTEGER, varname TEXT, value INTEGER)")
     db.execute("CREATE TABLE accounts_sessions(charid INTEGER)")

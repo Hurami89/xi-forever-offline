@@ -32,6 +32,7 @@ GAMES = {
     8113: {"title": "SHANTOTTO POP", "file": "hexpop.gbc", "name": "Hex Pop", "ram": 8192, "hours": 3},   # (2026-12-15) Part V
     8114: {"title": "POM POP!", "file": "pompop.gbc", "name": "Pom Pop", "ram": 8192, "hours": 3},   # (2026-12-29) Part VI
     8115: {"title": "MOOGLE TENNIS", "file": "tennis.gbc", "name": "Moogle Tennis", "ram": 8192, "hours": 3},   # Part VII
+    8116: {"title": "BLITZBALL", "file": "blitz.gbc", "name": "Blitzball", "ram": 8192, "hours": 3},   # (2026-12-30) Part VIII
 }
 TITLES = {g["title"]: g for g in GAMES.values()}
 CRYSTAL_BOY = 8100

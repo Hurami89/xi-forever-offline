@@ -70,6 +70,7 @@ int main(int argc, char **argv) {
     if (mode == 'u') pad_set(25, 0);
     if (mode == 'c') pad_set(2, 10);
     if (mode == '1' || mode == '2') setting = mode - '0';
+    if (mode == 'e' || mode == 'i' || mode == 's') setting = 1;
     if (mode == 'f') reject = 1;
     if (mode == 'o') { Guest g = {201,0,0}; volume_wrap(&g); }
     poll_zone();
@@ -84,6 +85,18 @@ int main(int argc, char **argv) {
     xifo_keyboard_follow();
     if (mode == 'n' || mode == 'u' || mode == 'c' || mode == 'o' || mode == 'r') return writes || setting ? 54 : 0;
     if (mode == '1' || mode == '2') return writes || setting != mode - '0' ? 55 : 0;
+    if (mode == 'e' || mode == 'i' || mode == 's') {
+        /* A new binding made while Config was already On. A zone reload may
+         * restore an older Off value without invoking CONFIG_SET. */
+        if (writes || setting != 1 || pad_get(25) != 10) return 63;
+        if (mode == 'i') { Guest g = {201,0,0}; volume_wrap(&g); }
+        if (mode == 's') ++player;
+        setting = 0;
+        ++zone;
+        poll_zone();
+        if (mode == 'e') return writes == 1 && setting == 1 ? 0 : 64;
+        return writes || setting ? 65 : 0;
+    }
     if (mode == 'f') {
         for (int i=0;i<10;++i) xifo_keyboard_follow();
         if (writes != 3) return 56;
@@ -120,11 +133,12 @@ def main(root):
             cmd = [os.environ.get("CC", "cc"), "-std=gnu11", "zone.c", "-o", str(exe)]
         subprocess.run(cmd, cwd=d, check=True)
         for case in ("new", "unbind", "conflict", "1", "2", "off", "zone", "different setting",
-                     "another character", "button cleared", "failed write", "pending", "login", "restart"):
+                     "another character", "button cleared", "failed write", "pending", "login", "restart",
+                     "enabled before binding", "intentional off after binding", "switched character after binding"):
             if not case.startswith(("login", "restart")):
                 (folder / "zone.reg").unlink(missing_ok=True)
             subprocess.run([str(exe), case], cwd=d, check=True)
-        print("14 zone keyboard launches passed.")
+        print("17 zone keyboard launches passed.")
 
 
 if __name__ == "__main__":

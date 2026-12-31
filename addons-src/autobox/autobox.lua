@@ -29,7 +29,7 @@ require('common');
 local bit = require('bit');
 addon.name = 'autobox';
 addon.author = 'XI: Forever Offline';
-addon.version = '2.2.211';
+addon.version = '2.2.213';
 addon.desc = 'Autobox: rules for your own character (and the dualbox one), Parser, EXP Watch, Enemy Info. Formerly Gambits.';
 addon.link = '';
 
@@ -1159,14 +1159,18 @@ function E.ability_known(ctx,res,kind)
     if kind=='ws' then return E.truth(E.call(ctx.player,'HasWeaponSkill',id)); end
     if not E.truth(E.call(ctx.player,'HasAbilityData')) then return false; end
     local native=id>=512 and id-512 or id;
+    -- Deploy, the maneuvers and other commands below 512 are listed with the job
+    -- abilities. Only pet moves (blood pacts, Ready) are in the pet list, from 512.
+    local petMove=kind=='pet' and native>=512;
+    if petMove then native=native-512; end
     if S.availability then
-        local bitmap=kind=='pet' and S.availability.pet or S.availability.ability;
+        local bitmap=petMove and S.availability.pet or S.availability.ability;
         if bitmap then return bitmap[native]==true; end
     end
     -- SDK builds normally accept resource IDs, as in the supplied v1.10 engine.
     -- For a build using native IDs, set the relevant offset to -512; never try both.
-    local offset=kind=='pet' and ctx.settings.PetCommandIdOffset or ctx.settings.AbilityIdOffset;
-    return E.truth(E.call(ctx.player,kind=='pet' and 'HasPetCommand' or 'HasAbility',id+offset));
+    local offset=petMove and ctx.settings.PetCommandIdOffset or ctx.settings.AbilityIdOffset;
+    return E.truth(E.call(ctx.player,petMove and 'HasPetCommand' or 'HasAbility',id+offset));
 end
 function E.ability_ready(ctx,res)
     if ctx and ctx.guestBridge then return true; end
@@ -2060,7 +2064,8 @@ function E.allowed_action(ctx,rule,kind,name,res,target)
         if kind=='pet' then
             if not ctx.pet then return false,'No pet'; end
             local mp=E.number(res.ManaCost,0);
-            if not ctx.self.mp or ctx.self.mp<mp+(rule.Emergency and 0 or ctx.settings.MPReserve) then return false,'Insufficient pact MP'; end
+            -- Commands that cost no MP must work on jobs with no MP (PUP, BST).
+            if mp>0 and (not ctx.self.mp or ctx.self.mp<mp+(rule.Emergency and 0 or ctx.settings.MPReserve)) then return false,'Insufficient pact MP'; end
         end
     elseif kind=='item' then
         local location=E.player_item_location(ctx,name);
@@ -3785,7 +3790,7 @@ function G.Definitions.PUP(a)
     for i,name in ipairs({'Light Maneuver','Fire Maneuver','Wind Maneuver'}) do
         E.rule(a,'maneuver-'..i,'buff_maintenance','pet',name,'self',
             {Pet='present',MissingBuff=name,Mechanic='maneuver',Combat='combat',Cooldown=25,PerTargetCooldown=25,
-             RequireProvider='ManeuverHeatSafe',Label=name .. ', requires heat-safety adapter'});
+             RequireProvider='ManeuverHeatSafe',Label=name .. ', not while Overloaded'});
     end
     E.rule(a,'deactivate','utility','ability','Deactivate','self',
         {Enabled=false,Pet='present',Combat='idle',Cooldown=30,RequireProvider='DeactivateSafe'});
@@ -5044,6 +5049,10 @@ function G.RegisterProvider(name,fn)
     S.providers[name]=fn;
     S.catalog=nil; -- Provider capabilities may change what the editor can safely offer.
 end
+-- The PUP sheet's maneuver rules (new, reset and saved ones) ask for this check, and nothing ever supplied it, so no
+-- maneuver was used. No maneuver while Overload is on or cannot be read. The rules' own limits (three active, each kept
+-- once, cooldowns) keep the heat down. Another add-on may still register a stricter one.
+S.providers.ManeuverHeatSafe=function(ctx) return E.hasbuff(ctx.self,'Overload')==false; end
 function E.active_guest_key()
     if S.ui.roleTab~='partyguest' then return nil; end
     local name=S.ui.selectedActorName or S.ui.trustPlaceholder;

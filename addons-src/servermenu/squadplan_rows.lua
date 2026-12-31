@@ -804,10 +804,11 @@ end
 -- the Defaults and in a tactic (Plan > Camp's box: squadplan_parts.lua M.pctBox). An older server's "rest on / off" has no
 -- numbers: its list is drawn as before
 R.REST_TIP = 'When HP or MP is below this, they sit down once you have stood still for 8 seconds (at a camp: at once), and stay down until both are full. '
-    .. 'Their Gambits rules, a fight or you moving off get them up; 100 means whenever they are not full.\n'
-    .. 'A Summoner that keeps its avatar out does not sit for MP.';
+    .. 'A fight, you moving off or a Gambits rule marked "Wake to act" gets them up. One whose MP is full gets up for its cures, Raises and buffs. '
+    .. '100 means whenever they are not full.\n'
+    .. 'A Summoner lets its avatar go before it sits, unless its rules keep one out between fights.';
 R.RESTFIGHT_TIP = 'When MP is below this and nothing attacks them, they stop fighting and sit until they have 20 % more. '
-    .. 'Cures and buffs of their Gambits rules still come first; being hit gets them up.';
+    .. 'Only Gambits rules marked "Wake to act" run meanwhile; being hit gets them up.';
 R.REST_IDS = { rest = true, restfight = true };
 -- (1.84) and the Engage distance and Wait for Raise: the same box, with no Off. steps: what - and + go to
 R.BOXES = {

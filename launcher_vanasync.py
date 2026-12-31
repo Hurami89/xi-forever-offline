@@ -16,8 +16,16 @@ saying goodbye (a crash), or its page stops answering (frozen, or the page crash
 window is closed and opened again after 2, 10, then 30 seconds. More than three tries within five minutes: it stops
 trying, the game's own music comes back and the game's chat log says so; the icon or /vanasync open start it again.
 Closing the window yourself never brings it back. The player's "Open the player again by itself" switch turns the
-watch off. Only the window the launcher opened is ever closed. The plain-browser fallback (no Edge or Chrome) is not
-watched: a web page cannot be opened again by itself.
+watch off. Only the player's own window is ever closed. The plain-browser fallback (a tab) is not watched: a web page
+cannot be opened again by itself.
+
+(0.23.0, NØX's report of 30 Dec, from J's playtest) "The player window is run by a browser that was already open; it is
+not watched this session": Edge had kept a process running on the player's OWN profile (<data>/window) after an earlier
+window closed, took the new window over and the process the launcher had started ended. Nothing watched that window. Now
+the launcher finds that process by the profile it runs on (adopt: a Chromium browser names its message window after its
+profile folder) and watches it like one it started. A browser on any other profile is never found this way, so ordinary
+browser windows are never touched. Each window also carries a mark of its own ("win="), so the page of another VanaSync
+tab does not count as a sign of life of ours. The browser can be chosen (Settings > Window and look > Browser).
 
 (0.11.0, JØ's Theme-Shaped Window handoff) Settings > Window and look > Window: "Standard" (the usual app window, the
 default) or "Themed": a see-through, frameless window (vanasync/shell_host.py, pywebview on Microsoft Edge WebView2,
@@ -31,6 +39,7 @@ No tkinter here. Tests: dev/launcher-tests/test_vanasync.py.
 """
 import importlib.util
 import os
+import secrets
 import subprocess
 import threading
 import time
@@ -76,22 +85,78 @@ def load_server(kit):
     return module
 
 
+# (0.23.0) the browsers that can show the player as a window of its own (--app, a profile folder of our own, autoplay): all
+# Chromium. id, name, the exe under Program Files / Program Files (x86) / LocalAppData, how Windows names it as default
+BROWSERS = (
+    ("edge", "Microsoft Edge", ("Microsoft", "Edge", "Application", "msedge.exe"), "MSEdge"),
+    ("chrome", "Google Chrome", ("Google", "Chrome", "Application", "chrome.exe"), "Chrome"),
+    ("brave", "Brave", ("BraveSoftware", "Brave-Browser", "Application", "brave.exe"), "Brave"),
+    ("vivaldi", "Vivaldi", ("Vivaldi", "Application", "vivaldi.exe"), "Vivaldi"),
+)
+ROOTS = ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")
+
+
+def installed_browsers():
+    """[(id, name, exe)] of the supported browsers on this PC, in the order Automatic tries them."""
+    found = []
+    for key, name, parts, _ in BROWSERS:
+        places = [os.path.join(os.environ[env], *parts) for env in ROOTS if os.environ.get(env)]
+        exe = next((p for p in places if os.path.isfile(p)), None)
+        if exe:
+            found.append((key, name, exe))
+    return found
+
+
+def default_browser():
+    """The id of Windows' default browser when the player can use it as a window, else None."""
+    if os.name != "nt":
+        return None
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice") as key:
+            prog = str(winreg.QueryValueEx(key, "ProgId")[0])
+        return next((b[0] for b in BROWSERS if prog.startswith(b[3])), None)
+    except Exception:
+        return None
+
+
+def browser_choices():
+    """What Settings offers: the installed ones, and the PC's default browser (its own window when it can, else a tab)."""
+    have = installed_browsers()
+    default = default_browser()
+    named = next((name for key, name, _ in have if key == default), None)
+    return [{"id": key, "name": name, "note": ""} for key, name, _ in have] + [
+        {"id": "system", "name": "Windows' default browser" + (f" ({named})" if named else ""),
+         "note": "" if named else "It opens as a tab: press Start music once, and it is not opened again by itself."}]
+
+
+def pick_browser(choice="auto"):
+    """(exe or None, profile folder name). None: a tab in the default browser. Automatic is Edge, then Chrome, as always.
+    A browser that is gone falls back to Automatic. Each browser keeps a profile of its own; the one Automatic uses
+    stays "window", as before."""
+    have = installed_browsers()
+    auto = have[0] if have else None
+    if choice == "system":
+        choice = default_browser()
+        if choice is None:
+            return None, "window"
+    pick = next((b for b in have if b[0] == choice), auto)
+    if pick is None:
+        return None, "window"
+    return pick[2], "window" if pick is auto else "window-" + pick[0]
+
+
 def find_edge():
-    """Microsoft Edge (on every Windows 10/11 PC), else Chrome: both can open a page as its own app window."""
-    places = []
-    for env in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
-        root = os.environ.get(env)
-        if root:
-            places.append(os.path.join(root, "Microsoft", "Edge", "Application", "msedge.exe"))
-            places.append(os.path.join(root, "Google", "Chrome", "Application", "chrome.exe"))
-    return next((p for p in places if os.path.isfile(p)), None)
+    """The browser Automatic uses (Microsoft Edge is on every Windows 10/11 PC), or None."""
+    return pick_browser("auto")[0]
 
 
-def window_command(browser, data_dir, url=None):
+def window_command(browser, data_dir, url=None, profile="window"):
     """An app window with its own profile, so the autoplay switch applies even when Edge is already open."""
     # (0.4.0) a minimised player keeps its timers: it still follows the game while hidden
     return [browser, f"--app={url or URL}", "--autoplay-policy=no-user-gesture-required",
-            f"--user-data-dir={os.path.join(data_dir, 'window')}", "--no-first-run",
+            f"--user-data-dir={os.path.join(data_dir, profile)}", "--no-first-run",
             "--no-default-browser-check", "--window-size=440,720",
             "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
             "--disable-backgrounding-occluded-windows"]
@@ -138,6 +203,87 @@ def find_player_windows(user32=None):
     return found
 
 
+# ---- (0.23.0) the browser process that runs on the player's own profile ----
+def profile_process(profile, user32=None):
+    """The process id of the browser that runs on this profile folder, or None. Chromium keeps one process per profile and
+    gives its hidden message window (class Chrome_MessageWindow) the folder's path as its title."""
+    user32 = user32 or _user32()
+    if user32 is None:
+        return None
+    import ctypes
+    from ctypes import wintypes
+    same = lambda p: os.path.normcase(os.path.abspath(p))
+    want = same(profile)
+    find = user32.FindWindowExW
+    find.argtypes, find.restype = (wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR), wintypes.HWND
+    hwnd = None
+    for _ in range(200):
+        hwnd = find(wintypes.HWND(-3), hwnd, "Chrome_MessageWindow", None)      # -3: message-only windows
+        if not hwnd:
+            return None
+        title = ctypes.create_unicode_buffer(1024)
+        user32.GetWindowTextW(wintypes.HWND(hwnd), title, 1024)
+        if title.value and same(title.value) == want:
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+            return pid.value or None
+    return None
+
+
+class Adopted:
+    """A browser process on the player's own profile that the launcher did not start itself: the part of Popen the watch
+    uses. It holds a handle, so a process number that Windows gives to something else later is never touched."""
+
+    def __init__(self, pid):
+        import ctypes
+        from ctypes import wintypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.OpenProcess.argtypes, k.OpenProcess.restype = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD), wintypes.HANDLE
+        k.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        k.WaitForSingleObject.restype = wintypes.DWORD
+        k.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        k.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+        k.CloseHandle.argtypes = (wintypes.HANDLE,)
+        self.k, self.pid, self.code = k, pid, None
+        # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE
+        self.handle = k.OpenProcess(0x00100000 | 0x1000 | 0x0001, False, pid)
+        if not self.handle:
+            raise OSError("the browser process could not be opened")
+
+    def _ended(self, milliseconds):
+        if self.code is None and self.k.WaitForSingleObject(self.handle, milliseconds) == 0:
+            import ctypes
+            from ctypes import wintypes
+            code = wintypes.DWORD()
+            self.k.GetExitCodeProcess(self.handle, ctypes.byref(code))
+            self.code = code.value
+            self.k.CloseHandle(self.handle)
+        return self.code
+
+    def poll(self):
+        return self._ended(0)
+
+    def wait(self, timeout=None):
+        if self._ended(0xFFFFFFFF if timeout is None else int(timeout * 1000)) is None:
+            raise subprocess.TimeoutExpired("browser", timeout)
+        return self.code
+
+    def terminate(self):
+        if self.poll() is None:
+            self.k.TerminateProcess(self.handle, 1)
+
+    kill = terminate
+
+
+def adopt(profile):
+    """The running browser on this profile as something the watch can use, or None."""
+    try:
+        pid = profile_process(profile)
+        return Adopted(pid) if pid else None
+    except Exception:
+        return None
+
+
 SW_MINIMIZE, SW_RESTORE = 6, 9
 WM_CLOSE = 0x0010
 
@@ -182,6 +328,12 @@ class Player:
     BACKOFF = (2.0, 10.0, 30.0)
     SLEPT = 20.0          # a gap this long between two checks: the PC slept or the launcher was busy; wait again
 
+    # (0.23.0)
+    mark = None           # the mark in our window's address: its page's own sign of life
+    profile = "window"    # the profile folder the standard window runs on
+    loose = False         # a window plays whose browser could not be found: only its page can be listened to
+    quiet_loose = False
+
     def __init__(self, kit, log=print, open_window=True):
         self.log = log
         self.window = None
@@ -202,10 +354,35 @@ class Player:
         self.themed = False          # the window we opened is the themed one
         if hasattr(self.server, "window"):
             self.server.window.themed_available = themed_host_available()
+            self.server.window.browsers = browser_choices()
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         if open_window:
             self.open_window()
+
+    def page_at(self):
+        """(0.23.0) When our window's page last asked: by its own mark once it used it, else any page (an older window)."""
+        game = self.server.game
+        with game.lock:
+            return getattr(game, "windows", {}).get(self.mark) or game.page_at
+
+    def page_came(self):
+        at = self.page_at()
+        return at is not None and self.launched_at is not None and at >= self.launched_at
+
+    def take_over(self, now):
+        """(0.23.0) The window belongs to a browser that already ran on our profile: watch that one. False: not found."""
+        found = adopt(os.path.join(str(self.data), self.profile))
+        self.loose, self.quiet_loose = found is None, False
+        self.window = found
+        self.themed = False
+        if found is not None:
+            self.launched_at = now
+        return found is not None
+
+    def address(self, recover=False, themed=False):
+        self.mark = secrets.token_hex(4)
+        return URL + ("&shell=themed" if themed else "") + ("&recover=1" if recover else "") + "&win=" + self.mark
 
     def open_window(self, recover=False, check=True):
         # (2026-12-01, Ricc's four windows; JØ's Single Player Window hotfix) one player window per session: when a
@@ -217,15 +394,18 @@ class Player:
             except Exception:
                 already = []
             if already:
-                self.window = None
-                self.next_try, self.recovering = None, False
-                self.log("VanaSync: a player window is already open; it is used (no second one).")
+                self.next_try, self.recovering, self.mark = None, False, None
+                choice = pick_browser(self.browser())
+                self.profile = choice[1]
+                watched = self.take_over(time.monotonic())
+                self.log("VanaSync: a player window is already open; it is used (no second one)"
+                         + (" and watched." if watched else "."))
                 return
+        self.loose = False
         if self.want_themed():
             try:
                 os.makedirs(self.data, exist_ok=True)
-                url = URL + "&shell=themed" + ("&recover=1" if recover else "")
-                self.window = subprocess.Popen(themed_command(self.kit, self.data, url),
+                self.window = subprocess.Popen(themed_command(self.kit, self.data, self.address(recover, True)),
                                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 self.launched_at = time.monotonic()
                 self.themed = True
@@ -235,16 +415,20 @@ class Player:
                 self.themed_failed = True
                 self.log(f"VanaSync: the themed window could not start ({e}); opening the standard window.")
         self.themed = False
-        browser = find_edge()
+        browser, self.profile = pick_browser(self.browser())
         if browser:
             os.makedirs(self.data, exist_ok=True)
-            self.window = subprocess.Popen(window_command(browser, str(self.data), URL + "&recover=1" if recover else None),
+            self.window = subprocess.Popen(window_command(browser, str(self.data), self.address(recover), self.profile),
                                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self.launched_at = time.monotonic()
             self.log("VanaSync: battle music player opened again." if recover else "VanaSync: battle music player opened.")
         else:
             webbrowser.open(URL)
             self.log("VanaSync: player opened in your browser; click Enable audio once.")
+
+    def browser(self):
+        window = getattr(self.server, "window", None)
+        return window.browser() if hasattr(window, "browser") else "auto"
 
     def want_themed(self):
         window = getattr(self.server, "window", None)
@@ -282,6 +466,7 @@ class Player:
         fallback a tab cannot be closed from here, so it is only opened again once it has stopped asking."""
         # (0.7.0) asked for by hand: the watch starts over (also after it gave up)
         self.fails, self.next_try, self.recovering = [], None, False
+        self.loose = False
         self.gave_up = self.closed_by_user = self.quiet_off = False
         if self.window is not None:
             if self.window.poll() is None:
@@ -303,7 +488,7 @@ class Player:
                 lease.reset()
             self.open_window(check=False)
             return
-        elif find_edge() is None:
+        elif pick_browser(self.browser())[0] is None:
             age = self.server.game.page_age()
             if age is not None and age < self.PAGE_FRESH:
                 self.log("VanaSync: the player is already open in your browser.")
@@ -326,15 +511,18 @@ class Player:
                 self.next_try = None
                 self.open_window(recover=True)
             return
+        if self.loose and self.window is None and not self.gave_up:
+            self.watch_loose(now)
+            return
         if self.window is None or self.gave_up or self.closed_by_user:
             return
-        if self.recovering and self.launched_at is not None and game.page_since(self.launched_at):
+        if self.recovering and self.page_came():
             self.recovering = False
             game.notify("recovered")
             self.log("VanaSync: the player window is back.")
         code = self.window.poll()
         if code is not None and self.themed and (
-                code == 3 or (self.launched_at is not None and not game.page_since(self.launched_at))):
+                code == 3 or (self.launched_at is not None and not self.page_came())):
             # (0.11.0) the themed window could not start (no WebView2 / pywebview, or it ended before its page loaded):
             # the standard window instead, for this session; the player's setting stays as chosen
             self.themed_failed = True
@@ -346,20 +534,20 @@ class Player:
             if game.closed_on_purpose():
                 self.closed_by_user = True
                 self.log("VanaSync: player window closed. The icon in the game or /vanasync open opens it again.")
-            elif code == 0 and self.launched_at is not None and game.page_since(self.launched_at):
+            elif code == 0 and self.page_came() and not isinstance(self.window, Adopted):
                 self.handed_off(now)
-            elif code == 0 and self.launched_at is not None and now - self.launched_at < self.FIRST_LOAD:
+            elif (code == 0 and self.launched_at is not None and now - self.launched_at < self.FIRST_LOAD
+                  and not isinstance(self.window, Adopted)):
                 pass      # (handed over, see handed_off) its page may not have asked yet: wait for it
             else:
                 self.trouble(f"the player window ended unexpectedly (code {code})", now)
             return
         if now < self.grace_until or self.launched_at is None or game.closed_on_purpose():
             return    # (closed on purpose, but the browser stays in the background: that is not a frozen page)
-        if game.page_since(self.launched_at):
-            with game.lock:
-                age = None if game.page_at is None else now - game.page_at
-            if age is not None and age > self.HANG:
-                self.trouble(f"the player page stopped answering ({int(age)} s)", now)
+        if self.page_came():
+            age = now - self.page_at()
+            if age > self.HANG:
+                self.trouble(f"the player page stopped answering ({int(age)} s) while its browser still runs", now)
         elif now - self.launched_at > self.FIRST_LOAD:
             self.trouble("the player page did not load", now)
 
@@ -369,9 +557,31 @@ class Player:
         copy and ends at once with code 0, while the window plays on. That was taken for a crash: opened again after 2,
         10 and 30 s, four windows, and none of them could be closed from here. A process that ended with code 0 while its
         page goes on asking is now that case: the window is left alone and not watched (it is not ours to close)."""
-        self.window = None
+        # (0.23.0, NØX's report) and that copy runs on the player's own profile, so it can be found and watched after all
         self.next_try, self.recovering = None, False
-        self.log("VanaSync: the player window is run by a browser that was already open; it is not watched this session.")
+        if self.take_over(now):
+            self.log("VanaSync: the player window is run by a VanaSync browser that was still open; it is watched.")
+        else:
+            self.log("VanaSync: the player window is run by a browser that was already open; only its page is listened to.")
+
+    def watch_loose(self, now):
+        """(0.23.0) A window that plays but whose browser could not be found. It is never closed from here: another one is
+        opened only when its page went silent without a goodbye AND no player window is left (it crashed)."""
+        game = self.server.game
+        at = self.page_at()
+        if at is None or now - at <= self.HANG or now < self.grace_until or game.closed_on_purpose():
+            return
+        try:
+            there = find_player_windows()
+        except Exception:
+            there = [None]
+        if not there:
+            self.loose = False
+            self.trouble("the player window is gone without being closed", now)
+        elif not self.quiet_loose:
+            self.quiet_loose = True
+            self.log(f"VanaSync: the player page stopped answering ({int(now - at)} s). Its window is not the launcher's to "
+                     "close: close it, then use the icon in the game or /vanasync open. The game's own music is back.")
 
     def trouble(self, problem, now):
         game = self.server.game

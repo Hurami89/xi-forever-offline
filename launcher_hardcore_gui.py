@@ -257,7 +257,10 @@ class HardcoreMenu(tk.Toplevel):
             for entry in hc.settings(HERE)["pending"]:
                 self.pending_row(entry)
             return
-        hc.forget_pending(HERE, [c["name"] for c in found])
+        try:
+            hc.forget_pending(HERE, [c["name"] for c in found], self.app.cfg.get("server_dir"))
+        except OSError:
+            pass
         pending = hc.settings(HERE)["pending"]
         self.status.configure(text=f"{len(found)} hardcore character{'s' if len(found) != 1 else ''}" +
                               (f", {len(pending)} waiting to start" if pending else ""))
@@ -275,7 +278,7 @@ class HardcoreMenu(tk.Toplevel):
         mode = int(entry.get("mode", 1))
         tk.Label(row, text=f"{entry.get('name')}  ·  {hc.label(mode)}  ·  waiting for its first log in", bg=w.PANEL,
                  fg=w.FG, font=(w.UI_FONT, 11, "bold")).pack(side="left", padx=12, pady=10)
-        w.button(row, {4: "PLAY RANDOMIZED", hc.ERA: "PLAY ERA"}.get(mode, "PLAY HARDCORE"), lambda m=mode: self.play(m), primary=True,
+        w.button(row, {4: "PLAY RANDOMIZED", hc.ERA: "PLAY ERA"}.get(mode, "PLAY HARDCORE"), lambda m=mode, plus=bool(entry.get("plus")): self.play(m, plus), primary=True,
                  small=True).pack(side="right", padx=8)
         w.button(row, "Cancel", lambda n=entry.get("name"): self.cancel_pending(n), small=True).pack(side="right")
 

@@ -70,7 +70,7 @@ class VanaCoreBundle(unittest.TestCase):
     def test_ashita_only_is_unchanged(self):
         for cfg in ({}, ON):                                # (switched on but not installed: Ashita starts)
             files, about = self.bundle(cfg)
-            self.assertEqual(set(files), {"logs/launcher.log", "ashita/logs/old.txt", "about.txt"})
+            self.assertEqual(set(files), {"logs/launcher.log", "ashita/logs/old.txt", "about.txt", "setup.txt"})
             self.assertNotIn("anaCore", about)
             self.assertNotIn("client:", about)
             self.assertNotIn("NOT from", about)

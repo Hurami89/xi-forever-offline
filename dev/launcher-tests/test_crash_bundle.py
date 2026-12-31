@@ -52,7 +52,7 @@ class CrashBundle(unittest.TestCase):
                 self.put("tombstone_991_20261222_140326.dmp", b"other pid", 1)
                 self.report(log, "dmp\\" + dump)
                 files = self.bundle()
-                self.assertEqual(set(files), {"crash/" + log, "crash/" + dump, "about.txt"})
+                self.assertEqual(set(files), {"crash/" + log, "crash/" + dump, "about.txt", "setup.txt"})
                 self.assertEqual(files["crash/" + dump], b"dump")
                 self.assertIn(b"test frame", files["crash/" + log])
                 (self.dmp / log).unlink()
@@ -87,7 +87,7 @@ class CrashBundle(unittest.TestCase):
         self.report(stem + ".log", "dmp\\" + stem + ".dmp")
         later = "tombstone_456_20261222_150000.log"
         self.report(later, "none", 3, "xi_connect.exe")
-        self.assertEqual(set(self.bundle()), {"crash/" + later, "about.txt"})
+        self.assertEqual(set(self.bundle()), {"crash/" + later, "about.txt", "setup.txt"})
 
     def test_no_guessing_when_header_is_invalid_or_file_is_missing(self):
         dump = "tombstone_123_20261222_140326.dmp"
@@ -99,10 +99,10 @@ class CrashBundle(unittest.TestCase):
                       "dmp/tombstone_123_20261222_140321.dmp", "dmp/" + dump + ".bak"):
             with self.subTest(field=field):
                 self.report(log, field)
-                self.assertEqual(set(self.bundle()), {"crash/" + log, "about.txt"})
+                self.assertEqual(set(self.bundle()), {"crash/" + log, "about.txt", "setup.txt"})
         self.report(dump[:-4] + ".log", "dmp\\" + dump, 1)
         self.report(log, "dmp\\" + dump)
-        self.assertEqual(set(self.bundle()), {"crash/" + log, "about.txt"})
+        self.assertEqual(set(self.bundle()), {"crash/" + log, "about.txt", "setup.txt"})
 
     def test_dump_only_and_size_cap(self):
         dump = "tombstone_123_20261222_140326.dmp"
@@ -110,14 +110,14 @@ class CrashBundle(unittest.TestCase):
         self.assertIn("crash/" + dump, self.bundle())
         with patch.object(reports, "DUMP_MAX", 5):
             files = self.bundle()
-        self.assertEqual(set(files), {"about.txt"})
+        self.assertEqual(set(files), {"about.txt", "setup.txt"})
         self.assertIn(b"too big", files["about.txt"])
 
     def test_missing_folder_and_unrelated_files(self):
         self.put("tombstone_123_20261222_140326.log.bak", b"private", 1)
-        self.assertEqual(set(self.bundle()), {"about.txt"})
+        self.assertEqual(set(self.bundle()), {"about.txt", "setup.txt"})
         self.dmp.rename(self.server / "old")
-        self.assertEqual(set(self.bundle()), {"about.txt"})
+        self.assertEqual(set(self.bundle()), {"about.txt", "setup.txt"})
 
 
 if __name__ == "__main__":

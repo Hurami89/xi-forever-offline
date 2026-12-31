@@ -397,16 +397,19 @@ def world_lua(kit, is_open=False, world_name="", session=0):
             f"world = {_lua_string(world_name)} }}\n")
 
 
-def pending_lua(kit, *, normal_session=False):
+def pending_lua(kit, *, session=None):
+    """session: the mode this PLAY was started for (0 = Normal), None = a world without a PLAY (it gets the whole list)."""
     entries = [e for e in settings(kit)["pending"] if isinstance(e, dict) and NAME_RE.match(str(e.get("name", "")))
                and e.get("mode") in MODES]
-    # The server applies a name match before checking the session. A cancelled Era
-    # creation must not turn a new Normal character into Era on its first login.
-    if normal_session:
-        entries = [e for e in entries if e["mode"] != ERA]
+    # The server goes by the name alone, before it checks the session. A cancelled creation of any mode must not turn a
+    # new character into that mode (2026-12-30, Dexee: "Chip" came out as Era+), so a session gets only its own mode's
+    # entries. A Randomized character the launcher made is known by its charid, which the server checks: it always goes.
+    if session is not None:
+        entries = [e for e in entries if e["mode"] == session or (e["mode"] == 4 and e.get("charid"))]
     body = ", ".join(f"{{ name = {_lua_string(e['name'])}, mode = {int(e['mode'])}"
                      + (", perma = 1" if e.get("perma") else "") + (", rsquad = 1" if e.get("rsquad") else "")
-                     + (", plus = 1" if e.get("plus") else "") + " }"
+                     + (", plus = 1" if e.get("plus") else "")
+                     + (f", charid = {int(e['charid'])}" if e.get("charid") else "") + " }"
                      for e in entries)
     return ("-- Written by the XI: Forever Offline launcher (HARDCORE menu). These characters become hardcore the first time they\n"
             "-- log in, if they have not gained a level yet. Do not edit.\n"
@@ -417,7 +420,12 @@ def _module_dir(server_dir):
     return os.path.join(server_dir, "modules", "custom", "lua")
 
 
-_SESSION = [0, False]  # mode and open-world flag for menu writes during PLAY
+_SESSION = [None, False]  # mode (None: no PLAY from this program yet) and open-world flag for menu writes during PLAY
+
+
+def _pending_session(is_open, session):
+    """An always-on world has no PLAY, so it takes the whole waiting list. Everywhere else, no PLAY yet = Normal."""
+    return session if session is not None or is_open else 0
 
 
 def write_server_files(kit, server_dir, is_open=False, world_name="", session=None):
@@ -432,7 +440,7 @@ def write_server_files(kit, server_dir, is_open=False, world_name="", session=No
     _SESSION[1] = is_open
     folder = _module_dir(server_dir)
     for name, text in (("hardcore_profiles.lua", profiles_lua(kit)), ("hardcore_world.lua", world_lua(kit, is_open, world_name, session)),
-                       ("hardcore_pending.lua", pending_lua(kit, normal_session=not is_open and session == 0))):
+                       ("hardcore_pending.lua", pending_lua(kit, session=_pending_session(is_open, session)))):
         try:
             os.makedirs(folder, exist_ok=True)
             with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as handle:
@@ -460,23 +468,43 @@ def add_pending(kit, server_dir, name, mode, charid=None, perma=False, rsquad=Fa
     s["pending"].append(entry)
     save_settings(kit, s)
     if server_dir:
-        with open(os.path.join(_module_dir(server_dir), "hardcore_pending.lua"), "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(pending_lua(kit, normal_session=not _SESSION[1] and _SESSION[0] == 0))
+        _write_pending(kit, server_dir)
 
 
-def forget_pending(kit, names):
+def _write_pending(kit, server_dir):
+    with open(os.path.join(_module_dir(server_dir), "hardcore_pending.lua"), "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(pending_lua(kit, session=_pending_session(_SESSION[1], _SESSION[0])))
+
+
+def forget_pending(kit, names, server_dir=None):
+    """Takes names off the waiting list, and (with server_dir) out of the running server's copy of it too."""
     names = {n.lower() for n in names}
     s = settings(kit)
     before = len(s["pending"])
     s["pending"] = [e for e in s["pending"] if isinstance(e, dict) and str(e.get("name", "")).lower() not in names]
     if len(s["pending"]) != before:
         save_settings(kit, s)
+        if server_dir:
+            _write_pending(kit, server_dir)
 
 
 # ---------------------------------------------------------------- the database (launcher_passport's connection)
 def _all(cur, sql, params=()):
     cur.execute(sql, params)
     return cur.fetchall()
+
+
+def _past_waiting(cur, charid):
+    """True when the server would no longer make this character hardcore: it has a mode already, or a job above level 1."""
+    try:
+        rows = _all(cur, "SELECT value FROM char_vars WHERE charid = ? AND varname = '[HC]Mode'", (charid,))
+        if rows and int(rows[0][0] or 0) in MODES:
+            return True
+        jobs = [c for c in JOB_COLUMNS if c in _columns(cur, "char_jobs")]
+        rows = _all(cur, f"SELECT {', '.join(f'`{c}`' for c in jobs)} FROM char_jobs WHERE charid = ?", (charid,)) if jobs else []
+        return any(int(level or 0) > 1 for level in rows[0]) if rows else False
+    except Exception:
+        return False                   # the database can't say: the entry stays
 
 
 def prune_pending(kit, conn, bot_base=21000000):
@@ -486,6 +514,8 @@ def prune_pending(kit, conn, bot_base=21000000):
     - Randomized (mode 4): the launcher makes the character before the entry is added, so no character = deleted.
     - Iron / Steel / Silver: the player may not have made the character yet (it is made on the game's creation
       screen), so the entry is only dropped once its character was seen and is now gone (or the name is someone else's).
+    (2026-12-30, Dexee) An entry whose character already has a mode, or has a job above level 1, can never be used any
+    more: it goes too, before a later character takes the name.
     A character counts while its chars row has a player account (0 < accid < bot_base). Returns the names dropped."""
     s = settings(kit)
     cur = conn.cursor()
@@ -505,6 +535,10 @@ def prune_pending(kit, conn, bot_base=21000000):
                     changed = True
                     continue
             elif seen and int(seen) != now_id:
+                dropped.append(name)
+                changed = True
+                continue
+            elif _past_waiting(cur, now_id):
                 dropped.append(name)
                 changed = True
                 continue
