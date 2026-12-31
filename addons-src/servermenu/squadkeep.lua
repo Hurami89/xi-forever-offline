@@ -16,7 +16,7 @@ with "/squadlab off", or at squad bags level 3 (gear), every hook says "not mine
 
 Kept in config/addons/servermenu/keep/<character>.menu.txt.
 ]]
-local B = { on = true, version = '1.1' };
+local B = { on = true, version = '1.2' };
 
 local JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU',
     'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' };
@@ -34,8 +34,10 @@ local T = {
     askedAt = nil, stampAt = -1000, name = nil,
     owned = nil,            -- { ids, count, sum, mode }
     race = {}, mateRace = {}, era = nil, serverEra = nil,
-    kept = {},              -- [mate slot] = { stamp, lines, chars }
+    kept = {},              -- [mate slot] = { stamp, lines, chars, combat }: the sheet that does not move, and the
+                             -- combat lines of the last full sheet answer (stamp nil while only those are known)
     live = {},              -- [mate slot] = { stamp, values, order }
+    sheetCap = nil,         -- the full sheet answer whose combat lines are being read right now
     sync = nil, eraSync = nil, sheetSync = nil, sheetAsked = {}, liveAsked = {}, liveMissed = 0, sheetOff = false,
     eraAsked = false, syncAsked = false,
 };
@@ -143,8 +145,10 @@ local function save()
         f:write(string.format('era|%d|%d|', T.era.count, T.era.sum), table.concat(rangeWords(T.era.ids), ','), '\n');
     end
     for slot, sheet in pairs(T.kept) do
-        f:write(string.format('sheet|%d|%d|%d\n', slot, sheet.stamp, #sheet.lines));
-        for _, line in ipairs(sheet.lines) do f:write(string.format('s|%d|', slot), line, '\n'); end
+        if sheet.stamp then
+            f:write(string.format('sheet|%d|%d|%d\n', slot, sheet.stamp, #sheet.lines));
+            for _, line in ipairs(sheet.lines) do f:write(string.format('s|%d|', slot), line, '\n'); end
+        end
     end
     f:close();
     return true;
@@ -299,20 +303,48 @@ function B.gear(slot, eq)
 end
 
 -- ---------------------------------------------------------------- the Profile's sheet (servermenu askSheet)
+-- the combat lines of a full sheet answer, kept with the kept sheet: the live line carries only the combat stats the
+-- server puts in it (Attack and Accuracy), so rebuild feeds the others from here. The lines are read here even
+-- though the menu blocks them for its own reader (text_in handlers all see every line).
+local function captureSheetLine(text)
+    if text == 'end' then
+        local buf = T.sheetCap;
+        T.sheetCap = nil;
+        if buf and buf.slot and #buf.lines > 0 then
+            local kept = T.kept[buf.slot] or { lines = {}, chars = 0 };
+            kept.combat = buf.lines;
+            T.kept[buf.slot] = kept;
+        end
+        return;
+    end
+    local key, rest = text:match('^([^|]+)|(.*)$');
+    if key == 'slot' then T.sheetCap = { slot = tonumber(rest), lines = {} }; return; end
+    local buf = T.sheetCap;
+    if buf == nil then return; end
+    if key == 'hdr' then buf.lines = {}; return; end    -- an answer that began without a slot line: start afresh
+    if key == 'combat' or key == 'haste' then buf.lines[#buf.lines + 1] = text; end
+end
+
 -- the kept lines and the live values, handed to the menu's own sheet reader as one whole sheet
 local function rebuild(slot)
     local kept, live = T.kept[slot], T.live[slot];
-    if H == nil or kept == nil or live == nil or kept.stamp ~= live.stamp or H.S.sheetSlot ~= slot then return false; end
+    if H == nil or kept == nil or kept.combat == nil or live == nil or kept.stamp ~= live.stamp or H.S.sheetSlot ~= slot then return false; end
     local feed = H.onSheetLine;
     feed('slot|' .. slot);
     for _, line in ipairs(kept.lines) do feed(line); end
+    local fed = {};
     for _, name in ipairs(live.order) do
         local value = (live.values[name] or ''):gsub('/', '|');
         if name == 'exp' then feed('exp|' .. value);
         elseif VITAL[name] then feed('vital|' .. name .. '|' .. value);
         elseif STAT[name] then feed('stat|' .. name .. '|' .. value);
-        elseif name:sub(1, 6) == 'haste ' then feed('haste|' .. name:sub(7) .. '|' .. value);
-        else feed('combat|' .. name .. '|' .. value); end
+        elseif name:sub(1, 6) == 'haste ' then fed[name:sub(7):lower()] = true; feed('haste|' .. name:sub(7) .. '|' .. value);
+        else fed[name:lower()] = true; feed('combat|' .. name .. '|' .. value); end
+    end
+    -- every combat stat the live line does not carry, from the combat lines kept with the sheet
+    for _, line in ipairs(kept.combat) do
+        local label = line:match('^[^|]+|([^|]+)|');
+        if label and not fed[label:lower()] then feed(line); end
     end
     feed('end');
     return true;
@@ -333,6 +365,10 @@ function B.sheet(slot, delay)
     end
     local shown = H.S.profile;
     if shown == nil or shown.forSlot ~= slot then rebuild(slot); end   -- the window just opened: what is kept shows at once
+    if T.kept[slot] == nil or T.kept[slot].combat == nil then
+        return false;   -- the combat lines are not known yet (first use, or the mate's sheet changed): the menu's own
+                        -- full sheet fills them, and the lab serves the profile again from the next ask on
+    end
     if T.liveAsked[slot] == nil then
         -- (the window says "Asking the server..." while a sheet is on its way, not "No answer")
         if T.kept[slot] == nil or shown == nil or shown.forSlot ~= slot then H.S.sheetWaitUntil = t + (delay or 0) + 14; end
@@ -413,7 +449,7 @@ function B.line(text)
         T.sheetAsked[slot] = nil;
         if sy and #sy.lines == count and textSum(sy.lines) == stamp then
             local old = T.kept[slot];
-            if old == nil then
+            if old == nil or old.stamp == nil then
                 stats.sheetFirst = stats.sheetFirst + 1;
             else                                            -- fetched again: note which kinds of line had changed
                 stats.sheetAgain = stats.sheetAgain + 1;
@@ -426,7 +462,9 @@ function B.line(text)
                 if not any then kinds['order only'] = true; end
                 for kind in pairs(kinds) do stats.sheetWhy[kind] = (stats.sheetWhy[kind] or 0) + 1; end
             end
-            T.kept[slot] = { stamp = stamp, lines = sy.lines, chars = sy.chars };
+            -- a changed sheet makes the kept combat lines stale: one full sheet fills them again
+            T.kept[slot] = { stamp = stamp, lines = sy.lines, chars = sy.chars,
+                combat = old and old.stamp == nil and old.combat or nil };
             save();
             rebuild(slot);
         end
@@ -460,6 +498,7 @@ function B.tick(t)
     if T.name ~= name then
         T.name = name;
         T.owned, T.race, T.era, T.kept, T.live, T.mateRace = nil, {}, nil, {}, {}, {};
+        T.sheetCap = nil;
         T.server, T.askedAt, T.sheetOff, T.liveMissed = nil, nil, false, 0;
         pcall(load);
     end
@@ -510,6 +549,13 @@ function B.init(host)
     guard('sheet');
     ashita.events.register('text_in', 'servermenu_gearlab_text_in', function (e)
         local text = tostring(e.message_modified or e.message or ''):gsub('%z', ''):gsub('[\30\31].', '');
+        -- the combat lines of every full sheet answer (never blocked: the menu blocks them for its own reader)
+        local sat = text:find('squadsheet:', 1, true);
+        if sat then
+            local ok, err = pcall(captureSheetLine, text:sub(sat + 11));
+            if not ok and not T.lineError then T.lineError = true; print('[squadlab] ' .. tostring(err)); end
+            return;
+        end
         -- Shared gear changes for every mate. Invalidate both the slot lists and
         -- the ownership check, even when Squad Trade has hidden the confirmation.
         -- Check again on the next Gear view, never send a command from chat text.
