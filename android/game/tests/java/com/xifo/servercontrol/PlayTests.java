@@ -10,6 +10,7 @@ import android.widget.LinearLayout;
 import android.widget.Switch;
 import android.widget.TextView;
 
+import com.rubymatrix.xionanything.GameActivity;
 import com.xiforever.game.Handed;
 import com.xiforever.game.HubActivity;
 
@@ -140,6 +141,20 @@ public final class PlayTests {
     private static void nothingHanded(int startedBefore) {
         ok(Handed.take() == null, "no sign-in was handed over");
         same(startedBefore, page.started.size(), "and the Hub page was not asked for");
+    }
+
+    private static void playingKeepsThePassword() throws Exception {
+        fresh();
+        page.getSharedPreferences("xifo", 0).edit().putString(PlayHere.ACCOUNT, "player")
+                .putString(PlayHere.READY, "player").commit();
+        Handed.startPhoneGame(page);
+        try {
+            button.performClick();
+            same(0, page.sent.size(), "PLAY sends no password change while a game is alive");
+            same(GameActivity.class, page.started.get(0).target, "PLAY returns to the current game");
+        } finally {
+            Handed.gameDied();
+        }
     }
 
     private static String lastToast() {
@@ -541,7 +556,10 @@ public final class PlayTests {
 
     public static void main(String[] args) throws Exception {
         Activity.main = Thread.currentThread();
+        Activity.filesRoot = new File(args[2], "servercontrol");
+        ok(Activity.filesRoot.mkdir(), "a disposable phone for the server pages");
         theStandInIsThePagesOwn(new File(args[0]), new File(args[1]));
+        playingKeepsThePassword();
         aNewPlayer();
         anAccountThatWasThereBefore();
         aNameSomeoneElseHolds();

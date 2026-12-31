@@ -424,12 +424,109 @@ public final class Pages {
         return head;
     }
 
-    private static Intent gameStart(int index) {
+    private static Intent gameStart(int index) throws Exception {
         ok(app.started.size() > index, "the game was started");
         Intent i = app.started.get(index);
         same(BuildActivity.class, i.target, "the game starts through its own entry");
         same(Config.GAME_BUILD, i.extras.get(GameActivity.EXTRA_BUILD), "the game build is named");
+        ok(GameSession.claim(app, i) != null, "the game can claim its fresh launch");
+        Handed.gameDied();
         return i;
+    }
+
+    private static void testBackgroundPlay() throws Exception {
+        boolean storage = Activity.storagePermission;
+        Activity.storagePermission = false;
+        android.app.NotificationManager.allowed = false;
+        tap("Background play");
+        for (GameSession.World world : GameSession.World.values()) {
+            ok(!world.background(app), world.label + " defaults off");
+            GameSession pending = GameSession.reserve(app, world);
+            ok(!pending.background, "default launch does not run in the background");
+            pending.abandonLaunch(app);
+            tap(world.label + "  \u00B7  Off");
+            ok(world.background(app), world.label + " can be enabled");
+            ok(GameSession.reserve(app, world).background, "the launch respects its setting");
+            GameSession.current(app).abandonLaunch(app);
+            tap(world.label + "  \u00B7  On");
+        }
+        tap("The Hub  \u00B7  Off");
+        ok(!GameSession.World.PHONE.background(app) && !GameSession.World.OTHER.background(app),
+                "The Hub's switch leaves both other worlds off");
+        same(1, app.permissionRequests.size(), "notification permission was requested once across all switches");
+        Activity.noSettingsScreen = true;
+        tap("Notifications  \u00B7  Blocked");
+        told("Open Android Settings");
+        app.onResume();
+        told("Open Android Settings");
+        Activity.noNotificationManager = true;
+        app.onResume();
+        sees("Notification settings");
+        Activity.noSettingsScreen = false;
+        Activity.noNotificationManager = false;
+        android.app.NotificationManager.allowed = true;
+        Activity.storagePermission = storage;
+        app.permissionRequests.clear();
+        back();
+
+        GameSession pending = GameSession.reserve(app, GameSession.World.HUB);
+        ok(pending.background, "The Hub launch carries its own background setting");
+        ok(GameSession.reserve(app, GameSession.World.PHONE) == null, "a pending launch blocks a second world");
+        Intent fresh = pending.identify(new Intent(app, GameActivity.class));
+        GameSession live = GameSession.claim(app, fresh);
+        ok(live != null && GameSession.claim(app, fresh) == null, "a launch token is consumed once");
+        app.onNewIntent(new Intent().putExtra(GameSession.CLOSED, true));
+        app.onResume();
+        sees("The Hub is open");
+        ok(!app.getIntent().getBooleanExtra(GameSession.CLOSED, false), "consume stale recovery on resume");
+        tap("Play");
+        same(GameActivity.class, app.started.remove(0).target, "Hub Play returns before loading a roster");
+        tap("Return to Game");
+        tap("Return to Game");
+        for (Intent backToGame : app.started) {
+            same(GameActivity.class, backToGame.target, "return bypasses the build entry");
+            ok(live.matches(backToGame) && GameSession.claim(app, backToGame) == null,
+                    "return targets the existing session and cannot launch a new one");
+            ok(!backToGame.extras.containsKey(GameActivity.EXTRA_ENV), "return carries no sign-in");
+        }
+        tap("Play on another world");
+        same(GameActivity.class, app.started.get(2).target, "a new game request returns to the live game");
+        tap("Exit Game");
+        answer("Close the current game?", true);
+        same(ClientForegroundService.class, app.servicesStarted.get(0).target, "exit targets the current game");
+        ok(live.matches(app.servicesStarted.get(0)), "exit carries the same session");
+        tap("Exit Game");
+        Handed.gameDied();
+        answer("Close the current game?", true);
+        same(1, app.servicesStarted.size(), "a stale confirmation does not start the service");
+        told("That game has already closed.");
+        android.os.Handler.runDelayed();
+        ok(!hasButton("Return to Game"), "the return card clears after process death");
+        ok(GameSession.current(app) == null, "a dead process releases the launch lock");
+        ok(!note().contains("still says you are signed in"), "old CLOSED does not reappear after the game ends");
+
+        GameSession next = GameSession.reserve(app, GameSession.World.HUB);
+        ok(GameSession.claim(app, next.identify(new Intent())) != null, "a new live game");
+        app.onResume();
+        Handed.gameDied();
+        int count = app.started.size();
+        tap("Return to Game");
+        same(count, app.started.size(), "a stale Return does not start an activity");
+        told("That game has already closed.");
+        app.onNewIntent(new Intent().putExtra(GameSession.CLOSED, true));
+        app.onResume();
+        told("The game closed.");
+        app.onResume();
+        ok(!note().contains("The game closed."), "the recovery note is consumed once");
+        app.started.clear();
+        GameSession.World.HUB.setBackground(app, false);
+    }
+
+    private static void backFromBusyHandoff() throws Exception {
+        tap("Play"); // the pending reservation blocks Play without contacting the roster
+        tap("Add-ons");
+        settle();
+        back();
     }
 
     // ----- the walk -----
@@ -645,7 +742,8 @@ public final class Pages {
         // the same for the world on this phone (My world on this phone > PLAY ON THIS PHONE)
         String ownPin = "SHA256:" + java.util.Base64.getEncoder().withoutPadding()
                 .encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest("this phone".getBytes(StandardCharsets.UTF_8)));
-        same(null, LocalWorld.play(app, "127.0.0.1", "player", "Abcdef0123456789", ownPin), "a sign-in to this phone's world");
+        same(null, LocalWorld.play(app, "127.0.0.1", "player", "Abcdef0123456789", ownPin,
+                GameSession.reserve(app, GameSession.World.PHONE)), "a sign-in to this phone's world");
         same(HubActivity.class, app.started.get(0).target, "the Hub page is asked to come forward");
         app.onResume();
         settle();
@@ -705,6 +803,8 @@ public final class Pages {
         snap("home");
         snap("home-screen", true);
 
+        testBackgroundPlay();
+
         // --- into the game ---
         tap("Play");
         tap("Testera");
@@ -733,11 +833,13 @@ public final class Pages {
         ok(log.setLastModified(System.currentTimeMillis() - 60000), "an older run's log");
         tap("Testera");
         answer("Enter the Hub as Testera?", true);
+        gameStart(1);
         app.onResume();
         settle();
         same("", note(), "an older run's log is not this run's");
         tap("Testera");
         answer("Enter the Hub as Testera?", true);
+        gameStart(2);
         write(log, ("[android] native ARM64 entry\nsign-in failed: this is not The Hub's server key: look for a newer app\n"
                 + "[android] host exit 1\n").getBytes(StandardCharsets.UTF_8));
         app.onResume();
@@ -774,13 +876,17 @@ public final class Pages {
         same(LocalWorld.PAGES, app.started.get(3).targetName, "the world's pages are opened by their name");
         same(null, app.started.get(3).target, "and not as a class the Hub page needs");
         // its pages hand over a sign-in to the world that runs on this phone
-        same(null, LocalWorld.play(app, "127.0.0.1", "player", "Abcdef0123456789", ownPin), "a sign-in to this phone's world");
+        same(null, LocalWorld.play(app, "127.0.0.1", "player", "Abcdef0123456789", ownPin,
+                GameSession.reserve(app, GameSession.World.PHONE)), "a sign-in to this phone's world");
         same(HubActivity.class, app.started.get(4).target, "the Hub page comes forward");
         same(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP, app.started.get(4).flags,
                 "over the world's pages, as the page it already is");
         same(5, app.started.size(), "nothing starts before the Hub page is there");
+        set("busy", true);
         app.onResume();
-        settle();
+        same(5, app.started.size(), "a busy Hub defers the local sign-in");
+        set("busy", false);
+        backFromBusyHandoff();
         start = gameStart(5);
         gameArgs = (String[]) start.extras.get(GameActivity.EXTRA_ARGS);
         env = (String[]) start.extras.get(GameActivity.EXTRA_ENV);
@@ -799,7 +905,8 @@ public final class Pages {
         settle();
         same(7, app.started.size(), "and only once");
         // a sign-in the world refuses: the Hub page says why and stays
-        same(null, LocalWorld.play(app, "127.0.0.1", "player", "Abcdef0123456789", ownPin), "again");
+        same(null, LocalWorld.play(app, "127.0.0.1", "player", "Abcdef0123456789", ownPin,
+                GameSession.reserve(app, GameSession.World.PHONE)), "again");
         app.onResume();
         settle();
         gameStart(8);
@@ -818,10 +925,20 @@ public final class Pages {
                 {"127.0.0.1", "player", "Abcdef0123456789\nXIFO_LOGIN_PIN=0", ownPin},
                 {"127.0.0.1", "player", "Abcdef0123456789", "SHA256:short"}, {"127.0.0.1", "player", "Abcdef0123456789", ""},
                 {null, null, null, null}})
-            ok(LocalWorld.play(app, bad[0], bad[1], bad[2], bad[3]) != null, "refused: " + Arrays.toString(bad));
+            ok(LocalWorld.problem(bad[0], bad[1], bad[2], bad[3]) != null, "refused: " + Arrays.toString(bad));
         same(9, app.started.size(), "a sign-in that is refused starts nothing");
         ok(LocalWorld.take() == null, "and leaves nothing waiting");
         app.started.subList(3, app.started.size()).clear();
+
+        GameSession expiringPhone = GameSession.reserve(app, GameSession.World.PHONE);
+        same(null, LocalWorld.play(app, "127.0.0.1", "player", "Abcdef0123456789", ownPin, expiringPhone),
+                "handoff queued before timeout");
+        android.os.SystemClock.adjustment = 61_000;
+        app.onResume();
+        told(LocalWorld.EXPIRED);
+        same(4, app.started.size(), "expired handoff starts no game");
+        android.os.SystemClock.adjustment = 0;
+        app.started.remove(3);
 
         // --- a character from the PC ---
         tap("Bring a character from your PC");
@@ -842,6 +959,11 @@ public final class Pages {
         snap("visit", true);
         String visitId = vault().visit();
         ok(HubHttp.hex(visitId, 24), "the visit is kept");
+        GameSession whileVisiting = GameSession.reserve(app, GameSession.World.OTHER);
+        ok(GameSession.claim(app, whileVisiting.identify(new Intent())) != null, "a client is already open");
+        tap("Enter the Hub");
+        same(GameActivity.class, app.started.remove(3).target, "visit play returns to the existing session");
+        Handed.gameDied();
         tap("Enter the Hub");
         gameArgs = (String[]) gameStart(3).extras.get(GameActivity.EXTRA_ARGS);
         ok(gameArgs[3].matches("[a-z0-9]{12}"), "a visitor's sign-in name");
@@ -1212,6 +1334,7 @@ public final class Pages {
         // a game that ran for a while says nothing on return
         tap("Testera");
         answer("Enter the Hub as Testera?", true);
+        gameStart(from + 1);
         set("gameStarted", System.currentTimeMillis() - 120000);
         app.onResume();
         settle();

@@ -28,7 +28,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 public class Activity extends Context {
     /* the phone, as the test sets it up */
     public static File filesRoot, assetsRoot;
-    public static boolean storagePermission, noSettingsScreen;
+    public static boolean storagePermission, noSettingsScreen, noNotificationManager;
     public static final Map<String, Map<String, String>> preferences = new HashMap<>();
     public static final Set<String> failingPreferences = new HashSet<>();
     /* what a page posted to the main thread from another one */
@@ -41,15 +41,32 @@ public class Activity extends Context {
 
     /* what this page did */
     public final List<Intent> started = new ArrayList<>();
+    public final List<Intent> servicesStarted = new ArrayList<>(), servicesStopped = new ArrayList<>();
+    public int taskRemovals;
     public final List<String[]> permissionRequests = new ArrayList<>();
     public final Window window = new Window();
     public View content;
     public boolean finished, destroyed;
+    private Intent intent = new Intent();
 
     protected void onCreate(Bundle state) {
     }
 
     protected void onResume() {
+    }
+
+    protected void onPause() {
+    }
+
+    protected void onNewIntent(Intent intent) {
+    }
+
+    public Intent getIntent() {
+        return intent;
+    }
+
+    public void setIntent(Intent intent) {
+        this.intent = intent;
     }
 
     protected void onDestroy() {
@@ -100,6 +117,11 @@ public class Activity extends Context {
         return filesRoot;
     }
 
+    @Override
+    public File getNoBackupFilesDir() {
+        return filesRoot;
+    }
+
     public String getPackageName() {
         return "com.xiforever.game";
     }
@@ -107,6 +129,13 @@ public class Activity extends Context {
     public Object getSystemService(String name) {
         return Context.CONNECTIVITY_SERVICE.equals(name) ? new ConnectivityManager()
                 : Context.INPUT_METHOD_SERVICE.equals(name) ? new android.view.inputmethod.InputMethodManager() : null;
+    }
+
+    @Override
+    public <T> T getSystemService(Class<T> type) {
+        if (type == NotificationManager.class && !noNotificationManager)
+            return type.cast(new NotificationManager());
+        return null;
     }
 
     public int checkSelfPermission(String permission) {
@@ -130,9 +159,33 @@ public class Activity extends Context {
     }
 
     public void startActivity(Intent intent) {
-        if (noSettingsScreen && intent.data != null)
+        if (noSettingsScreen && (intent.data != null
+                || android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS.equals(intent.action)))
             throw new ActivityNotFoundException();
         started.add(intent);
+    }
+
+    public void finish() {
+        finished = true;
+    }
+
+    public void finishAndRemoveTask() {
+        taskRemovals++;
+        finish();
+    }
+
+    public android.content.ComponentName startService(Intent intent) {
+        servicesStarted.add(intent);
+        return intent.getComponent();
+    }
+
+    public android.content.ComponentName startForegroundService(Intent intent) {
+        return startService(intent);
+    }
+
+    public boolean stopService(Intent intent) {
+        servicesStopped.add(intent);
+        return true;
     }
 
     @Override

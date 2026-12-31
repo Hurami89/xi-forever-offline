@@ -5,7 +5,8 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from package_android import (ADDONS, ADDONS_START, LOOK, PREFIX, SUMS, WORLD_ASSETS, WORLD_CLASSES, WORLD_PAGES,
+from package_android import (ADDONS, ADDONS_START, GAMEPLAY_CLASSES, GAMEPLAY_SERVICE, LOOK, PREFIX, SUMS,
+                             WORLD_ASSETS, WORLD_CLASSES, WORLD_PAGES,
                              WORLD_PICTURES, check_apk, checked_tag, digest, package, records, version)
 
 BUILD = "2026-12-03"
@@ -36,8 +37,9 @@ def addons(change=None):
 
 SETUP = (b"#!/usr/bin/env bash\nXIFO_TOOLS_VERSION=2301     # the app\nfirst_defaults() {\n}\ncase x in\n"
          b"    update-channel)\n        ;;\nesac\n")
-DEX = b"dex" + b"".join(b"\x00L" + name.replace(".", "/").encode() + b";" for name in WORLD_CLASSES) + b"\x00"
-MANIFEST = b"manifest" + WORLD_PAGES.encode("utf-16-le")
+DEX = b"dex" + b"".join(b"\x00L" + name.replace(".", "/").encode() + b";"
+                       for name in WORLD_CLASSES + GAMEPLAY_CLASSES) + b"\x00"
+MANIFEST = b"manifest" + WORLD_PAGES.encode("utf-16-le") + b"\x00" + GAMEPLAY_SERVICE.encode("utf-16-le")
 
 
 def stand_in(path, leave_out=(), extra=(), signed=True, change=None, replace=None):
@@ -235,8 +237,9 @@ class PackageTest(unittest.TestCase):
         cases += [dict(leave_out=["res/{}-v4/{}".format(*picture.split("/"))]) for picture in WORLD_PICTURES]
         cases += [dict(extra=["res/drawable-nodpi/bg_online_2003.jpg"])]             # the same picture twice
         cases += [dict(replace={"classes.dex": DEX.replace(b"L" + name.replace(".", "/").encode() + b";", b"")})
-                  for name in WORLD_CLASSES]
+                  for name in WORLD_CLASSES + GAMEPLAY_CLASSES]
         cases += [dict(replace={"AndroidManifest.xml": b"manifest of an app without the pages"}),
+                  dict(replace={"AndroidManifest.xml": MANIFEST.replace(GAMEPLAY_SERVICE.encode("utf-16-le"), b"")}),
                   dict(replace={"assets/" + WORLD_ASSETS[0]: b""}),
                   # XIFO Server's own script, without this app's changes: the pages would wait for answers it never gives
                   dict(replace={"assets/" + WORLD_ASSETS[0]: world.phone_setup(edited=False).encode()}),

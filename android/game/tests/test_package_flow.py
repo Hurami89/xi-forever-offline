@@ -2,6 +2,9 @@
 
   python3 android/game/tests/test_package_flow.py <XI on Anything checkout with the overlay applied>
 
+The pinned SDL Java sources must be present in the client's Android dependency cache.
+Set XI_ANDROID_DEPS if the cache is outside the client's default location.
+
 It runs the checkout's own packager (tools/build_android_apk.py, as the overlay left it) on the checkout's real
 manifest, pictures and Java, the way upstream's own test drives it, and looks at what each tool is handed:
 the app's id, name, version and minimum Android, its assets, every Java source, and the libraries that end up in
@@ -48,8 +51,8 @@ class Packaging(unittest.TestCase):
         (cache / "sdl-build/libSDL3.so").write_bytes(b"stand-in for SDL")
         (cache / "test-signing.p12").touch()
         sdl = cache / "SDL3-test"
-        (sdl / "android-project/app/src/main/java/org/libsdl/app").mkdir(parents=True)
-        (sdl / "android-project/app/src/main/java/org/libsdl/app/SDLActivity.java").write_text("sdl")
+        java = "android-project/app/src/main/java"
+        shutil.copytree(packager.SDL / java, sdl / java)
         # licenses where android_deps.py leaves the sources it built
         (sdl / "LICENSE.txt").write_text("SDL's license")
         tools = cache / "glslang-test/External/spirv-tools"

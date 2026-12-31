@@ -15,13 +15,13 @@ import android.content.Intent;
 public final class LocalWorld {
     /* XIFO Server's pages (android/game/xifoserver.py: PAGES). Named, not referred to: the Hub page stands alone. */
     static final String PAGES = "com.xifo.servercontrol.MainActivity";
-    private static final long FRESH = 60000L * 1000000L;   // a minute, in nanoseconds
 
     static final class SignIn {
         final String host, login, password, pin;
-        final long made = System.nanoTime();
+        final GameSession launch;
 
-        SignIn(String host, String login, String password, String pin) {
+        SignIn(String host, String login, String password, String pin, GameSession launch) {
+            this.launch = launch;
             this.host = host;
             this.login = login;
             this.password = password;
@@ -29,6 +29,7 @@ public final class LocalWorld {
         }
     }
 
+    static final String EXPIRED = "The phone world sign-in expired. Press PLAY ON THIS PHONE again.";
     private static SignIn waiting;
 
     private LocalWorld() {
@@ -51,22 +52,32 @@ public final class LocalWorld {
      * Start the game in the world on this phone: the Hub page comes to the front and does it. Returns why it
      * cannot, or null when the Hub page has been asked.
      */
-    public static String play(Activity from, String host, String login, String password, String pin) {
+    public static String play(Activity from, String host, String login, String password, String pin, GameSession launch) {
         String why = problem(host, login, password, pin);
         if (why != null)
             return why;
+        if (!launch.canLaunch(from))
+            return EXPIRED;
         synchronized (LocalWorld.class) {
-            waiting = new SignIn(host, login, password, pin);
+            waiting = new SignIn(host, login, password, pin, launch);
         }
-        from.startActivity(new Intent(from, HubActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
-        return null;
+        try {
+            from.startActivity(new Intent(from, HubActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+            return null;
+        } catch (RuntimeException e) {
+            synchronized (LocalWorld.class) {
+                if (waiting != null && waiting.launch == launch)
+                    waiting = null;
+            }
+            return "The game could not open. Press PLAY again.";
+        }
     }
 
-    /* The sign-in that waits, handed out once. Null when there is none, or it has waited longer than a minute. */
+    /* The reservation supplies the expiry, which the receiver checks before using the sign-in. */
     static synchronized SignIn take() {
         SignIn found = waiting;
         waiting = null;
-        return found != null && System.nanoTime() - found.made <= FRESH ? found : null;
+        return found;
     }
 }

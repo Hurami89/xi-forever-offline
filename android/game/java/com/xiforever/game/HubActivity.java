@@ -1,9 +1,11 @@
 package com.xiforever.game;
 
 import android.app.Activity;
+import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
@@ -16,6 +18,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.text.InputFilter;
@@ -154,7 +158,8 @@ public final class HubActivity extends Activity {
     private HubApi hub;
     private Addons addons;
     private File base;
-    private boolean busy, asked, waitingForAccess;
+    private boolean busy, asked, waitingForAccess, resumed;
+    private TextView notificationRow;
     /* when this page last started the game, to tell on return why it closed at once; 0 otherwise */
     private long gameStarted;
     /* whether that start had the game's add-on host on */
@@ -329,7 +334,7 @@ public final class HubActivity extends Activity {
     }
 
     /* A quiet line to somewhere else, under a hairline unless it is the first thing in its section. */
-    private void row(String label, final Runnable action) {
+    private TextView row(String label, final Runnable action) {
         if (page.getChildCount() > 0) {
             View rule = new View(this);
             rule.setBackgroundColor(Look.LINE);
@@ -341,7 +346,8 @@ public final class HubActivity extends Activity {
         r.setMinimumHeight(dp(46));
         r.setBackground(look.pressed(null));
         r.setPadding(dp(4), 0, dp(2), 0);
-        r.addView(words(label, 15.5f, Look.INK, look.text), new LinearLayout.LayoutParams(0, WRAP, 1));
+        TextView title = words(label, 15.5f, Look.INK, look.text);
+        r.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1));
         r.addView(words("\u203A", 22, Look.DIM, Typeface.DEFAULT), new LinearLayout.LayoutParams(WRAP, WRAP));
         r.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -351,6 +357,7 @@ public final class HubActivity extends Activity {
             }
         });
         page.addView(r, wide(0));
+        return title;
     }
 
     private EditText field(String hint, int most, int type) {
@@ -560,8 +567,15 @@ public final class HubActivity extends Activity {
 
     /* Runs a job off the main thread, with the page's buttons held meanwhile. */
     private void work(String doing, final Job job) {
-        if (busy)
+        work(doing, null, job);
+    }
+
+    private void work(String doing, GameSession launch, final Job job) {
+        if (busy) {
+            if (launch != null)
+                launch.abandonLaunch(this);
             return;
+        }
         busy = true;
         say(doing);
         worker.execute(new Runnable() {
@@ -571,6 +585,8 @@ public final class HubActivity extends Activity {
                 try {
                     after = job.run();
                 } catch (final HubException e) {
+                    if (launch != null)
+                        launch.abandonLaunch(HubActivity.this);
                     after = new Runnable() {
                         @Override
                         public void run() {
@@ -578,6 +594,8 @@ public final class HubActivity extends Activity {
                         }
                     };
                 } catch (final Exception e) {
+                    if (launch != null)
+                        launch.abandonLaunch(HubActivity.this);
                     after = new Runnable() {
                         @Override
                         public void run() {
@@ -593,6 +611,9 @@ public final class HubActivity extends Activity {
                         say("");
                         if (!isFinishing() && !isDestroyed() && then != null)
                             then.run();
+                        else if (launch != null)
+                            launch.abandonLaunch(HubActivity.this);
+                        acceptOwnWorld();
                     }
                 });
             }
@@ -617,7 +638,7 @@ public final class HubActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 30)
             return Environment.isExternalStorageManager();
         return checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
-                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+                == PackageManager.PERMISSION_GRANTED;
     }
 
     /* null when the game can start, else what is missing, in a line. */
@@ -675,16 +696,23 @@ public final class HubActivity extends Activity {
         return new String[] {"--android-addons", "1"};
     }
 
-    private void startGame(String[] args, String[] env) {
+    private void startGame(GameSession launch, String[] args, String[] env) {
         String problem = gameProblem();
-        if (problem != null) {
-            say(problem);
+        if (problem != null || !launch.canLaunch(this)) {
+            launch.abandonLaunch(this);
+            say(problem != null ? problem : "The game is no longer opening. Press Play again.");
             return;
         }
-        gameHadAddons = java.util.Arrays.asList(args).contains("--android-addons");
-        gameStarted = System.currentTimeMillis();
-        startActivity(new Intent(this, BuildActivity.class).putExtra(GameActivity.EXTRA_ARGS, args)
-                .putExtra(GameActivity.EXTRA_ENV, env).putExtra(GameActivity.EXTRA_BUILD, Config.GAME_BUILD));
+        try {
+            startActivity(launch.identify(new Intent(this, BuildActivity.class).putExtra(GameActivity.EXTRA_ARGS, args)
+                    .putExtra(GameActivity.EXTRA_ENV, env).putExtra(GameActivity.EXTRA_BUILD, Config.GAME_BUILD)));
+            gameHadAddons = java.util.Arrays.asList(args).contains("--android-addons");
+            gameInOwnWorld = launch.world == GameSession.World.PHONE;
+            gameStarted = System.currentTimeMillis();
+        } catch (RuntimeException e) {
+            launch.abandonLaunch(this);
+            say("The game could not open. Try again.");
+        }
     }
 
     /*
@@ -716,10 +744,10 @@ public final class HubActivity extends Activity {
         }
     }
 
-    private void enterHub(HubApi.Ticket t, String[] addonArgs) {
+    private void enterHub(GameSession launch, HubApi.Ticket t, String[] addonArgs) {
         // every link the game makes must show the Hub's key (XIFO_LOGIN_PIN), and its lobby must be the TLS one
         // (loader 3). --trust off: no "trust this computer" token is asked for, the sign-in is used once.
-        startGame(gameArgs(addonArgs, "--server", Config.HUB_HOST, "--user", t.login, "--loader-version", "3.0.0",
+        startGame(launch, gameArgs(addonArgs, "--server", Config.HUB_HOST, "--user", t.login, "--loader-version", "3.0.0",
                 "--trust", "off"),
                 new String[] {"FFXI_PASSWORD=" + t.password, "XIFO_LOGIN_PIN=" + Pin.hex(Config.HUB_PIN)});
     }
@@ -731,21 +759,21 @@ public final class HubActivity extends Activity {
     private void enterOwnWorld(final LocalWorld.SignIn s) {
         String problem = gameProblem();
         if (problem != null) {
+            s.launch.abandonLaunch(this);
             say(problem + " Get the game's files under Game files, then press PLAY ON THIS PHONE again.");
             return;
         }
         final float scale = addonScale();
-        work("Starting the game...", new Job() {
+        work("Starting the game...", s.launch, new Job() {
             @Override
             public Runnable run() throws Exception {
                 final String[] addonArgs = addonArgs(scale);
                 return new Runnable() {
                     @Override
                     public void run() {
-                        startGame(gameArgs(addonArgs, "--server", s.host, "--user", s.login, "--loader-version",
+                        startGame(s.launch, gameArgs(addonArgs, "--server", s.host, "--user", s.login, "--loader-version",
                                 "3.0.0", "--trust", "off"),
                                 new String[] {"FFXI_PASSWORD=" + s.password, "XIFO_LOGIN_PIN=" + Pin.hex(s.pin)});
-                        gameInOwnWorld = gameStarted != 0;
                     }
                 };
             }
@@ -813,6 +841,12 @@ public final class HubActivity extends Activity {
                     openAddons(true);
                 }
             });
+        row("Background play", new Runnable() {
+            @Override
+            public void run() {
+                open(gameplayPage);
+            }
+        });
         row("My world on this phone", new Runnable() {
             @Override
             public void run() {
@@ -822,6 +856,8 @@ public final class HubActivity extends Activity {
         row("Play on another world", new Runnable() {
             @Override
             public void run() {
+                if (GameSession.blockNewGame(HubActivity.this))
+                    return;
                 confirm("This opens the game's own sign-in screen, for a world on your PC or another server. "
                         + "You need that world's address, account and password.", "Open", new Runnable() {
                             @Override
@@ -830,15 +866,18 @@ public final class HubActivity extends Activity {
                                     say(gameProblem());
                                     return;
                                 }
+                                final GameSession launch = GameSession.prepareLaunch(HubActivity.this, GameSession.World.OTHER);
+                                if (launch == null)
+                                    return;
                                 final float scale = addonScale();
-                                work("Starting the game...", new Job() {
+                                work("Starting the game...", launch, new Job() {
                                     @Override
                                     public Runnable run() throws Exception {
                                         final String[] addonArgs = addonArgs(scale);
                                         return new Runnable() {
                                             @Override
                                             public void run() {
-                                                startGame(gameArgs(addonArgs), new String[0]);
+                                                startGame(launch, gameArgs(addonArgs), new String[0]);
                                             }
                                         };
                                     }
@@ -869,10 +908,108 @@ public final class HubActivity extends Activity {
         v.setPadding(0, dp(14), 0, dp(2));
     }
 
+    private final Runnable gameplayPage = new Runnable() {
+        @Override
+        public void run() {
+            header("Background play");
+            card("Continue playing in the background");
+            text("Changes apply when you next open the game. Android may still close a game left in the background.",
+                    15, Look.INK);
+            for (GameSession.World world : GameSession.World.values()) {
+                boolean enabled = world.background(HubActivity.this);
+                row(world.label + (enabled ? "  \u00B7  On" : "  \u00B7  Off"), new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!world.setBackground(HubActivity.this, !enabled)) {
+                            say("The gameplay setting could not be saved.");
+                            return;
+                        }
+                        show(gameplayPage);
+                        if (!enabled)
+                            promptForGameplayNotifications();
+                    }
+                });
+            }
+            notificationRow = row(notificationLabel(), new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+                    } catch (RuntimeException e) {
+                        say("Open Android Settings and look for XIFO Hub under Notifications.");
+                    }
+                }
+            });
+        }
+    };
+
+    private String notificationLabel() {
+        NotificationManager notifications = getSystemService(NotificationManager.class);
+        if (notifications == null)
+            return "Notification settings";
+        return notifications.areNotificationsEnabled() ? "Notifications  \u00B7  Allowed" : "Notifications  \u00B7  Blocked";
+    }
+
+    private void promptForGameplayNotifications() {
+        String permission = "android.permission.POST_NOTIFICATIONS";
+        if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED)
+            return;
+        android.content.SharedPreferences prefs = getSharedPreferences("gameplay", MODE_PRIVATE);
+        if (!prefs.getBoolean("notification_prompted", false)
+                && prefs.edit().putBoolean("notification_prompted", true).commit()) {
+            try {
+                requestPermissions(new String[] {permission}, 4104);
+            } catch (RuntimeException e) {
+                say("Open Android Settings and look for XIFO Hub under Notifications.");
+            }
+        }
+    }
+
+    private void sessionCard() {
+        GameSession live = GameSession.current(this);
+        if (live == null)
+            return;
+        card(live.isStarting() ? "Opening the game" : live.world.label + " is open");
+        if (live.isStarting())
+            return;
+        primary("Return to Game", new Runnable() {
+            @Override
+            public void run() {
+                if (live.isCurrentGame(HubActivity.this))
+                    startActivity(live.returnIntent(HubActivity.this));
+                else
+                    gameAlreadyClosed();
+            }
+        });
+        row("Exit Game", new Runnable() {
+            @Override
+            public void run() {
+                if (!live.isCurrentGame(HubActivity.this)) {
+                    gameAlreadyClosed();
+                    return;
+                }
+                confirm("Close the current game?", "Exit Game", new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!ClientForegroundService.requestExit(HubActivity.this, live))
+                            gameAlreadyClosed();
+                    }
+                });
+            }
+        });
+    }
+
+    private void gameAlreadyClosed() {
+        refreshSessionCard();
+        say("That game has already closed.");
+    }
+
     private final Runnable welcomePage = new Runnable() {
         @Override
         public void run() {
             banner();
+            sessionCard();
             card("Welcome");
             text("Play XI: Forever Offline on The Hub from this phone. Make characters here, or bring one over "
                     + "from your PC.", 16, Look.INK);
@@ -902,6 +1039,7 @@ public final class HubActivity extends Activity {
         @Override
         public void run() {
             banner();
+            sessionCard();
             card("This phone's profile can't be read");
             text("It was made on another phone, or it is damaged. Nothing is lost on The Hub: bring your "
                     + "characters back with the backup code you saved.", 16, Look.INK);
@@ -919,11 +1057,13 @@ public final class HubActivity extends Activity {
         @Override
         public void run() {
             banner();
+            sessionCard();
             card("The Hub");
             primary("Play", new Runnable() {
                 @Override
                 public void run() {
-                    loadRoster(true);
+                    if (!GameSession.blockNewGame(HubActivity.this))
+                        loadRoster(true);
                 }
             });
             button("Create character", new Runnable() {
@@ -1057,7 +1197,7 @@ public final class HubActivity extends Activity {
         r.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (!idle())
+                if (!idle() || GameSession.blockNewGame(HubActivity.this))
                     return;
                 if (c.dead) {
                     say(c.name + " has fallen. Entry is disabled.");
@@ -1100,21 +1240,28 @@ public final class HubActivity extends Activity {
     };
 
     private void play(final HubApi.Character c) {
+        if (GameSession.blockNewGame(this))
+            return;
         if (gameProblem() != null) {
             say(gameProblem());
             return;
         }
         final String key = vault.token();
         final float scale = addonScale();
-        work("Asking The Hub for a way in...", new Job() {
+        final GameSession launch = GameSession.prepareLaunch(HubActivity.this, GameSession.World.HUB);
+        if (launch == null)
+            return;
+        work("Asking The Hub for a way in...", launch, new Job() {
             @Override
             public Runnable run() throws Exception {
                 final String[] addonArgs = addonArgs(scale);     // first: a sign-in is not asked for and then left unused
+                if (!launch.canLaunch(HubActivity.this))
+                    throw new IOException("The game is no longer opening. Press Play again.");
                 final HubApi.Ticket t = hub.play(key, c.id);
                 return new Runnable() {
                     @Override
                     public void run() {
-                        enterHub(t, addonArgs);
+                        enterHub(launch, t, addonArgs);
                     }
                 };
             }
@@ -1334,6 +1481,8 @@ public final class HubActivity extends Activity {
                 primary("Enter the Hub", new Runnable() {
                     @Override
                     public void run() {
+                        if (GameSession.blockNewGame(HubActivity.this))
+                            return;
                         if (gameProblem() != null) {
                             say(gameProblem());
                             return;
@@ -1341,15 +1490,20 @@ public final class HubActivity extends Activity {
                         final String key = vault.token();
                         final HubApi.Visit known = visit;
                         final float scale = addonScale();
-                        work("Asking The Hub for a way in...", new Job() {
+                        final GameSession launch = GameSession.prepareLaunch(HubActivity.this, GameSession.World.HUB);
+                        if (launch == null)
+                            return;
+                        work("Asking The Hub for a way in...", launch, new Job() {
                             @Override
                             public Runnable run() throws Exception {
                                 final String[] addonArgs = addonArgs(scale);
+                                if (!launch.canLaunch(HubActivity.this))
+                                    throw new IOException("The game is no longer opening. Press Play again.");
                                 final HubApi.Ticket t = hub.playVisit(key, known);
                                 return new Runnable() {
                                     @Override
                                     public void run() {
-                                        enterHub(t, addonArgs);
+                                        enterHub(launch, t, addonArgs);
                                     }
                                 };
                             }
@@ -1637,6 +1791,7 @@ public final class HubActivity extends Activity {
                         if (current == filesPage)
                             show(filesPage);
                         say(said == null ? "The game files are ready." : said);
+                        acceptOwnWorld();
                     }
                 });
             }
@@ -1996,6 +2151,7 @@ public final class HubActivity extends Activity {
                         if (current == addonsPage)
                             show(addonsPage);
                         say(said == null ? "The add-ons are ready. The ones that are On start with the game." : said);
+                        acceptOwnWorld();
                     }
                 });
             }
@@ -2235,26 +2391,96 @@ public final class HubActivity extends Activity {
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
+        boolean recovered = getIntent().getBooleanExtra(GameSession.CLOSED, false);
+        getIntent().removeExtra(GameSession.CLOSED);
+        if (current == gameplayPage && notificationRow != null)
+            notificationRow.setText(notificationLabel());
+        reconcileGameplay(recovered);
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        sessionWatchdog.removeCallbacks(checkGameProcess);
+        super.onPause();
+    }
+
+    private final Handler sessionWatchdog = new Handler(Looper.getMainLooper());
+    private GameSession watchingGame;
+    private final Runnable checkGameProcess = new Runnable() {
+        @Override
+        public void run() {
+            GameSession live = GameSession.current(HubActivity.this);
+            if (busy || asking != null) {
+                sessionWatchdog.postDelayed(this, 1500);
+            } else if (live == null) {
+                reconcileGameplay(false);
+            } else {
+                if (!live.sameLaunch(watchingGame) || watchingGame.isStarting() != live.isStarting()) {
+                    watchingGame = live;
+                    refreshSessionCard();
+                }
+                sessionWatchdog.postDelayed(this, 1500);
+            }
+        }
+    };
+
+    private void refreshSessionCard() {
+        if (asking == null && (current == homePage || current == welcomePage || current == lockedPage))
+            show(current);
+    }
+
+    private boolean acceptOwnWorld() {
+        if (!resumed || busy || base == null || current == null || isFinishing() || isDestroyed())
+            return false;
+        LocalWorld.SignIn own = LocalWorld.take();
+        if (own == null)
+            return false;
+        if (!own.launch.canLaunch(this)) {
+            say(LocalWorld.EXPIRED);
+            return true;
+        }
+        answered();
+        gameStarted = 0;
+        gameInOwnWorld = false;
+        enterOwnWorld(own);
+        return true;
+    }
+
+    private void reconcileGameplay(boolean recovered) {
         if (base == null || busy || current == null)
             return;
         if (waitingForAccess) {
             waitingForAccess = false;
             if (canReadAnywhere())
                 useCopy(new File(Environment.getExternalStorageDirectory(), SHARED));
+            acceptOwnWorld();
             return;
         }
-        // PLAY ON THIS PHONE (My world on this phone) has handed over a sign-in to the world on this phone
-        LocalWorld.SignIn own = LocalWorld.take();
-        if (own != null) {
-            answered();     // a question left open on this page no longer matters
-            gameStarted = 0;
-            gameInOwnWorld = false;
-            enterOwnWorld(own);
+        if (acceptOwnWorld())
+            return;
+        GameSession live = GameSession.current(this);
+        if (live != null) {
+            if (!live.sameLaunch(watchingGame) || watchingGame.isStarting() != live.isStarting()) {
+                watchingGame = live;
+                refreshSessionCard();
+            }
+            sessionWatchdog.removeCallbacks(checkGameProcess);
+            sessionWatchdog.postDelayed(checkGameProcess, 1500);
             return;
         }
-        boolean wasOwnWorld = gameStarted != 0 && gameInOwnWorld;
+        boolean wasOwnWorld = gameStarted != 0 && gameInOwnWorld
+                || watchingGame != null && !watchingGame.isStarting() && watchingGame.world == GameSession.World.PHONE;
+        watchingGame = null;
         gameInOwnWorld = false;
         String why = gameStarted == 0 ? null : signInProblem(gameStarted);
         // an add-on that stops the game does it as the game starts: say where the switch is
@@ -2271,7 +2497,9 @@ public final class HubActivity extends Activity {
         if (why != null)
             say(why);
         else if (wasOwnWorld)
-            openOwnWorld();     // the game has ended: back to the world's own pages, where it is stopped
+            openOwnWorld();     // the client ended; return to the phone world's status page
+        else if (recovered)
+            say("The game closed. If it still says you are signed in, wait a minute and try again.");
     }
 
     @Override
@@ -2291,6 +2519,7 @@ public final class HubActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        sessionWatchdog.removeCallbacks(checkGameProcess);
         stop = true;
         worker.shutdown();
         super.onDestroy();

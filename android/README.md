@@ -40,7 +40,7 @@ The app sends The Hub nothing until the server has shown The Hub's own key, and 
 **My world on this phone**, under **This phone**, runs a whole XI: Forever Offline world on the phone itself, as the launcher does on a PC, and plays it in the same app. It needs no Hub and, once it is set up, no Wi-Fi. These pages are **XIFO Server 1.18 by UnNamedKiller**, built into the app. His files are in [server](server) as he sent them, and [game/xifoserver.py](game/xifoserver.py) lists what was changed to fit them in.
 
 - **Setting up** takes a few hours, once. The pages fetch [Termux](https://github.com/termux/termux-app) from Termux's own GitHub page, ask for what they need, and give you one line to paste into Termux. Termux then installs Ubuntu and a database and builds the game server on the phone. Keep the phone plugged in and Termux open. A big file can need 3 to 4 GB of memory while it builds, so a phone with little memory may not manage it.
-- **Start** the world, then press **PLAY ON THIS PHONE** on the Status page. The first time it asks for an account name and makes that account in your world. The game opens and signs in by itself: the app gives the account a new password each time, so there is nothing to type.
+- **Start** the world, then press **PLAY ON THIS PHONE** on the Status page. The first time it asks for an account name and makes that account in your world. The game opens and signs in by itself: the app gives the account a new password when it starts a new session, so there is nothing to type.
 - An account that was in the world before, or one you also play from a PC: the page asks first, because a PC's saved password stops working once the phone has played that account. For such an account, use **Play on another world** on the app's first page with address `127.0.0.1` and sign in as on a PC.
 - A new world is **Only this phone**. It runs at the phone's own address and needs no Wi-Fi. To let your PC or friends in, choose another way under **Players > Players and connecting** (the same Wi-Fi, Tailscale, your internet address and more) and restart the world. The game on the phone then goes the same way as everyone else, so it needs that connection too.
 - The phone builds **released versions**, the ones PC players have, so friends who join match, and the pages offer an update when a release comes out. **Follow the newest work (for testers)** under **Updates** builds whatever is newest on GitHub instead. Switching back never puts an older version on the phone: it keeps what it has until the next release.
@@ -64,6 +64,14 @@ The Squads menu with its Orders bar, Gambits, the Trove and other XI: Forever Of
 - **Add-ons: off** on that page starts the game without any of them. If the game closes right after it starts, do that first, then tell us which add-on was on.
 
 Add-ons that need the launcher or another PC program beside the game are not in the app: Stinkshell, VanaSync, Ventures in the game, the World monitor, Discord Rich Presence, DLSS 5 and followme. Crystal Boy and Tetra Master are not in it yet.
+
+## Background play
+
+Open **This phone → Background play** and choose where to keep playing when you minimise the game or lock the screen. **The Hub**, **Other worlds**, and **My world on this phone** each start off. Changes apply the next time you open the game.
+
+Use **Return to Game** on the Hub page or gameplay notification to pick up the same session. **Exit Game** closes the client. A world running in Termux keeps running until you stop it from its Status page. Opening Play again while a game is already open takes you back to that game.
+
+Allow XIFO Hub notifications to see the gameplay controls there. If notifications are blocked, Return to Game and Exit Game are still on the Hub page. If your phone often closes background apps, try setting Battery to **Unrestricted** for XIFO Hub and, for a world on this phone, Termux. Android can still close either app. Return to Game is available while the original game session is alive.
 
 ## In the game
 

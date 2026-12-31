@@ -14,6 +14,7 @@ import android.widget.LinearLayout;
 import android.widget.Switch;
 import android.widget.TextView;
 
+import com.xiforever.game.GameSession;
 import com.xiforever.game.LocalWorld;
 
 import org.json.JSONArray;
@@ -130,6 +131,8 @@ final class PlayHere {
         if (busy || a.importing) {
             return;
         }
+        if (GameSession.blockNewGame(a))
+            return;
         if (!"running".equals(a.state)) {
             a.toast(a.loading ? "The world is still loading. PLAY lights up when it is ready." : "Start the world first.");
             return;
@@ -294,6 +297,9 @@ final class PlayHere {
      * phone's tools.
      */
     private void signIn(final String login) {
+        final GameSession launch = GameSession.prepareLaunch(a, GameSession.World.PHONE);
+        if (launch == null)
+            return;
         final String password = newPassword();
         final boolean ready = login.equalsIgnoreCase(prefs().getString(READY, ""));
         busy = true;
@@ -303,43 +309,48 @@ final class PlayHere {
                 String problem = MainActivity.problem(r);
                 if (ready && problem != null && problem.startsWith("There is no player account")) {
                     prefs().edit().remove(READY).apply();       // deleted under Players since: made again
-                    make(login, password);
+                    make(login, password, launch);
                     return;
                 }
                 if (!ready) {
-                    made(login, password, problem);
+                    made(login, password, problem, launch);
                     return;
                 }
-                enter(login, password, problem);
+                enter(login, password, problem, launch);
             }
         }, ready ? "account-password" : "account-add", login, password);
     }
 
-    private void make(final String login, final String password) {
+    private void make(final String login, final String password, GameSession launch) {
+        if (!launch.canLaunch(a)) {
+            enter(login, password, "The game is no longer opening. Press PLAY again.", launch);
+            return;
+        }
         a.ctl(new MainActivity.Done() {
             public void run(MainActivity.Result r) {
-                made(login, password, MainActivity.problem(r));
+                made(login, password, MainActivity.problem(r), launch);
             }
         }, "account-add", login, password);
     }
 
-    private void made(String login, String password, String problem) {
+    private void made(String login, String password, String problem, GameSession launch) {
         if (problem == null) {
             prefs().edit().putString(READY, login).apply();
         } else if (problem.contains("already exists")) {
             problem = "The name " + login + " is taken in this world. Tap \"Plays as " + login + "\" under the "
                     + "button and choose it again, or another name.";
         }
-        enter(login, password, problem);
+        enter(login, password, problem, launch);
     }
 
-    private void enter(String login, String password, String problem) {
+    private void enter(String login, String password, String problem, GameSession launch) {
         busy = false;
         update();
         if (problem == null) {
-            problem = LocalWorld.play(a, HOST, login, password, a.fingerprint);
+            problem = LocalWorld.play(a, HOST, login, password, a.fingerprint, launch);
         }
         if (problem != null) {
+            launch.abandonLaunch(a);
             a.toast(problem);
         }
     }

@@ -11,6 +11,7 @@ The checkout is ff-on-anything/xi-on-anything at REVISION, untouched. The overla
   - replaces the manifest: the app's own name and id, the Hub page as the entry, the game in its own process;
   - lets the packager take the app's version and assets;
   - makes the game check the server's key when the Hub page asks it to (XIFO_LOGIN_PIN);
+  - adds optional background gameplay, live-session controls, and surface and input recovery;
   - keeps the window mode chosen in the game (Windowed) for the next start (patches/windowed.patch);
   - respects the Soft Keyboard button chosen in Config > Gamepad at the next mobile start;
   - adds My world on this phone: UnNamedKiller's XIFO Server from android/server, whose pages run a whole world
@@ -35,6 +36,7 @@ import sys
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import background  # noqa: E402
 import xifoserver  # noqa: E402
 
 UPSTREAM = "ff-on-anything/xi-on-anything"
@@ -52,6 +54,10 @@ STARTER = MAIN + "java/com/rubymatrix/xionanything/BuildActivity.java"
 PACKAGER = "tools/build_android_apk.py"
 LOGIN = "host/signin/lsb_login.c"
 DISPLAY = "host/modern.c"
+VULKAN = "runtime/portable/gfx/gfx_vulkan.cpp"
+TOUCH = "host/touch.c"
+INPUT = "runtime/portable/winapi/input.c"
+USER32 = "runtime/portable/winapi/user32.c"
 HOST = "host/host64.c"
 REGISTRY = "runtime/portable/winapi/reg.c"
 # git blob ids at REVISION
@@ -62,12 +68,16 @@ BLOBS = {
     PACKAGER: "935b1608aa19d7e5f7a44368e22a2df11decca0b",
     LOGIN: "cdbc278c4f342afbff7bbf2d8474ff3a100bd3f4",
     DISPLAY: "bcf58956207a536cdddd676fd84402cb034a7b82",
+    VULKAN: "7c822d93e0a1a921f68d23a6b26ac7b2d504cfa2",
+    TOUCH: "a10256ff891de4edc981e776d3a0fa601b695887",
+    INPUT: "860671031f92423ae14d9ffe7f7940d5ed1f4e77",
+    USER32: "c3d3b50c4ef6d93cdf3ddfd68807c92d2a0253dd",
     HOST: "28a580f90a780d3a8fd5bb78aee560dc6bb89f4c",
     REGISTRY: "2e5e2c69736f4cd9a25a7e00c11adf6ace944aee",
 }
 JAVA = ("Json.java", "Pin.java", "HubException.java", "HubHttp.java", "HubApi.java", "BackupCode.java",
         "Fetch.java", "GameFiles.java", "Addons.java", "Vault.java", "Look.java", "LocalWorld.java", "Stink.java",
-        "HubActivity.java")
+        "HubActivity.java", "GameSession.java", "ClientForegroundService.java")
 # What the Hub pages are drawn with, the XIFO app's Dark Fantasy look: {name in the app's assets: file in the
 # kit}. The fonts are the launcher's (SIL Open Font License, shown in the app with the other licenses), the
 # shields and the banner are the launcher's own, the backdrop is the XIFO app's moonlit vista (art/).
@@ -231,6 +241,8 @@ def manifest(original):
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- to warn before the game's files come down over mobile data -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- a copy of the game the player put on the phone's storage (game-dir.txt), read with plain paths:
          All files access on Android 11+, the storage permissions before it -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
@@ -270,7 +282,15 @@ def manifest(original):
             android:screenOrientation="landscape"
             android:configChanges="{CHANGES}"
             android:launchMode="singleTask"
+            android:taskAffinity="{APP_ID}.game"
             android:windowSoftInputMode="adjustPan|stateAlwaysHidden" />
+        <service android:name="{APP_ID}.ClientForegroundService"
+            android:process=":game"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the player's live gameplay session running while the game is minimised." />
+        </service>
 {xifoserver.manifest_application()}    </application>
 </manifest>
 '''
@@ -288,13 +308,69 @@ def activity(s):
                    'new File(data, "USER").getPath(), "--aspect", "off"));'):
         if needed not in s:
             raise ValueError(f"Game activity changed near {needed[:44]!r}")
-    s = replace(s, "        super.onCreate(savedInstanceState);\n",
-                "        super.onCreate(savedInstanceState);\n"
-                "        // XIFO: carries the stinkshell add-on's lines to the chat room and back while the game runs\n"
-                "        com.xiforever.game.Stink.begin(new File(getExternalFilesDir(null), \"data/ashita\"),\n"
-                "                new File(getFilesDir(), \"stinkshell.key\"), getIntent().getStringArrayExtra(EXTRA_ARGS));\n")
-    s = replace(s, "        super.onDestroy();\n        if (isFinishing())\n",
-                "        super.onDestroy();\n        com.xiforever.game.Stink.end();\n        if (isFinishing())\n")
+    s = replace(s, "    private Overlay overlay;\n", '''    private Overlay overlay;
+    private boolean xifoSession;
+    private boolean xifoPromotionRequested;
+    private boolean xifoStinkStarted;
+
+    @Override
+    protected boolean xifoAllowCreate() {
+        xifoSession = com.xiforever.game.ClientForegroundService.attach(this);
+        return xifoSession;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (xifoSession && !mBrokenLibraries && !xifoPromotionRequested) {
+            xifoPromotionRequested = true;
+            com.xiforever.game.ClientForegroundService.promote(this);
+        }
+    }
+
+    public void setBackgroundGameplay(boolean enabled) {
+        if (xifoSession && !mBrokenLibraries)
+            setXifoBackgroundExecution(enabled);
+    }
+''')
+    s = replace(s, "        super.onCreate(savedInstanceState);\n", '''        super.onCreate(savedInstanceState);
+        if (!xifoSession)
+            return;
+        if (!mBrokenLibraries) {
+            // Stinkshell carries the add-on's messages while this session is open.
+            com.xiforever.game.Stink.begin(new File(getExternalFilesDir(null), "data/ashita"),
+                    new File(getFilesDir(), "stinkshell.key"), getIntent().getStringArrayExtra(EXTRA_ARGS));
+            xifoStinkStarted = true;
+        }
+''')
+    s = replace(s, '''        super.onDestroy();
+        if (isFinishing())
+            android.os.Process.killProcess(android.os.Process.myPid());
+''', '''        if (!xifoSession) {
+            super.onDestroy();
+            return;
+        }
+        try {
+            stopXifoBackgroundForDestroy();
+            super.onDestroy();
+        } finally {
+            try {
+                if (xifoStinkStarted)
+                    com.xiforever.game.Stink.end();
+                com.xiforever.game.ClientForegroundService.detach(this);
+            } finally {
+                // SDL's native state requires a fresh process after activity teardown.
+                android.os.Process.killProcess(android.os.Process.myPid());
+            }
+        }
+''')
+    s = replace(s, "    public boolean dispatchGenericMotionEvent(MotionEvent event) {\n",
+                "    public boolean dispatchGenericMotionEvent(MotionEvent event) {\n"
+                "        if (!xifoSession) return false;\n")
+    s = replace(s, "    public void onBackPressed() {\n        if (mBrokenLibraries) {\n"
+                "            super.onBackPressed();\n",
+                "    public void onBackPressed() {\n        if (!xifoSession || mBrokenLibraries) {\n"
+                "            finish();\n")
     return replace(s, 'Toast.makeText(GameActivity.this, "Allow All files access so XI on Anything can read',
                    f'Toast.makeText(GameActivity.this, "Allow All files access so {LABEL} can read')
 
@@ -325,7 +401,16 @@ def packager(s, cfg):
                 "                if found.is_file():\n"
                 "                    label = '-'.join(found.relative_to(CACHE).parts[:-1])\n"
                 "                    shutil.copyfile(found, assets / 'licenses' / (label + '.txt'))\n")
-    return s
+    s = replace(s, "from android_toolchain import CACHE, ROOT, SDK, SDL, TC  # noqa: E402\n",
+                "from android_toolchain import CACHE, ROOT, SDK, SDL, TC  # noqa: E402\n"
+                "from xifo_sdl import stage_sdl_java  # noqa: E402\n")
+    s = replace(s, "    shutil.copytree(CACHE / SDL.name / 'android-project/app/src/main/java', java)\n",
+                "    sdl_java = CACHE / SDL.name / 'android-project/app/src/main/java'\n"
+                "    shutil.copytree(sdl_java, java)\n"
+                "    stage_sdl_java(sdl_java, java)\n")
+    return replace(s, "sorted((CACHE / SDL.name / 'android-project/app/src/main/java').rglob('*.java'))",
+                   "stage_sdl_java(CACHE / SDL.name / 'android-project/app/src/main/java', out / 'xifo-sdl')")
+
 
 
 def look(kit=KIT):
@@ -932,12 +1017,16 @@ def plan(root, cfg):
     """{path under root: bytes} for everything the overlay writes."""
     out = {}
     edits = {MANIFEST: manifest, ACTIVITY: activity, STARTER: starter, PACKAGER: lambda s: packager(s, cfg),
-             LOGIN: login, DISPLAY: display, HOST: keyboard, REGISTRY: registry}
+             LOGIN: login, DISPLAY: display, HOST: keyboard, REGISTRY: registry,
+             VULKAN: lambda s: background.vulkan(s, replace), TOUCH: lambda s: background.touch(s, replace),
+             INPUT: lambda s: background.input(s, replace), USER32: lambda s: background.user32(s, replace)}
     for name, edit in edits.items():
         data = (root / name).read_bytes()
         if blob(data) != BLOBS[name]:
             raise ValueError(f"Expected {name} from {UPSTREAM} at {REVISION[:12]}. Review a different client first.")
         out[name] = edit(data.decode("utf-8")).encode("utf-8")
+    out["tools/xifo_sdl.py"] = (HERE / "xifo_sdl.py").read_bytes()
+    out["runtime/portable/xifo_background.h"] = background.HEADER.encode("utf-8")
     package = MAIN + "java/com/xiforever/game/"
     for name in JAVA:
         out[package + name] = (HERE / "java/com/xiforever/game" / name).read_bytes()

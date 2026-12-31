@@ -27,6 +27,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import apply  # noqa: E402
+import background  # noqa: E402
+import xifo_sdl  # noqa: E402
 import xifoserver  # noqa: E402
 
 CHECKOUT = None
@@ -36,7 +38,7 @@ OLDEST_JAR = None
 # What the app's own pages use that Android 10 (API 29) does not have. Each is used behind a check of the
 # Android version (HubActivity: canReadAnywhere, useCopy). Anything else newer fails the test.
 NEWER = {"method isExternalStorageManager()": 1, "variable ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION": 1,
-         "variable ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION": 1}
+         "variable ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION": 1, "variable FOREGROUND_SERVICE_TYPE_SPECIAL_USE": 1}
 NS = "{http://schemas.android.com/apk/res/android}"
 HUB = {"FOXI_3DS_HOST": "", "FOXI_3DS_PIN": ""}
 
@@ -190,7 +192,7 @@ class Overlay(unittest.TestCase):
         # PLAY ON THIS PHONE hands the sign-in to the Hub page's side, which only takes this phone's own address
         play = (package / "PlayHere.java").read_text("utf-8")
         self.assertIn('static final String HOST = "127.0.0.1";', play)
-        self.assertIn("LocalWorld.play(a, HOST, login, password, a.fingerprint)", play)
+        self.assertIn("LocalWorld.play(a, HOST, login, password, a.fingerprint, launch)", play)
         # an account is made by the app or confirmed by its owner before its password is ever replaced
         self.assertEqual(play.count('ready ? "account-password" : "account-add"'), 1)
         self.assertEqual(play.count('"account-password"'), 1)
@@ -401,7 +403,8 @@ class Overlay(unittest.TestCase):
             self.assertEqual(activities[name].get(NS + "process"), ":game")
             self.assertEqual(activities[name].get(NS + "screenOrientation"), "landscape")
         permissions = sorted(p.get(NS + "name") for p in tree.findall("uses-permission"))
-        self.assertEqual(permissions, ["android.permission.ACCESS_NETWORK_STATE", "android.permission.INTERNET",
+        self.assertEqual(permissions, ["android.permission.ACCESS_NETWORK_STATE", "android.permission.FOREGROUND_SERVICE",
+                                       "android.permission.FOREGROUND_SERVICE_SPECIAL_USE", "android.permission.INTERNET",
                                        "android.permission.MANAGE_EXTERNAL_STORAGE",
                                        "android.permission.POST_NOTIFICATIONS",
                                        "android.permission.READ_EXTERNAL_STORAGE",
@@ -417,7 +420,17 @@ class Overlay(unittest.TestCase):
         self.assertEqual(world.get(NS + "launchMode"), "singleTask")
         self.assertIsNone(world.find("intent-filter"))
         self.assertEqual([q.get(NS + "name") for q in tree.findall("queries/package")], ["com.termux"])
-        service, provider, receiver = app.find("service"), app.find("provider"), app.find("receiver")
+        services = {s.get(NS + "name"): s for s in app.findall("service")}
+        self.assertEqual(set(services), {"com.xifo.servercontrol.UpdateJob", "com.xiforever.game.ClientForegroundService"})
+        foreground = services["com.xiforever.game.ClientForegroundService"]
+        self.assertEqual(foreground.get(NS + "process"), ":game")
+        self.assertEqual(foreground.get(NS + "exported"), "false")
+        self.assertEqual(foreground.get(NS + "foregroundServiceType"), "specialUse")
+        self.assertEqual(foreground.find("property").get(NS + "name"), "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE")
+        self.assertEqual(activities["com.rubymatrix.xionanything.GameActivity"].get(NS + "taskAffinity"),
+                         "com.xiforever.game.game")
+        service = services["com.xifo.servercontrol.UpdateJob"]
+        provider, receiver = app.find("provider"), app.find("receiver")
         self.assertEqual((service.get(NS + "name"), service.get(NS + "permission")),
                          ("com.xifo.servercontrol.UpdateJob", "android.permission.BIND_JOB_SERVICE"))
         self.assertEqual((provider.get(NS + "name"), provider.get(NS + "exported"), provider.get(NS + "grantUriPermissions")),
@@ -429,10 +442,10 @@ class Overlay(unittest.TestCase):
         self.assertEqual(authority, "com.xiforever.game.termux")
         self.assertIn(f'AUTHORITY = "{authority}";',
                       (self.root / apply.MAIN / "java/com/xifo/servercontrol/ApkProvider.java").read_text())
-        self.assertEqual(len(app.findall("service")) + len(app.findall("provider")) + len(app.findall("receiver")), 3)
+        self.assertEqual(len(app.findall("provider")) + len(app.findall("receiver")), 2)
         self.assertEqual(tree.find("uses-sdk").get(NS + "targetSdkVersion"), "35")
         # every Java class the manifest names exists after the overlay
-        for name in list(activities) + [part.get(NS + "name") for part in (service, provider, receiver)]:
+        for name in list(activities) + list(services) + [part.get(NS + "name") for part in (provider, receiver)]:
             self.assertTrue((self.root / apply.MAIN / "java" / (name.replace(".", "/") + ".java")).is_file(), name)
 
     def test_packager(self):
@@ -497,11 +510,80 @@ class Overlay(unittest.TestCase):
         self.assertLess(guard, ready)                # the link is not ready before the key is checked
         self.assertEqual(text.count("XIFO_LOGIN_PIN"), 4)
 
+    def test_lifecycle_edits_are_strict(self):
+        original = (self.root / apply.VULKAN).read_text()
+        anchor = "#if defined(FFXI_ANDROID_VULKAN)\n#include <atomic>\n"
+        changed = background.vulkan(original, apply.replace)
+        self.assertIn(anchor + "#include <jni.h>\n", changed)
+        for text in (original.replace(anchor, "#include <atomic>\n"), original + anchor):
+            with self.assertRaises(ValueError):
+                background.vulkan(text, apply.replace)
+
+        game = apply.activity((self.root / apply.ACTIVITY).read_text())
+        self.assertIn("super.onCreate(savedInstanceState);\n        if (!xifoSession)\n            return;", game)
+        destroy = game.split("protected void onDestroy()", 1)[1].split("public void ", 1)[0]
+        self.assertRegex(destroy, r"stopXifoBackgroundForDestroy\(\);\s+super.onDestroy\(\);")
+        self.assertLess(destroy.index("super.onDestroy();", destroy.index("try {")), destroy.index(".detach(this)"))
+        if SDL_JAVA:
+            original = (SDL_JAVA / xifo_sdl.SDL_ACTIVITY).read_text(encoding="utf-8")
+            for text in (original.replace("    // Setup\n", ""), original + "    // Setup\n"):
+                with self.assertRaises(ValueError):
+                    xifo_sdl.activity(text)
+            staged = xifo_sdl.activity(original)
+            self.assertIn("super.onWindowFocusChanged(hasFocus);\n"
+                          "        if (mXifoCreateRejected || mBrokenLibraries) return;", staged)
+            self.assertLess(staged.index("if (!xifoAllowCreate())"), staged.index("mBrokenLibraries = false;"))
+
+    def test_native_generations_survive_fast_return(self):
+        cxx = shutil.which("c++") or shutil.which("clang++")
+        if cxx is None:
+            self.skipTest("needs a host C++ compiler")
+        source = background.vulkan((self.root / apply.VULKAN).read_text(), apply.replace)
+        state = source[source.index("std::atomic<uint64_t> androidGeneration{ 0 };"):]
+        state = state[:state.index("xifoInputReleased{ 0 };") + len("xifoInputReleased{ 0 };")]
+        hooks = source.split('extern "C" bool xifo_accepts_input(void)', 1)[1].split("#endif", 1)[0]
+        harness = self.work / "visibility.cpp"
+        harness.write_text("""#include <atomic>
+#include <cassert>
+#include <cstdint>
+using Uint32 = uint32_t;
+using JNIEnv = void;
+using jclass = void *;
+using jboolean = bool;
+#define JNIEXPORT
+#define JNICALL
+""" + state + '\nextern "C" bool xifo_accepts_input(void)' + hooks + """
+int main() {
+    auto visibility = Java_org_libsdl_app_SDLActivity_nativeSetXifoPresentationVisible;
+    auto focus = Java_org_libsdl_app_SDLActivity_nativeSetXifoInputEnabled;
+    assert(xifo_accepts_input() && xifo_presentation_visible());
+    focus(nullptr, nullptr, false);
+    focus(nullptr, nullptr, true);
+    visibility(nullptr, nullptr, false);
+    visibility(nullptr, nullptr, true);
+    assert(!xifo_accepts_input() && xifo_presentation_visible());
+    assert(xifo_hide_generation() == 1 && androidGeneration.load() == 2);
+    Uint32 first = xifo_input_release_generation();
+    focus(nullptr, nullptr, false);
+    focus(nullptr, nullptr, false);
+    focus(nullptr, nullptr, true);
+    assert(xifo_input_release_generation() == first + 1);
+    xifo_input_released(first);
+    assert(!xifo_accepts_input());
+    xifo_input_released(first + 1);
+    assert(xifo_accepts_input());
+}
+""", encoding="utf-8")
+        binary = self.work / "visibility"
+        subprocess.run([cxx, "-std=c++17", str(harness), "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True)
+
     def test_java_compiles(self):
         if not (ANDROID_JAR and SDL_JAVA):
             self.skipTest("needs --android-jar and --sdl-java")
         apply.apply(self.root, dict(HUB, XIFO_ANDROID_VERSION="test-1"))
-        sources = sorted(Path(SDL_JAVA).rglob("*.java")) + sorted((self.root / apply.MAIN / "java").rglob("*.java"))
+        sources = xifo_sdl.stage_sdl_java(SDL_JAVA, self.work / "sdl-java") + sorted(
+            (self.root / apply.MAIN / "java").rglob("*.java"))
         javac = shutil.which("javac") if not os.environ.get("JAVA_HOME") else str(Path(os.environ["JAVA_HOME"]) / "bin/javac")
         done = subprocess.run([javac, "-encoding", "UTF-8", "-Xlint:-options", "-source", "8", "-target", "8",
                                "-bootclasspath", str(ANDROID_JAR), "-d", str(self.work / "classes"),

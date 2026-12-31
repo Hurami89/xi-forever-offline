@@ -263,7 +263,7 @@ def pages(work, folder, cert, key, pin, pin_hex, archive, ashita, pictures=None)
     sources += [GAME / "java" / "com" / "xiforever" / "game" / name for name in apply.JAVA]
     sources += [generated / "Config.java"]
     sources += [HERE / "java" / "com" / "xiforever" / "game" / f"{n}.java"
-                for n in ("FakeKeystore", "Picture", "Pages", "Handed")]
+                for n in ("FakeKeystore", "Picture", "Pages", "Handed", "SessionTests")]
     # My world on this phone: this app's own code in XIFO Server's package, against a stand-in for its page
     world = HERE / "java" / "com" / "xifo" / "servercontrol"
     sources += [GAME / "java" / xifoserver.PACKAGE / name for name in xifoserver.OURS]
@@ -280,7 +280,8 @@ def pages(work, folder, cert, key, pin, pin_hex, archive, ashita, pictures=None)
         command.append(pictures)
     run(command)
     run([tool("java"), "-ea", "-cp", classes, "com.xifo.servercontrol.PlayTests",
-         KIT / xifoserver.SOURCE / "app/src" / xifoserver.PACKAGE / "MainActivity.java", world / "MainActivity.java"])
+         KIT / xifoserver.SOURCE / "app/src" / xifoserver.PACKAGE / "MainActivity.java", world / "MainActivity.java", work])
+    run([tool("java"), "-ea", "-cp", classes, "com.xiforever.game.SessionTests", work])
     return door, release
 
 
@@ -376,6 +377,8 @@ def main():
                 "resident/list", "resident/play", "visit/claim", "visit/status", "visit/play", "visit/return"]:
             if route not in sent:
                 problems.append(f"the pages never asked the Hub for {route}")
+        if len(sent.get("visit/play", [])) != 1:
+            problems.append("returning to an open game sent an extra visit ticket request")
         if walked.through_kit and "version" in sent:
             problems.append("the kit's door did not answer the release question itself")
         if not any(name == "gamefiles.json" for name, _start in fetched.requests):
