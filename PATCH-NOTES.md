@@ -79,7 +79,7 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • Squad mages choose the sleeping spot that catches the most adds with Sleepga and Horde Lullaby, and leave the fight alone.
 • A squad Geomancer's luopan reaches the party as far as her other area spells.
 • Gambits: the editor no longer hides conditions and actions when the server answers slowly right after login, and Refresh asks for everything again.
-• Camp: a Summoner, Beastmaster or Puppetmaster can pull with the pet, and the tank can turn the monster away from the party. Both are choices.
+• Camp: a Summoner, Beastmaster or Puppetmaster can pull with the pet, and the tank can turn the monster away from the party. Both are choices. Pulling with the pet is a first version and may still miss a pull, so tell us how it goes.
 • Mates can run from big area moves and spells such as Meteor, at the distance you choose, and Stand back goes up to 25 and 30 yalms.
 • Gear sets: tick Use the matching elemental staff and the mate wears the staff of the spell's element, for songs and cures too. A Blood Pact rule can name a gear set.
 • Gambits: copy one rule and paste it in another set or job, Best Threnody, a skillchain partner you choose, and conditions about a role or a named member.
