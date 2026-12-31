@@ -27,6 +27,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import apply  # noqa: E402
+import xifo_sdl  # noqa: E402
 import xifoserver  # noqa: E402
 
 CHECKOUT = None
@@ -36,7 +37,7 @@ OLDEST_JAR = None
 # What the app's own pages use that Android 10 (API 29) does not have. Each is used behind a check of the
 # Android version (HubActivity: canReadAnywhere, useCopy). Anything else newer fails the test.
 NEWER = {"method isExternalStorageManager()": 1, "variable ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION": 1,
-         "variable ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION": 1}
+         "variable ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION": 1, "variable FOREGROUND_SERVICE_TYPE_SPECIAL_USE": 1}
 NS = "{http://schemas.android.com/apk/res/android}"
 HUB = {"FOXI_3DS_HOST": "", "FOXI_3DS_PIN": ""}
 
@@ -65,6 +66,9 @@ class Overlay(unittest.TestCase):
     def test_writes_the_app(self):
         cfg, names = apply.apply(self.root, dict(HUB, XIFO_ANDROID_VERSION="v0.5.8"))
         self.assertEqual((cfg["version"], cfg["code"], cfg["build"]), ("v0.5.8", 5008, "2026-12-03"))
+        self.assertIn(apply.DISPLAY, names)
+        original_display = (CHECKOUT / apply.DISPLAY).read_bytes().decode("utf-8")
+        self.assertEqual((self.root / apply.DISPLAY).read_bytes(), apply.display(original_display).encode("utf-8"))
         package = self.root / apply.MAIN / "java/com/xiforever/game"
         for name in apply.JAVA + ("Config.java",):
             self.assertTrue((package / name).is_file(), name)
@@ -168,7 +172,9 @@ class Overlay(unittest.TestCase):
                      '"fixed", "local" };', 'setIp("local".equals(mode) ? PlayHere.HOST : mode);',
                      '"xifo/fonts/Selawik.ttf"', '"xifo/fonts/Cinzel-Bold.ttf"', "by UnNamedKiller, in XIFO Hub",
                      "root.setFitsSystemWindows(true);", "sv.setFitsSystemWindows(true);",
-                     '"  2. XIFO Hub may send commands to Termux"', "playHere.zone = zone;"):
+                     '"  2. XIFO Hub may send commands to Termux"', "playHere.zone = zone;",
+                     'button("Termux battery settings", false)', 'Settings.ACTION_APPLICATION_DETAILS_SETTINGS,',
+                     'Uri.parse("package:" + Termux.PACKAGE)'):
             self.assertEqual(pages.count(hook), 1, hook)
         # the buttons, and both ends of a world import
         self.assertEqual(pages.count("playHere.update();"), 3)
@@ -210,7 +216,8 @@ class Overlay(unittest.TestCase):
         self.assertEqual(sorted(set(__import__("re").findall(r"@@[A-Z0-9_]+@@", script))), ["@@PHONE@@"])
         self.assertIn(f'SCRIPT = "{xifoserver.SCRIPT}"', (package / "SetupKit.java").read_text("utf-8"))
         for needed in ("first_defaults() {", "update_channel() {", "newest_release() {", "installed_version() {",
-                       "    update-channel)", 'echo "XIFO_UPDATE_DONE $(installed_version)"'):
+                       "    update-channel)", 'echo "XIFO_UPDATE_DONE $(installed_version)"',
+                       "    pause-bridge)", "XIFO_SOLO_LEASE_1", "export XIFO_PAUSE_ADMISSION_LOCK="):
             self.assertEqual(script.count(needed), 1, needed)
         self.assertEqual(script.count("    first_defaults\n"), 2)       # the full setup and the tools update
         self.assertEqual(subprocess.run(["bash", "-n", str(main / "assets" / xifoserver.SCRIPT)]).returncode, 0)
@@ -401,7 +408,8 @@ class Overlay(unittest.TestCase):
             self.assertEqual(activities[name].get(NS + "process"), ":game")
             self.assertEqual(activities[name].get(NS + "screenOrientation"), "landscape")
         permissions = sorted(p.get(NS + "name") for p in tree.findall("uses-permission"))
-        self.assertEqual(permissions, ["android.permission.ACCESS_NETWORK_STATE", "android.permission.INTERNET",
+        self.assertEqual(permissions, ["android.permission.ACCESS_NETWORK_STATE", "android.permission.FOREGROUND_SERVICE",
+                                       "android.permission.FOREGROUND_SERVICE_SPECIAL_USE", "android.permission.INTERNET",
                                        "android.permission.MANAGE_EXTERNAL_STORAGE",
                                        "android.permission.POST_NOTIFICATIONS",
                                        "android.permission.READ_EXTERNAL_STORAGE",
@@ -417,7 +425,17 @@ class Overlay(unittest.TestCase):
         self.assertEqual(world.get(NS + "launchMode"), "singleTask")
         self.assertIsNone(world.find("intent-filter"))
         self.assertEqual([q.get(NS + "name") for q in tree.findall("queries/package")], ["com.termux"])
-        service, provider, receiver = app.find("service"), app.find("provider"), app.find("receiver")
+        services = {s.get(NS + "name"): s for s in app.findall("service")}
+        self.assertEqual(set(services), {"com.xifo.servercontrol.UpdateJob", "com.xiforever.game.ClientForegroundService"})
+        foreground = services["com.xiforever.game.ClientForegroundService"]
+        self.assertEqual(foreground.get(NS + "process"), ":game")
+        self.assertEqual(foreground.get(NS + "exported"), "false")
+        self.assertEqual(foreground.get(NS + "foregroundServiceType"), "specialUse")
+        self.assertEqual(foreground.find("property").get(NS + "name"), "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE")
+        self.assertEqual(activities["com.rubymatrix.xionanything.GameActivity"].get(NS + "taskAffinity"),
+                         "com.xiforever.game.game")
+        service = services["com.xifo.servercontrol.UpdateJob"]
+        provider, receiver = app.find("provider"), app.find("receiver")
         self.assertEqual((service.get(NS + "name"), service.get(NS + "permission")),
                          ("com.xifo.servercontrol.UpdateJob", "android.permission.BIND_JOB_SERVICE"))
         self.assertEqual((provider.get(NS + "name"), provider.get(NS + "exported"), provider.get(NS + "grantUriPermissions")),
@@ -429,10 +447,10 @@ class Overlay(unittest.TestCase):
         self.assertEqual(authority, "com.xiforever.game.termux")
         self.assertIn(f'AUTHORITY = "{authority}";',
                       (self.root / apply.MAIN / "java/com/xifo/servercontrol/ApkProvider.java").read_text())
-        self.assertEqual(len(app.findall("service")) + len(app.findall("provider")) + len(app.findall("receiver")), 3)
+        self.assertEqual(len(app.findall("provider")) + len(app.findall("receiver")), 2)
         self.assertEqual(tree.find("uses-sdk").get(NS + "targetSdkVersion"), "35")
         # every Java class the manifest names exists after the overlay
-        for name in list(activities) + [part.get(NS + "name") for part in (service, provider, receiver)]:
+        for name in list(activities) + list(services) + [part.get(NS + "name") for part in (provider, receiver)]:
             self.assertTrue((self.root / apply.MAIN / "java" / (name.replace(".", "/") + ".java")).is_file(), name)
 
     def test_packager(self):
@@ -485,6 +503,11 @@ class Overlay(unittest.TestCase):
         with self.assertRaises(ValueError):
             apply.apply(self.root, HUB)                               # never twice
 
+    def test_pause_clock_requires_reviewed_game_build(self):
+        cfg = dict(apply.settings(HUB), build="2070-01-01")
+        with self.assertRaisesRegex(ValueError, "retail frame pacer"):
+            apply.plan(self.root, cfg)
+
     def test_login_check_is_in_place(self):
         apply.apply(self.root, HUB)
         text = (self.root / apply.LOGIN).read_text()
@@ -501,7 +524,8 @@ class Overlay(unittest.TestCase):
         if not (ANDROID_JAR and SDL_JAVA):
             self.skipTest("needs --android-jar and --sdl-java")
         apply.apply(self.root, dict(HUB, XIFO_ANDROID_VERSION="test-1"))
-        sources = sorted(Path(SDL_JAVA).rglob("*.java")) + sorted((self.root / apply.MAIN / "java").rglob("*.java"))
+        sources = xifo_sdl.stage_sdl_java(SDL_JAVA, self.work / "sdl-java") + sorted(
+            (self.root / apply.MAIN / "java").rglob("*.java"))
         javac = shutil.which("javac") if not os.environ.get("JAVA_HOME") else str(Path(os.environ["JAVA_HOME"]) / "bin/javac")
         done = subprocess.run([javac, "-encoding", "UTF-8", "-Xlint:-options", "-source", "8", "-target", "8",
                                "-bootclasspath", str(ANDROID_JAR), "-d", str(self.work / "classes"),

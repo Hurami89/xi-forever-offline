@@ -15,6 +15,7 @@ import android.widget.Switch;
 import android.widget.TextView;
 
 import com.xiforever.game.LocalWorld;
+import com.xiforever.game.GameSession;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -101,7 +102,7 @@ final class PlayHere {
     void update() {
         boolean running = "running".equals(a.state);
         String name = prefs().getString(ACCOUNT, "");
-        play.setEnabled(running && !busy && !a.serverBusy && !a.updating && !a.importing);
+        play.setEnabled(running && !a.loading && !busy && !a.serverBusy && !a.updating && !a.importing);
         play.setAlpha(play.isEnabled() ? 1f : 0.4f);
         if (a.importing) {
             note.setText("Wait for the world import to finish.");
@@ -130,8 +131,15 @@ final class PlayHere {
         if (busy || a.importing) {
             return;
         }
+        if (GameSession.blockNewGame(a))
+            return;
+        if (a.loading) {
+            a.toast("The map server is still loading the world's areas.");
+            a.refreshStatus();
+            return;
+        }
         if (!"running".equals(a.state)) {
-            a.toast(a.loading ? "The world is still loading. PLAY lights up when it is ready." : "Start the world first.");
+            a.toast("Start the world first.");
             return;
         }
         if (!a.fingerprint.matches("SHA256:[A-Za-z0-9+/]{43}")) {
@@ -294,6 +302,8 @@ final class PlayHere {
      * phone's tools.
      */
     private void signIn(final String login) {
+        if (GameSession.blockNewGame(a))
+            return;
         final String password = newPassword();
         final boolean ready = login.equalsIgnoreCase(prefs().getString(READY, ""));
         busy = true;
@@ -316,6 +326,11 @@ final class PlayHere {
     }
 
     private void make(final String login, final String password) {
+        if (GameSession.blockNewGame(a)) {
+            busy = false;
+            update();
+            return;
+        }
         a.ctl(new MainActivity.Done() {
             public void run(MainActivity.Result r) {
                 made(login, password, MainActivity.problem(r));

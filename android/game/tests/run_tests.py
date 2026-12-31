@@ -260,13 +260,14 @@ def pages(work, folder, cert, key, pin, pin_hex, archive, ashita, pictures=None)
         "ashita": dict(apply.ASHITA, origin=f"http://127.0.0.1:{files_port}", ref=ASHITA_REF, digest=ashita)}))
     classes = work / "pages-classes"
     sources = sorted((HERE / "shim").rglob("*.java"))
-    sources += [GAME / "java" / "com" / "xiforever" / "game" / name for name in apply.JAVA]
+    sources += [GAME / "java" / "com" / "xiforever" / "game" / name for name in apply.JAVA
+                if name not in ("ClientForegroundService.java", "OfflinePause.java", "PauseChannel.java")]
     sources += [generated / "Config.java"]
     sources += [HERE / "java" / "com" / "xiforever" / "game" / f"{n}.java"
                 for n in ("FakeKeystore", "Picture", "Pages", "Handed")]
     # My world on this phone: this app's own code in XIFO Server's package, against a stand-in for its page
     world = HERE / "java" / "com" / "xifo" / "servercontrol"
-    sources += [GAME / "java" / xifoserver.PACKAGE / name for name in xifoserver.OURS]
+    sources += [GAME / "java" / xifoserver.PACKAGE / name for name in xifoserver.OURS if name != "PauseTermux.java"]
     sources += [world / "MainActivity.java", world / "PlayTests.java"]
     run([tool("javac"), "-encoding", "UTF-8", "-Xlint:-options", "-nowarn", "-source", "8", "-target", "8",
          "-d", classes, *sources])
@@ -280,7 +281,8 @@ def pages(work, folder, cert, key, pin, pin_hex, archive, ashita, pictures=None)
         command.append(pictures)
     run(command)
     run([tool("java"), "-ea", "-cp", classes, "com.xifo.servercontrol.PlayTests",
-         KIT / xifoserver.SOURCE / "app/src" / xifoserver.PACKAGE / "MainActivity.java", world / "MainActivity.java"])
+         KIT / xifoserver.SOURCE / "app/src" / xifoserver.PACKAGE / "MainActivity.java", world / "MainActivity.java",
+         work])
     return door, release
 
 

@@ -48,8 +48,8 @@ class Packaging(unittest.TestCase):
         (cache / "sdl-build/libSDL3.so").write_bytes(b"stand-in for SDL")
         (cache / "test-signing.p12").touch()
         sdl = cache / "SDL3-test"
-        (sdl / "android-project/app/src/main/java/org/libsdl/app").mkdir(parents=True)
-        (sdl / "android-project/app/src/main/java/org/libsdl/app/SDLActivity.java").write_text("sdl")
+        java = "android-project/app/src/main/java"
+        shutil.copytree(packager.SDL / java, sdl / java)
         # licenses where android_deps.py leaves the sources it built
         (sdl / "LICENSE.txt").write_text("SDL's license")
         tools = cache / "glslang-test/External/spirv-tools"
@@ -81,7 +81,7 @@ class Packaging(unittest.TestCase):
             self.seen["classes"] = []
             for source in (a for a in args if a.endswith(".java")):
                 (classes / (Path(source).stem + ".class")).write_bytes(b"class")
-                # the class a source makes, by the package it names (the stand-in for SDL's source names none)
+                # the class a source makes, by the package it names
                 named = [line.split()[1].rstrip(";") for line in Path(source).read_text("utf-8").splitlines()
                          if line.startswith("package ")]
                 if named:

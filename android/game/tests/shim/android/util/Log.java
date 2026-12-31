@@ -10,4 +10,8 @@ public final class Log {
         warnings.add(tag + ": " + message);
         return 0;
     }
+
+    public static int w(String tag, String message, Throwable cause) {
+        return w(tag, message + ": " + cause);
+    }
 }

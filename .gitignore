@@ -33,6 +33,8 @@
 !/android/game/**/*.py
 !/android/game/**/*.java
 !/android/game/**/*.c
+!/android/game/xifo_clock.h
+!/android/game/server-patches/*.patch
 !/android/game/**/*.md
 !/android/game/patches/*.patch
 !/android/game/res/**/*.png

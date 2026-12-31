@@ -337,6 +337,20 @@ write_common
         self.sh("first_defaults; get_source; get_launcher_kit")
         self.assertEqual((self.installed(), self.kit_version()), ("v0.5.10", "newest"))
 
+    def test_pause_lock_blocks_ip_and_coop_changes(self):
+        import fcntl
+        state = self.t / "root/xifo-state"
+        state.mkdir(parents=True, exist_ok=True)
+        with (state / "pause.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                for cmd in (("ip", "auto"), ("coop", "set", "hosting", "true")):
+                    said = self.ctl(*cmd, ok=False)
+                    self.assertFalse(said["ok"], cmd)
+                    self.assertIn("Resume the game", said["error"])
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+
     def test_the_script_xifo_server_carries_is_untouched_by_this(self):
         """The same stand-ins with UnNamedKiller's own script: the newest work, as before."""
         self.script(xifoserver.phone_setup(edited=False))

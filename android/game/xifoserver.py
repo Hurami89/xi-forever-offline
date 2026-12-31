@@ -28,7 +28,7 @@ KIT = HERE.parents[1]
 SOURCE = "android/server/"
 AUTHOR = "UnNamedKiller"
 VERSION, CODE = "1.28", 35      # XIFO Server's own version and versionCode (app/AndroidManifest.xml)
-REVISION = 1                    # raise with every change here to the phone setup script
+REVISION = 2                    # raise with every change here to the phone setup script
 TOOLS = CODE * 100 + REVISION   # what the phone tools call themselves: above every XIFO Server versionCode
 PACKAGE = "com/xifo/servercontrol/"
 PAGES = "com.xifo.servercontrol.MainActivity"
@@ -81,7 +81,7 @@ FILES = {
 }
 JAVA = ("ApkProvider.java", "CrashCatcher.java", "Icon.java", "Look.java", "MainActivity.java", "Notifier.java",
         "SetupKit.java", "Termux.java", "UpdateJob.java", "UpdateReceiver.java")
-OURS = ("PlayHere.java",)       # this app's own, in XIFO Server's package (java/com/xifo/servercontrol)
+OURS = ("PlayHere.java", "PauseTermux.java")       # this app's own, in XIFO Server's package (java/com/xifo/servercontrol)
 RES = ("drawable-nodpi/bg_dark_fantasy.png", "drawable-nodpi/bg_frutiger_aero.jpg", "drawable-nodpi/bg_online_2003.jpg",
        "drawable-nodpi/bg_vanadiel_2006.jpg", "drawable-mdpi/ic_stat_xifo.png", "drawable-hdpi/ic_stat_xifo.png",
        "drawable-xhdpi/ic_stat_xifo.png", "drawable-xxhdpi/ic_stat_xifo.png", "drawable-xxxhdpi/ic_stat_xifo.png")
@@ -240,7 +240,25 @@ def main_activity(s):
                 '    PlayHere playHere;              // (XIFO Hub) PLAY ON THIS PHONE and which versions the phone builds\n')
     s = replace(s, '        actionText = text("", 14, MUTED, false);\n        c.addView(actionText);\n',
                 '        actionText = text("", 14, MUTED, false);\n        c.addView(actionText);\n'
-                '        playHere = new PlayHere(this, c);\n')
+                '        playHere = new PlayHere(this, c);\n'
+                '''        c.addView(space(14));
+        Button termuxBattery = button("Termux battery settings", false);
+        termuxBattery.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.parse("package:" + Termux.PACKAGE)));
+                } catch (android.content.ActivityNotFoundException | SecurityException e) {
+                    toast("Open Android Settings, then Apps and Termux to find its battery settings.");
+                }
+            }
+        });
+        c.addView(termuxBattery);
+        c.addView(space(6));
+        c.addView(text("Under Battery usage, allow background activity for Termux so Android can keep the world "
+                + "running during long pauses. Your phone may call this Unrestricted.", 13, MUTED, false));
+''')
     s = replace(s, '    void updateButtons() {\n        boolean running = "running".equals(state) || "partial".equals(state);\n',
                 '    void updateButtons() {\n        boolean running = "running".equals(state) || "partial".equals(state);\n'
                 '        if (playHere != null) {\n            playHere.update();\n        }\n')
@@ -281,6 +299,8 @@ def main_activity(s):
                 '        if (playHere != null) {\n'
                 '            playHere.zone = zone;       // (XIFO Hub) where the game on this phone has to get to\n'
                 '        }\n')
+    s = replace(s, 'actionText.setText("Started on " + rest + ". Give the map server a minute before logging in.");',
+                'actionText.setText("Started on " + rest + ".");')
     s = replace(s, '        String line = address.isEmpty() ? "" : "xiloader --server " + address;\n',
                 '        String line = address.isEmpty() ? "" : "xiloader --server " + address;\n'
                 '        if ("local".equals(addrModeNow)) {\n'
@@ -315,7 +335,7 @@ def main_activity(s):
                 '                stateText.setTextColor(AMBER);\n'
                 '            } else if ("partial".equals(state)) {\n                stateText.setText("Partly running");\n')
     s = replace(s, '        state = o.optString("state", "");\n',
-                '        state = o.optString("state", "");\n        loading = o.optBoolean("loading", false);\n')
+                '        state = o.optString("state", "");\n        loading = o.optBoolean("loading", o.optBoolean("mapStarting", false));\n')
     s = replace(s, '    PlayHere playHere; ', '    boolean loading;                // (XIFO Hub) the map server has not said it is ready yet\n    PlayHere playHere; ')
     s = replace(s, '        sb.append("database");\n',
                 '        sb.append("database");\n'
@@ -664,7 +684,14 @@ start_program() {
             stat -c %d:%i "$log" 2>/dev/null > "$XIFO_RUN/$key.logid" || true
             rm -f "${XIFO_RUN:?}/${key:?}.ready"
             date +%s > "$XIFO_RUN/$key.since"
-            setsid nohup ./xi_map --log "$log" --ip "$zone_addr" --port "${key#xi_map-}" >/dev/null 2>&1 </dev/null 9>&- &
+            if [ "${pause_solo:-0}" = 1 ]; then
+                setsid nohup bash -c '
+                    export XIFO_PAUSE_CONTROL_SOCKET="/root/xifo-state/pause-$$.ctl"
+                    exec ./xi_map "$@"
+                ' xifo-map --log "$log" --ip "$zone_addr" --port "${key#xi_map-}" >/dev/null 2>&1 </dev/null 9>&- &
+            else
+                setsid nohup ./xi_map --log "$log" --ip "$zone_addr" --port "${key#xi_map-}" >/dev/null 2>&1 </dev/null 9>&- &
+            fi
             ;;
         *)
             setsid nohup "./$key" --log "log/${key#xi_}-server.log" >/dev/null 2>&1 </dev/null 9>&- &
@@ -761,7 +788,7 @@ watch_programs() {
 
 # True once every map server has said it is ready. (After ten minutes the log is not waited for any longer.)
 maps_ready() {
-    local key from log now oldid info since
+    local key from log now oldid info since pid socket
     [ -s "$XIFO_RUN/programs" ] || return 0            # (a world that older phone tools started)
     now=$(date +%s)
     for key in $(grep '^xi_map-' "$XIFO_RUN/programs"); do
@@ -774,6 +801,14 @@ maps_ready() {
         if [[ "$since" =~ ^[1-9][0-9]{0,11}$ ]] && (( now - since > 600 )); then
             touch "$XIFO_RUN/$key.ready"
             continue
+        fi
+        # A pause socket created by this map process also signals readiness.
+        if pid=$(cat "$XIFO_RUN/$key.pid" 2>/dev/null) && [[ "$pid" =~ ^[1-9][0-9]*$ ]]; then
+            socket="/root/xifo-state/pause-$pid.ctl"
+            if [ -f "$XIFO_RUN/$key.since" ] && [ -S "$socket" ] && [ "$socket" -nt "$XIFO_RUN/$key.since" ]; then
+                touch "$XIFO_RUN/$key.ready"
+                continue
+            fi
         fi
         # No reliable offset means a marker might belong to the previous map.
         [[ "$from" =~ ^(0|[1-9][0-9]{0,17})$ ]] || return 1
@@ -897,6 +932,57 @@ fi
                    'echo "Still loading after 150 seconds. Check status and Logs before playing."')
 
 
+def pause_tools(s):
+    bridge = Path(__file__).with_name("xifo_pause.py").read_text(encoding="ascii").rstrip()
+    inner = "    cat > /usr/local/bin/xifo-ctl-inner <<'EOF'\n"
+    s = replace(s, inner,
+                f"    cat > \"$LIB_DIR/xifo_pause.py\" <<'XIFO_PAUSE_PY'\n{bridge}\nXIFO_PAUSE_PY\n" + inner)
+    s = replace(s, 'cmd="${1:-status}"\n[ $# -gt 0 ] && shift\n\ncase "$cmd" in\n',
+                r'''cmd="${1:-status}"
+[ $# -gt 0 ] && shift
+
+# The open-world and address settings cannot change while a lease pins solo mode.
+if [ "$cmd" = ip ] || { [ "$cmd" = coop ] && [ "${1:-}" = set ]; }; then
+    mkdir -p /root/xifo-state
+    exec 8>/root/xifo-state/pause.lock
+    if ! flock -n 8; then
+        echo '{"ok":false,"error":"Resume the game before changing how players connect."}'
+        exit 1
+    fi
+fi
+case "$cmd" in
+    pause-bridge)
+        exec python3 -I -u "$XIFO_LIB/xifo_pause.py" "$@"
+        ;;
+''')
+
+    ports = 'ports=$(xi_mysql xidb -N -e "SELECT DISTINCT zoneport FROM zone_settings WHERE zoneport <> 0 ORDER BY zoneport;")\n'
+    s = replace(s, ports, "")
+    start = "mkdir -p log/alliance-record\n"
+    s = replace(s, start, start + ports + r'''pause_solo=0
+unset XIFO_PAUSE_ADMISSION_LOCK XIFO_PAUSE_CONTROL_SOCKET
+if [ "$zone_addr" = 127.0.0.1 ] &&
+        [[ "$ports" =~ ^[0-9]+$ ]] &&
+        python3 -I "$XIFO_LIB/xifo_pause.py" solo "$XIFO_IP_FILE"; then
+    pause_solo=1
+    export XIFO_PAUSE_ADMISSION_LOCK=/root/xifo-state/pause-admission.lock
+fi
+''')
+    s = replace(s, '    local pid now6 was6 n=0\n', '    local pid now6 was6 n=0 pause_dispatch=""\n')
+    s = replace(s, '        watch_owns_run || break\n        pgrep', r'''        watch_owns_run || break
+        if [ "$pause_solo" = 1 ] && ! kill -0 "$pause_dispatch" 2>/dev/null; then
+            python3 -I -u "$XIFO_LIB/xifo_pause.py" serve "$XIFO_IP_FILE" >> "$XIFO_LOGS/pause.log" 2>&1 9>&- &
+            pause_dispatch=$!
+        fi
+        pgrep''')
+    s = replace(s, '    done\n    bridge6_stop\n    ah_stop\n}\n',
+                '    done\n    [ -z "$pause_dispatch" ] || kill "$pause_dispatch" 2>/dev/null || true\n'
+                '    bridge6_stop\n    ah_stop\n}\n')
+    return replace(s, '        coop)                         f="$XIFO_LOGS/coop.log" ;;\n',
+                   '        coop)                         f="$XIFO_LOGS/coop.log" ;;\n'
+                   '        pause)                        f="$XIFO_LOGS/pause.log" ;;\n')
+
+
 def phone_setup(kit=KIT, edited=True):
     """The setup script the app carries: UnNamedKiller's template with its helper files put in, as his own packager
     (server/make_setup.py) does, then this app's changes. edited=False: exactly what XIFO Server VERSION carries."""
@@ -911,6 +997,7 @@ def phone_setup(kit=KIT, edited=True):
         s = replace(s, KIT_OLD, KIT_NEW)
         s = replace(s, CHECK_OLD, CHECK_NEW)
         s = replace(s, CONFIG_OLD, CONFIG_NEW)
+        s = pause_tools(s)
         for old, new in AH_EDITS:
             s = replace(s, old, new)
         s = replace(s, 'echo "XIFO_UPDATE_DONE $(git -C "$XIFO_SRV" rev-parse --short HEAD)"\n',

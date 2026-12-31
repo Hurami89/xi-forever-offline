@@ -45,11 +45,26 @@ public class Activity extends Context {
     public final Window window = new Window();
     public View content;
     public boolean finished, destroyed;
+    private Intent intent = new Intent();
 
     protected void onCreate(Bundle state) {
     }
 
     protected void onResume() {
+    }
+
+    protected void onPause() {
+    }
+
+    protected void onNewIntent(Intent intent) {
+    }
+
+    public Intent getIntent() {
+        return intent;
+    }
+
+    public void setIntent(Intent intent) {
+        this.intent = intent;
     }
 
     protected void onDestroy() {
@@ -100,6 +115,11 @@ public class Activity extends Context {
         return filesRoot;
     }
 
+    @Override
+    public File getNoBackupFilesDir() {
+        return filesRoot;
+    }
+
     public String getPackageName() {
         return "com.xiforever.game";
     }
@@ -107,6 +127,15 @@ public class Activity extends Context {
     public Object getSystemService(String name) {
         return Context.CONNECTIVITY_SERVICE.equals(name) ? new ConnectivityManager()
                 : Context.INPUT_METHOD_SERVICE.equals(name) ? new android.view.inputmethod.InputMethodManager() : null;
+    }
+
+    @Override
+    public <T> T getSystemService(Class<T> type) {
+        if (type == ActivityManager.class)
+            return type.cast(new ActivityManager());
+        if (type == NotificationManager.class)
+            return type.cast(new NotificationManager());
+        return null;
     }
 
     public int checkSelfPermission(String permission) {

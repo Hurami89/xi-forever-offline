@@ -24,6 +24,7 @@ import com.rubymatrix.xionanything.BuildActivity;
 import com.rubymatrix.xionanything.GameActivity;
 
 import java.io.File;
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -424,11 +425,12 @@ public final class Pages {
         return head;
     }
 
-    private static Intent gameStart(int index) {
+    private static Intent gameStart(int index) throws IOException {
         ok(app.started.size() > index, "the game was started");
         Intent i = app.started.get(index);
         same(BuildActivity.class, i.target, "the game starts through its own entry");
         same(Config.GAME_BUILD, i.extras.get(GameActivity.EXTRA_BUILD), "the game build is named");
+        ok(GameSession.claim(app, i) != null, "the game can claim its fresh launch");
         return i;
     }
 
@@ -705,6 +707,71 @@ public final class Pages {
         snap("home");
         snap("home-screen", true);
 
+        tap("Gameplay & background play");
+        sees("The Hub  ·  Off");
+        sees("Other worlds  ·  Off");
+        sees("My world on this phone  ·  Off");
+        sees("Auto-pause on minimise or lock  ·  Off");
+        tap("The Hub  ·  Off");
+        sees("The Hub  ·  On");
+        tap("Auto-pause on minimise or lock  ·  Off");
+        sees("Auto-pause on minimise or lock  ·  On");
+        tap("My world on this phone  ·  Off");
+        sees("My world on this phone  ·  On");
+        sees("takes precedence on minimise and lock");
+        tap("My world on this phone  ·  On");
+        sees("My world on this phone  ·  Off");
+        tap("Auto-pause on minimise or lock  ·  On");
+        sees("Auto-pause on minimise or lock  ·  Off");
+        back();
+        for (GameSession.World world : GameSession.World.values()) {
+            ok((LocalWorld.pauseLogin(world, "127.0.0.1", "Local123") != null)
+                    == (world == GameSession.World.PHONE), "only phone-world launches can probe pause");
+        }
+        ok(LocalWorld.pauseLogin(GameSession.World.PHONE, "192.168.1.2", "Local123") == null,
+                "a LAN launch cannot probe pause");
+        ok(LocalWorld.pauseLogin(GameSession.World.PHONE, "127.0.0.1", "invalid login") == null,
+                "pause requires a valid phone account");
+        GameSession phoneLaunch = GameSession.reserve(app, GameSession.World.PHONE);
+        ok(phoneLaunch != null && !phoneLaunch.background, "phone launch defaults to background off");
+        ok(LocalWorld.autoPause(phoneLaunch, "Local123", true), "solo phone launch enables auto-pause when opted in");
+        ok(!LocalWorld.autoPause(phoneLaunch, "Local123", false), "auto-pause stays off when not opted in");
+        ok(!LocalWorld.autoPause(phoneLaunch, null, true), "auto-pause never enables without solo pauseLogin");
+        phoneLaunch.abandonLaunch(app);
+        GameSession.World.PHONE.setBackground(app, true);
+        GameSession phoneBgLaunch = GameSession.reserve(app, GameSession.World.PHONE);
+        ok(phoneBgLaunch != null && phoneBgLaunch.background, "phone background launch tracks background on");
+        ok(!LocalWorld.autoPause(phoneBgLaunch, "Local123", true),
+                "continued background play takes precedence over auto-pause");
+        phoneBgLaunch.abandonLaunch(app);
+        GameSession.World.PHONE.setBackground(app, false);
+        testPauseStateMachine();
+        GameSession pending = GameSession.reserve(app, GameSession.World.HUB);
+        ok(pending.background, "The Hub launch carries its own background setting");
+        ok(GameSession.reserve(app, GameSession.World.PHONE) == null, "a pending launch blocks another launch");
+        Intent fresh = pending.identify(new Intent(app, GameActivity.class));
+        GameSession live = GameSession.claim(app, fresh);
+        ok(live != null && GameSession.claim(app, fresh) == null, "a launch token is consumed once");
+        android.app.ActivityManager.RunningAppProcessInfo process = new android.app.ActivityManager.RunningAppProcessInfo();
+        process.pid = android.os.Process.myPid();
+        process.uid = android.os.Process.myUid();
+        process.processName = app.getPackageName() + ":game";
+        android.app.ActivityManager.running.add(process);
+        app.onResume();
+        sees("The Hub is open");
+        tap("Return to Game");
+        Intent backToGame = app.started.get(0);
+        same(GameActivity.class, backToGame.target, "return bypasses the launch entry");
+        ok(GameSession.claim(app, backToGame) == null, "return cannot start a new game");
+        tap("Play on another world");
+        same(GameActivity.class, app.started.get(1).target, "a new game request returns to the live game");
+        process.pid++;
+        ok(GameSession.current(app) == null, "a stale PID does not preserve a dead game");
+        android.app.ActivityManager.running.clear();
+        app.started.clear();
+        android.os.Handler.runDelayed();
+        ok(!hasButton("Return to Game"), "the return card clears after death");
+
         // --- into the game ---
         tap("Play");
         tap("Testera");
@@ -733,11 +800,13 @@ public final class Pages {
         ok(log.setLastModified(System.currentTimeMillis() - 60000), "an older run's log");
         tap("Testera");
         answer("Enter the Hub as Testera?", true);
+        gameStart(1);
         app.onResume();
         settle();
         same("", note(), "an older run's log is not this run's");
         tap("Testera");
         answer("Enter the Hub as Testera?", true);
+        gameStart(2);
         write(log, ("[android] native ARM64 entry\nsign-in failed: this is not The Hub's server key: look for a newer app\n"
                 + "[android] host exit 1\n").getBytes(StandardCharsets.UTF_8));
         app.onResume();
@@ -1212,6 +1281,7 @@ public final class Pages {
         // a game that ran for a while says nothing on return
         tap("Testera");
         answer("Enter the Hub as Testera?", true);
+        gameStart(from + 1);
         set("gameStarted", System.currentTimeMillis() - 120000);
         app.onResume();
         settle();
@@ -1359,6 +1429,310 @@ public final class Pages {
         app.onDestroy();
         Activity.assetsRoot = assets;
         index();
+    }
+
+    private static final class FakePauseHost implements PauseState.Host {
+        boolean canManual = true;
+        boolean canAutoPause = true;
+        boolean clientPaused;
+        boolean timeoutArmed;
+        boolean transportClosed;
+        int transportOpens;
+        long retryDelay;
+        final List<String> commands = new ArrayList<>();
+        final List<String> notices = new ArrayList<>();
+        PauseState.Phase renderedPhase;
+        boolean renderedEligible;
+        boolean renderedManual;
+        int inFlight;
+
+        @Override
+        public boolean canManualPause() {
+            return canManual;
+        }
+
+        @Override
+        public boolean canAutoPause() {
+            return canAutoPause;
+        }
+
+        @Override
+        public void setClientPaused(boolean paused) {
+            clientPaused = paused;
+        }
+
+        @Override
+        public void sendCommand(String command) {
+            inFlight++;
+            ok(inFlight == 1, "only one pause command may be in flight at a time, got " + inFlight + " on " + command);
+            commands.add(command);
+        }
+
+        void deliver(PauseState state, String reply) {
+            if ("PAUSED".equals(reply) || "REFUSED".equals(reply) || "RUNNING".equals(reply))
+                inFlight = Math.max(0, inFlight - 1);
+            state.onReply(reply);
+        }
+
+        @Override
+        public void openTransport() {
+            transportOpens++;
+            transportClosed = false;
+            retryDelay = 0;
+        }
+
+        @Override
+        public void scheduleRetry(long delayMs) {
+            retryDelay = delayMs;
+        }
+
+        @Override
+        public void cancelRetry() {
+            retryDelay = 0;
+        }
+
+        @Override
+        public void armTimeout() {
+            timeoutArmed = true;
+        }
+
+        @Override
+        public void clearTimeout() {
+            timeoutArmed = false;
+        }
+
+        @Override
+        public void closeTransport() {
+            transportClosed = true;
+            inFlight = 0;
+        }
+
+        @Override
+        public void notifyUser(String message) {
+            notices.add(message);
+        }
+
+        @Override
+        public void render(PauseState.Phase phase, boolean eligible, boolean manualPause) {
+            renderedPhase = phase;
+            renderedEligible = eligible;
+            renderedManual = manualPause;
+        }
+    }
+
+    private static void testPauseStateMachine() {
+        // 1. Manual pause survives minimise/lock/return until explicitly resumed.
+        FakePauseHost h = new FakePauseHost();
+        PauseState s = new PauseState(h, true);
+        s.start();
+        ok(h.timeoutArmed, "probe arms initial timeout");
+        h.deliver(s, "XIFO_SOLO_LEASE_1");
+        same(PauseState.Phase.RUNNING, s.phase(), "handshake moves to RUNNING");
+        ok(!h.timeoutArmed, "handshake clears timeout");
+        h.deliver(s, "ELIGIBLE");
+        s.requestManualPause();
+        same(PauseState.Phase.PAUSING, s.phase(), "manual pause enters PAUSING");
+        ok(h.clientPaused && s.blocksInput(), "client pauses immediately on manual pause");
+        same(Arrays.asList("PAUSE"), h.commands, "manual pause sends PAUSE");
+        h.deliver(s, "PAUSED");
+        same(PauseState.Phase.PAUSED, s.phase(), "server PAUSED enters PAUSED");
+        ok(s.isManualPause(), "pause is marked manual");
+        s.onActivityBackgrounded();
+        s.onActivityForegrounded();
+        same(PauseState.Phase.PAUSED, s.phase(), "manual pause stays paused after background and return");
+        same(1, h.commands.size(), "manual pause sends no auto-resume on return");
+        s.requestManualResume();
+        same(PauseState.Phase.RESUMING, s.phase(), "manual resume enters RESUMING");
+        h.deliver(s, "RUNNING");
+        same(PauseState.Phase.RUNNING, s.phase(), "server RUNNING returns to RUNNING");
+        ok(!h.clientPaused && !s.isManualPause(), "client resumes cleanly after manual resume");
+
+        // 2. Auto-pause on minimise/lock keeps the menu open on return.
+        h = new FakePauseHost();
+        s = new PauseState(h, true);
+        s.start();
+        h.deliver(s, "XIFO_SOLO_LEASE_1");
+        h.deliver(s, "ELIGIBLE");
+        h.canManual = false; // focus already lost during onPause
+        s.onActivityBackgrounded();
+        same(PauseState.Phase.PAUSING, s.phase(), "backgrounding starts auto-pause");
+        ok(h.clientPaused && !s.isManualPause(), "auto-pause pauses client without manual flag");
+        h.deliver(s, "PAUSED");
+        same(PauseState.Phase.PAUSED, s.phase(), "auto-pause acknowledges PAUSED");
+        s.onActivityForegrounded();
+        same(PauseState.Phase.PAUSED, h.renderedPhase, "return keeps the pause menu open");
+        ok(h.clientPaused && s.blocksInput(), "return keeps the clock and input paused");
+        same(Arrays.asList("PAUSE"), h.commands, "return sends no RESUME");
+        s.onActivityBackgrounded();
+        s.onActivityForegrounded();
+        same(Arrays.asList("PAUSE"), h.commands, "another minimise and return keeps the same lease");
+        s.requestManualResume();
+        same(PauseState.Phase.RESUMING, s.phase(), "tapping Resume Game after auto-pause starts resume");
+        same(Arrays.asList("PAUSE", "RESUME"), h.commands, "explicit resume sends RESUME");
+        h.deliver(s, "RUNNING");
+        same(PauseState.Phase.RUNNING, s.phase(), "explicit resume completes to RUNNING");
+        ok(!h.clientPaused, "client unpauses when resume completes");
+
+        // 3. Rapid background -> immediate return while PAUSING in flight (no conflicting commands).
+        h = new FakePauseHost();
+        s = new PauseState(h, true);
+        s.start();
+        h.deliver(s, "XIFO_SOLO_LEASE_1");
+        h.deliver(s, "ELIGIBLE");
+        s.onActivityBackgrounded();
+        same(PauseState.Phase.PAUSING, s.phase(), "rapid: starts PAUSING");
+        s.onActivityForegrounded();
+        same(PauseState.Phase.PAUSING, s.phase(), "rapid return keeps the pending pause");
+        same(1, h.commands.size(), "rapid return does not send RESUME during PAUSE");
+        h.deliver(s, "PAUSED");
+        same(PauseState.Phase.PAUSED, s.phase(), "rapid return ends on the pause menu");
+        same(Arrays.asList("PAUSE"), h.commands, "rapid return leaves the lease held");
+        s.requestManualResume();
+        h.deliver(s, "RUNNING");
+        same(PauseState.Phase.RUNNING, s.phase(), "rapid: settles cleanly in RUNNING");
+        ok(!h.clientPaused, "rapid: client resumed");
+
+        // 4. Tap Resume Game and immediately background while RESUMING is in flight.
+        h = new FakePauseHost();
+        s = new PauseState(h, true);
+        s.start();
+        h.deliver(s, "XIFO_SOLO_LEASE_1");
+        h.deliver(s, "ELIGIBLE");
+        s.onActivityBackgrounded();
+        h.deliver(s, "PAUSED");
+        s.onActivityForegrounded();
+        s.requestManualResume();
+        same(PauseState.Phase.RESUMING, s.phase(), "rapid2: in RESUMING");
+        s.onActivityBackgrounded();
+        same(PauseState.Phase.RESUMING, s.phase(), "rapid2: does not send PAUSE while RESUME is in flight");
+        same(2, h.commands.size(), "rapid2: still 2 commands total");
+        h.deliver(s, "RUNNING");
+        same(PauseState.Phase.PAUSING, s.phase(), "rapid2: immediately re-pauses after RUNNING");
+        ok(h.clientPaused, "rapid2: client stays paused without unpausing between transitions");
+        same(Arrays.asList("PAUSE", "RESUME", "PAUSE"), h.commands, "rapid2: strictly serialized wire commands");
+        h.deliver(s, "PAUSED");
+        same(PauseState.Phase.PAUSED, s.phase(), "rapid2: settles in PAUSED");
+
+        // 5. Failed automatic pause (REFUSED) leaves client and server consistent without spurious manual toast.
+        h = new FakePauseHost();
+        s = new PauseState(h, true);
+        s.start();
+        h.deliver(s, "XIFO_SOLO_LEASE_1");
+        h.deliver(s, "ELIGIBLE");
+        s.onActivityBackgrounded();
+        s.onActivityForegrounded();
+        h.deliver(s, "REFUSED");
+        same(PauseState.Phase.RUNNING, s.phase(), "refused auto-pause returns to RUNNING");
+        ok(!h.clientPaused && !s.isEligible(), "refused auto-pause unpauses client and clears eligibility");
+        same(0, h.notices.size(), "refused auto-pause does not spam manual toast");
+
+        // 6. Auto-pause disabled (e.g. phone background play ON): backgrounding sends nothing, manual still works.
+        h = new FakePauseHost();
+        s = new PauseState(h, false);
+        s.start();
+        h.deliver(s, "XIFO_SOLO_LEASE_1");
+        h.deliver(s, "ELIGIBLE");
+        s.onActivityBackgrounded();
+        same(PauseState.Phase.RUNNING, s.phase(), "auto-pause off ignores backgrounding");
+        same(0, h.commands.size(), "auto-pause off sends no PAUSE on minimise");
+        s.onActivityForegrounded();
+        s.requestManualPause();
+        h.deliver(s, "PAUSED");
+        same(PauseState.Phase.PAUSED, s.phase(), "manual pause still works when auto-pause is off");
+
+        // 7. Timeout or transport drop while paused closes lease and releases client cleanly.
+        s.onTimeout();
+        same(PauseState.Phase.WAITING, s.phase(), "timeout waits for a fresh lease");
+        ok(h.transportClosed && !h.clientPaused, "timeout closes socket and unpauses client");
+        same(1, h.notices.size(), "timeout notifies player when returning from pause");
+
+        // 8. Manual resume interrupted by immediate background with auto-pause enabled queues auto-pause cleanly.
+        h = new FakePauseHost();
+        s = new PauseState(h, true);
+        s.start();
+        h.deliver(s, "XIFO_SOLO_LEASE_1");
+        h.deliver(s, "ELIGIBLE");
+        s.requestManualPause();
+        h.deliver(s, "PAUSED");
+        s.requestManualResume();
+        same(PauseState.Phase.RESUMING, s.phase(), "manual resume enters RESUMING");
+        ok(!s.isManualPause(), "manual resume ends manual pause ownership");
+        s.onActivityBackgrounded();
+        same(PauseState.Phase.RESUMING, s.phase(), "background during manual resume waits for RUNNING");
+        same(2, h.commands.size(), "still only PAUSE and RESUME on the wire");
+        h.deliver(s, "RUNNING");
+        same(PauseState.Phase.PAUSING, s.phase(), "background during manual resume immediately auto-pauses on RUNNING");
+        ok(h.clientPaused && !s.isManualPause(), "client remains paused as an automatic pause");
+        same(Arrays.asList("PAUSE", "RESUME", "PAUSE"), h.commands, "strictly serialized wire commands");
+        h.deliver(s, "PAUSED");
+        same(PauseState.Phase.PAUSED, s.phase(), "settles cleanly in PAUSED");
+
+        // A cold or restarting Termux bridge can fail before or after the first handshake.
+        h = new FakePauseHost();
+        s = new PauseState(h, true);
+        s.start();
+        s.onClosed();
+        same(1000L, h.retryDelay, "a failed first probe schedules recovery");
+        h.deliver(s, "ELIGIBLE");
+        ok(!s.isEligible() && h.transportClosed, "a retired connection cannot re-enable Pause");
+        s.retry();
+        same(2, h.transportOpens, "recovery opens a fresh connection");
+        h.deliver(s, "XIFO_SOLO_LEASE_1");
+        ok(!s.isEligible(), "a capability reply alone cannot enable Pause");
+        h.deliver(s, "ELIGIBLE");
+        ok(s.isEligible() && h.renderedEligible, "the recovered connection makes Pause available");
+        s.onActivityBackgrounded();
+        same(Arrays.asList("PAUSE"), h.commands, "auto-pause works after recovering the bridge");
+        h.deliver(s, "PAUSED");
+        s.onClosed();
+        ok(h.transportClosed && !h.clientPaused && !s.isEligible(), "lease loss clears paused and eligible state");
+        same(0L, h.retryDelay, "lease loss in the background defers a retry");
+        s.retry();
+        same(2, h.transportOpens, "a queued retry cannot open a connection in the background");
+        s.onActivityForegrounded();
+        same(1000L, h.retryDelay, "returning lets Termux connect again");
+        s.close();
+        s.retry();
+        same(PauseState.Phase.CLOSED, s.phase(), "closing the game cancels recovery");
+        same(0L, h.retryDelay, "closing cancels the pending retry");
+        same(2, h.transportOpens, "an exited game never reopens the bridge");
+
+        // Older servers and failed launches get a bounded number of attempts per foreground visit.
+        h = new FakePauseHost();
+        s = new PauseState(h, false);
+        s.start();
+        for (long delay : new long[] {1000, 3000, 8000}) {
+            s.onTimeout();
+            same(delay, h.retryDelay, "retry backs off after each failed probe");
+            s.retry();
+        }
+        s.onClosed();
+        same(0L, h.retryDelay, "continuous foreground retries stop after three attempts");
+        s.onActivityBackgrounded();
+        s.onActivityForegrounded();
+        same(1000L, h.retryDelay, "returning to the game renews the retry budget");
+
+        // The button can be used before eligibility polling catches up with login.
+        h = new FakePauseHost();
+        s = new PauseState(h, true);
+        s.start();
+        s.requestManualPause();
+        ok(h.commands.isEmpty() && !h.clientPaused, "tap while probing reports connection without pausing");
+        s.onClosed();
+        s.requestManualPause();
+        same(2, h.transportOpens, "tap while waiting immediately retries the connection");
+        same(0L, h.retryDelay, "a manual retry cancels the scheduled attempt");
+        h.deliver(s, "XIFO_SOLO_LEASE_1");
+        h.deliver(s, "INELIGIBLE");
+        s.requestManualPause();
+        same(Arrays.asList("PAUSE"), h.commands, "manual pause asks the server even after an ineligible hint");
+        h.deliver(s, "REFUSED");
+        ok(!h.clientPaused && !s.blocksInput(), "manual refusal restores gameplay");
+        s.onActivityBackgrounded();
+        h.deliver(s, "REFUSED");
+        s.onActivityBackgrounded();
+        same(Arrays.asList("PAUSE", "PAUSE"), h.commands, "one auto-pause request per background transition");
+        ok(!h.clientPaused && !s.blocksInput(), "automatic refusal restores gameplay");
     }
 
     /* The download's bar on the Game files page: its filled part and the rest. */

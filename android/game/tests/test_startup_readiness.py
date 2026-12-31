@@ -161,6 +161,7 @@ class Watching(unittest.TestCase):
                 "#!/bin/bash\n[ -e " + str(self.root) + "/broken-" + name + " ] && exit 1\n"
                 'while [ $# -gt 0 ]; do [ "$1" = --log ] && log=$2; shift; done\n'
                 "[ -e " + str(self.root) + '/slow ] || echo "The map-server is ready to work" >> "$log"\n'
+                'printf "%s\\n" "${XIFO_PAUSE_CONTROL_SOCKET:-}" >> "$log.sockets"\n'
                 "exec -a " + name + " sleep 60\n")
             (self.root / "srv" / name).chmod(0o755)
         script = xifoserver.phone_setup()
@@ -203,6 +204,13 @@ trap over EXIT
         self.assertEqual(said[0], "again")
         self.assertRegex(said[1], r"^The map server was closed by Android at \d\d:\d\d and was started again\..*Battery")
         self.assertIn("The map server was closed", (self.root / "logs/coop.log").read_text())
+
+    def test_restarted_solo_map_gets_its_own_pause_socket(self):
+        sockets = self.run_it('pause_solo=1; kill -9 "$(pid xi_map-54230)"; sleep 0.2\n'
+                              'watch_programs; sleep 0.3\n'
+                              'cat log/map-server-54230.log.sockets; pid xi_map-54230')
+        self.assertEqual(len(sockets), 3)
+        self.assertEqual(sockets[:2], ["", f"/root/xifo-state/pause-{sockets[2]}.ctl"])
 
     def test_crash_is_left_off_after_three(self):
         said = self.run_it('for i in 1 2 3 4; do kill -SEGV "$(pid xi_map-54230)"; sleep 0.3; watch_programs; sleep 0.3; done\n'

@@ -1,0 +1,876 @@
+diff --git a/src/common/pause_admission.h b/src/common/pause_admission.h
+new file mode 100644
+index 0000000000..716e866676
+--- /dev/null
++++ b/src/common/pause_admission.h
+@@ -0,0 +1,85 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++
++#ifndef _WIN32
++#include <cerrno>
++#include <cstdlib>
++#include <string>
++#include <fcntl.h>
++#include <sys/file.h>
++#include <unistd.h>
++
++// xi_connect holds a shared lock across world admission. xi_map holds
++// the exclusive lock for the pause lease, including checks and checkpoint.
++class PauseAdmission
++{
++public:
++    PauseAdmission() = default;
++    PauseAdmission(const PauseAdmission&) = delete;
++    auto operator=(const PauseAdmission&) -> PauseAdmission& = delete;
++
++    ~PauseAdmission()
++    {
++        release();
++    }
++
++    auto acquire(int mode) -> bool
++    {
++        const char* path = std::getenv("XIFO_PAUSE_ADMISSION_LOCK");
++        if (!path || !*path)
++        {
++            return mode == LOCK_SH;
++        }
++        return lock(path, mode);
++    }
++
++    void markLobbyReady()
++    {
++        if (const char* path = std::getenv("XIFO_PAUSE_ADMISSION_LOCK"); path && *path)
++        {
++            lock(std::string(path) + ".lobby-v1", LOCK_EX);
++        }
++    }
++
++    static auto lobbyReady() -> bool
++    {
++        const char* path = std::getenv("XIFO_PAUSE_ADMISSION_LOCK");
++        if (!path || !*path)
++        {
++            return false;
++        }
++        const std::string marker = std::string(path) + ".lobby-v1";
++        const int fd = ::open(marker.c_str(), O_RDWR | O_CLOEXEC);
++        if (fd < 0)
++        {
++            return false;
++        }
++        const bool ready = ::flock(fd, LOCK_EX | LOCK_NB) < 0 && errno == EWOULDBLOCK;
++        ::close(fd);
++        return ready;
++    }
++
++    void release()
++    {
++        if (fd_ >= 0)
++        {
++            ::close(fd_);
++            fd_ = -1;
++        }
++    }
++
++private:
++    auto lock(const std::string& path, int mode) -> bool
++    {
++        fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
++        if (fd_ < 0 || ::flock(fd_, mode | LOCK_NB) < 0)
++        {
++            release();
++            return false;
++        }
++        return true;
++    }
++
++    int fd_{ -1 };
++};
++#endif
+diff --git a/src/common/scheduler/scheduler.h b/src/common/scheduler/scheduler.h
+index a3876404a6..75dc049973 100644
+--- a/src/common/scheduler/scheduler.h
++++ b/src/common/scheduler/scheduler.h
+@@ -51,6 +51,7 @@
+ #include <type_traits>
+ #include <utility>
+ #include <variant>
++#include <vector>
+ 
+ #ifdef TRACY_ENABLE
+ #include <tracy/Tracy.hpp>
+@@ -263,6 +264,70 @@ public:
+         return closeRequested_.load(std::memory_order_relaxed);
+     }
+ 
++    [[nodiscard]] auto isSimulationPaused() const noexcept -> bool
++    {
++        return simulationPaused_.load(std::memory_order_acquire);
++    }
++
++    [[nodiscard]] auto isSimulationBlocked() const noexcept -> bool
++    {
++        return drainingSimulation_ || isSimulationPaused();
++    }
++
++    // Main-thread only. Park new intervals while existing callbacks drain.
++    void beginSimulationPause()
++    {
++        drainingSimulation_ = true;
++    }
++
++    // Main-thread only. A suspended simulation callback may still have
++    // work to do after an await, so pause admission must wait for its return.
++    [[nodiscard]] auto hasSimulationWorkInFlight() const noexcept -> bool
++    {
++        return inFlightSimulation_ != 0;
++    }
++
++    // Must be called on the mainContext_ thread.
++    void setSimulationPaused(const bool paused)
++    {
++        simulationPaused_.store(paused, std::memory_order_release);
++        drainingSimulation_ = false;
++        if (!paused)
++        {
++            for (auto& weakWaiter : pauseWaiters_)
++            {
++                if (auto waiter = weakWaiter.lock())
++                {
++                    waiter->cancel();
++                }
++            }
++            pauseWaiters_.clear();
++        }
++    }
++
++    // Suspends the calling main-thread coroutine until simulation resumes or shutdown is requested.
++    [[nodiscard]] auto waitWhileSimulationPaused() -> Task<bool>
++    {
++        if (!isSimulationBlocked())
++        {
++            co_return false;
++        }
++
++        while (isSimulationBlocked() && !closeRequested())
++        {
++            auto waiter = std::make_shared<asio::steady_timer>(mainContext_, asio::steady_timer::time_point::max());
++            pauseWaiters_.push_back(waiter);
++            const auto [ec] = co_await waiter->async_wait(asio::as_tuple(detail::recycled(asio::use_awaitable)));
++            std::ignore     = ec;
++            if ((co_await asio::this_coro::cancellation_state).cancelled() != asio::cancellation_type::none)
++            {
++                co_return true;
++            }
++        }
++
++        co_return true;
++    }
++
+     // spawnOnWorkerThread
+     //   Queue work lazily on the worker thread pool. It won't start executing until you co_await
+     //   the returned task. Does not block the caller.
+@@ -338,12 +403,31 @@ public:
+                             co_return;
+                         }
+ 
++                        if (this->isSimulationBlocked())
++                        {
++                            co_await this->waitWhileSimulationPaused();
++                            if ((co_await asio::this_coro::cancellation_state).cancelled() != asio::cancellation_type::none || this->closeRequested())
++                            {
++                                co_return;
++                            }
++
++                            // Re-seed with the original random phase so zone timers stay staggered on resume.
++                            deadline = std::chrono::steady_clock::now() + phase;
++                            continue;
++                        }
++
+                         if constexpr (detail::IsInvocableReturnsVoid<T>)
+                         {
+                             fn();
+                         }
+                         else
+                         {
++                            ++inFlightSimulation_;
++                            struct InFlight
++                            {
++                                std::size_t& count;
++                                ~InFlight() { --count; }
++                            } inFlight{ inFlightSimulation_ };
+                             co_await fn();
+                         }
+ 
+@@ -532,9 +616,13 @@ private:
+     std::thread::id mainThreadId_{ std::this_thread::get_id() };
+ 
+     std::atomic<bool> closeRequested_{ false };
++    std::atomic<bool> simulationPaused_{ false };
++    std::size_t       inFlightSimulation_{ 0 };
++    bool              drainingSimulation_{ false };
+ 
+     asio::io_context                                           mainContext_;
+     asio::executor_work_guard<asio::io_context::executor_type> mainGuard_;
++    std::vector<std::weak_ptr<asio::steady_timer>>             pauseWaiters_;
+ 
+     asio::thread_pool workerPool_;
+ };
+diff --git a/src/common/timer.h b/src/common/timer.h
+index f11f4b0dce..e3a007d4a9 100644
+--- a/src/common/timer.h
++++ b/src/common/timer.h
+@@ -22,6 +22,7 @@
+ 
+ #pragma once
+ 
++#include <atomic>
+ #include <chrono>
+ 
+ #include "cbasetypes.h"
+@@ -38,11 +39,11 @@ using duration   = clock::duration;
+ using time_point = clock::time_point;
+ 
+ inline const time_point start_time = clock::now();
+-inline duration         time_offset{ 0 };
++inline std::atomic<duration::rep> time_offset{ 0 };
+ 
+ inline auto now() -> time_point
+ {
+-    return clock::now() + time_offset;
++    return clock::now() + duration{ time_offset.load(std::memory_order_relaxed) };
+ }
+ 
+ inline auto get_uptime() -> duration
+@@ -67,12 +68,12 @@ inline auto from_utc(const earth_time::time_point& utc_tp = earth_time::now()) -
+ 
+ inline void add_offset(const duration& additional_offset)
+ {
+-    time_offset += additional_offset;
++    time_offset.fetch_add(additional_offset.count(), std::memory_order_relaxed);
+ }
+ 
+ inline void reset_offset()
+ {
+-    time_offset = duration{ 0 };
++    time_offset.store(0, std::memory_order_relaxed);
+ }
+ 
+ // Gets the Earth milliseconds of a duration.
+diff --git a/src/login/data_session.cpp b/src/login/data_session.cpp
+index 91da5b9bd9..2752fc41cb 100644
+--- a/src/login/data_session.cpp
++++ b/src/login/data_session.cpp
+@@ -20,6 +20,7 @@
+ */
+ 
+ #include "data_session.h"
++#include "common/pause_admission.h"
+ 
+ #include "common/database.h"
+ #include "common/ipc.h"
+@@ -309,6 +310,18 @@ void data_session::read_func()
+         break;
+         case 0xA2: // 162 : "Notifying lobby of current selections" pt 2
+         {
++#ifndef _WIN32
++            PauseAdmission admission;
++            if (!admission.acquire(LOCK_SH))
++            {
++                if (auto viewSession = session.view_session.get())
++                {
++                    loginHelpers::generateErrorMessage(viewSession->buffer_.data(), loginErrors::errorCode::WORLD_IS_FULL);
++                    viewSession->do_write(0x24);
++                }
++                return;
++            }
++#endif
+             // Some kind of magic regarding the blowfish keys
+             uint8 key3[20] = {};
+             std::memcpy(key3, buffer_.data() + 1, sizeof(key3));
+diff --git a/src/login/main.cpp b/src/login/main.cpp
+index 7e66f84488..fe88dcb9b2 100644
+--- a/src/login/main.cpp
++++ b/src/login/main.cpp
+@@ -20,6 +20,7 @@
+ */
+ 
+ #include "connect_application.h"
++#include "common/pause_admission.h"
+ 
+ // openssl applink.c prevents issues with debug vs release vs threaded/single threaded .dlls at runtime
+ // apparently not an issue with linux
+@@ -32,6 +33,10 @@ auto main(int argc, char** argv) -> int
+ {
+     const auto connectApp = std::make_unique<ConnectApplication>(argc, argv);
+ 
++#ifndef _WIN32
++    PauseAdmission lobby;
++    lobby.markLobbyReady();
++#endif
+     connectApp->run();
+ 
+     return 0;
+diff --git a/src/map/map_engine.cpp b/src/map/map_engine.cpp
+index a336851faf..f273696863 100644
+--- a/src/map/map_engine.cpp
++++ b/src/map/map_engine.cpp
+@@ -20,6 +20,8 @@
+ */
+ 
+ #include "map_engine.h"
++#include "map_session.h"
++#include "common/pause_admission.h"
+ 
+ #include "map_progress.h"
+
+@@ -78,8 +80,15 @@
+ #include <magic_enum/magic_enum.hpp>
+ 
+ #include <cstdlib>
++#include <filesystem>
+ #include <thread>
+ 
++#ifndef _WIN32
++#include <asio/read_until.hpp>
++#include <asio/write.hpp>
++#include <sys/stat.h>
++#endif
++
+ #ifdef _WIN32
+ #include <io.h>
+ #endif
+@@ -95,6 +104,23 @@ MapEngine::MapEngine(Application& application, MapConfig& config)
+ 
+ MapEngine::~MapEngine()
+ {
++#ifndef _WIN32
++    if (pauseControlAcceptor_)
++    {
++        asio::error_code ec;
++        pauseControlAcceptor_->close(ec);
++        pauseControlAcceptor_.reset();
++    }
++    if (!pauseControlSocketPath_.empty())
++    {
++        std::error_code ec;
++        std::filesystem::remove(pauseControlSocketPath_, ec);
++    }
++#endif
++    if (worldPaused_)
++    {
++        timer::add_offset(pauseStartedSteady_ - timer::clock::now());
++    }
+     networking_->sessions().shutdown();
+     itemutils::FreeItemList();
+     battleutils::FreeWeaponSkillsList();
+@@ -327,6 +353,10 @@ auto MapEngine::init() -> Task<void>
+         scheduler_.postToWorkerThread(sampleProgress());
+     }
+ 
++#ifndef _WIN32
++    startPauseControlServer();
++#endif
++
+     // If this was a "--rebuild-navmeshes" run, we're using xi_map more like a tool. So, bail
+     // out now.
+     if (config_.rebuildNavmeshes)
+@@ -351,7 +381,7 @@ auto MapEngine::init() -> Task<void>
+ // normal work that resumed while the watchdog was flushing the log.
+ auto MapEngine::sampleProgress() -> Task<void>
+ {
+-    map_progress::Sampler sampler{ timer::now(), {} };
++    map_progress::Sampler sampler{ timer::clock::now(), {} };
+     while (!scheduler_.closeRequested())
+     {
+         co_await scheduler_.yieldFor(1s);
+@@ -360,7 +390,12 @@ auto MapEngine::sampleProgress() -> Task<void>
+             co_return;
+         }
+
+-        const auto now       = timer::now();
++        const auto now       = timer::clock::now();
++        if (scheduler_.isSimulationPaused())
++        {
++            sampler = { now, {} };
++            continue;
++        }
+         const auto heartbeat = watchdogLastUpdate_.load();
+         const auto previous  = sampler.previous;
+         if (heartbeat != timer::time_point{} && sampler.due(now, heartbeat))
+@@ -384,7 +419,13 @@ auto MapEngine::watchdogUpdater() -> Task<void>
+         // We do this because if the main thread is blocked severely enough to trigger the watchdog,
+         // your server is degraded - likely beyond repair.
+         map_progress::mark(map_progress::Step::Heartbeat);
+-        watchdogLastUpdate_ = timer::now();
++        watchdogLastUpdate_ = timer::clock::now();
++        if (scheduler_.isSimulationPaused())
++        {
++            co_await scheduler_.waitWhileSimulationPaused();
++            watchdogLastUpdate_ = timer::clock::now();
++            continue;
++        }
+         co_await scheduler_.yieldFor(kMainThreadBacklogThreshold);
+     }
+ }
+@@ -401,13 +442,20 @@ auto MapEngine::watchdogWatcher() -> Task<void>
+ 
+     const auto periodMs = (period > 0) ? std::chrono::milliseconds(period) : 2000ms;
+ 
+-    watchdogLastUpdate_ = timer::now();
++    watchdogLastUpdate_ = timer::clock::now();
+ 
+     // Run "forever"
+     while (!scheduler_.closeRequested())
+     {
++        if (scheduler_.isSimulationPaused())
++        {
++            watchdogLastUpdate_ = timer::clock::now();
++            co_await scheduler_.yieldFor(periodMs);
++            continue;
++        }
++
+         const auto lastUpdate = watchdogLastUpdate_.load();
+-        if ((timer::now() - lastUpdate) >= periodMs)
++        if ((timer::clock::now() - lastUpdate) >= periodMs)
+         {
+             if (debug::isRunningUnderDebugger())
+             {
+@@ -558,3 +606,265 @@ auto MapEngine::config() const -> MapConfig&
+ {
+     return config_;
+ }
++
++auto MapEngine::countOnlineCharacters() const -> std::size_t
++{
++    std::size_t count = 0;
++    zoneutils::ForEachZone(
++        [&](CZone* PZone)
++        {
++            PZone->ForEachChar(
++                [&](CCharEntity* PChar)
++                {
++                    if (PChar->status != xi::Status::Disappear && PChar->status != xi::Status::Shutdown)
++                    {
++                        ++count;
++                    }
++                });
++        });
++    return count;
++}
++
++auto MapEngine::saveCheckpointOnMainThread() -> std::size_t
++{
++    TracyZoneScoped;
++
++    PersistBatch batch;
++    std::size_t  savedCount = 0;
++
++    zoneutils::ForEachZone(
++        [&](CZone* PZone)
++        {
++            PZone->ForEachChar(
++                [&](CCharEntity* PChar)
++                {
++                    if (PChar->status == xi::Status::Disappear || PChar->status == xi::Status::Shutdown)
++                    {
++                        return;
++                    }
++
++                    PChar->setPersist(CharPersist::Position | CharPersist::Effects | CharPersist::Equip | CharPersist::Look);
++                    batch.add(PChar, IsLogout::No);
++
++                    charutils::SaveCharPosition(PChar);
++                    charutils::SavePlayTime(PChar);
++                    charutils::SaveCharStats(PChar);
++                    charutils::SaveCharJob(PChar, PChar->GetMJob());
++                    if (static_cast<uint8>(PChar->GetSJob()) != 0)
++                    {
++                        charutils::SaveCharJob(PChar, PChar->GetSJob());
++                    }
++                    charutils::SaveCharExp(PChar, PChar->GetMJob());
++                    charutils::SaveEminenceData(PChar);
++                    ++savedCount;
++                });
++        });
++
++    batch.write();
++    serverutils::PersistVolatileServerVars();
++
++    lastCheckpointEpochMs_ = std::chrono::duration_cast<std::chrono::milliseconds>(
++                                 std::chrono::system_clock::now().time_since_epoch())
++                                 .count();
++    ShowInfoFmt("Checkpoint saved for {} online character(s)", savedCount);
++    return savedCount;
++}
++
++auto MapEngine::hasSoloSession(const std::string& login) -> bool
++{
++    const auto* session = networking_->sessions().soloPauseSession();
++    if (!session || countOnlineCharacters() != 1)
++    {
++        return false;
++    }
++    const auto row = db::preparedStmt("SELECT id FROM accounts WHERE login = ? LIMIT 1", login);
++    if (!row || !row->next() || row->get<uint32>("id") != session->accountID)
++    {
++        return false;
++    }
++    const auto admitted = db::preparedStmt("SELECT charid, accid FROM accounts_sessions LIMIT 2");
++    return admitted && admitted->rowsCount() == 1 && admitted->next() &&
++           admitted->get<uint32>("accid") == session->accountID &&
++           admitted->get<uint32>("charid") == session->charID;
++}
++
++auto MapEngine::pauseSimulation() -> bool
++{
++    const auto pauseStart = timer::clock::now();
++    if (saveCheckpointOnMainThread() != 1)
++    {
++        return false;
++    }
++
++    pauseStartedSteady_ = pauseStart;
++    worldPaused_ = true;
++    watchdogLastUpdate_ = pauseStartedSteady_;
++    scheduler_.setSimulationPaused(true);
++    return true;
++}
++
++void MapEngine::resumeSimulation()
++{
++    if (worldPaused_)
++    {
++        const auto pausedDelta = timer::clock::now() - pauseStartedSteady_;
++        timer::add_offset(-pausedDelta);
++        watchdogLastUpdate_ = timer::clock::now();
++        worldPaused_ = false;
++        scheduler_.setSimulationPaused(false);
++        networking_->sessions().tapAllSessions();
++        ShowInfoFmt("World simulation resumed (compensated {}ms)",
++                    std::chrono::duration_cast<std::chrono::milliseconds>(pausedDelta).count());
++    }
++}
++
++#ifndef _WIN32
++void MapEngine::startPauseControlServer()
++{
++    const char* ctlPath = std::getenv("XIFO_PAUSE_CONTROL_SOCKET");
++    if (ctlPath == nullptr || *ctlPath == '\0' || config_.lazyZones ||
++        config_.ipp.getIPString() != "127.0.0.1" ||
++        !std::getenv("XIFO_PAUSE_ADMISSION_LOCK"))
++    {
++        return;
++    }
++
++    pauseControlSocketPath_ = ctlPath;
++    std::error_code ec;
++    std::filesystem::remove(pauseControlSocketPath_, ec);
++
++    try
++    {
++        const asio::local::stream_protocol::endpoint endpoint(pauseControlSocketPath_);
++        pauseControlAcceptor_ = std::make_unique<asio::local::stream_protocol::acceptor>(scheduler_.mainContext(), endpoint);
++        ::chmod(pauseControlSocketPath_.c_str(), 0600);
++        scheduler_.postToMainThread(acceptPauseControlLoop());
++        ShowInfoFmt("Pause control socket listening at {}", pauseControlSocketPath_);
++    }
++    catch (const std::exception& e)
++    {
++        ShowWarningFmt("Failed to bind pause control socket '{}': {}", pauseControlSocketPath_, e.what());
++        pauseControlAcceptor_.reset();
++    }
++}
++
++auto MapEngine::acceptPauseControlLoop() -> Task<void>
++{
++    while (pauseControlAcceptor_ && pauseControlAcceptor_->is_open() && !scheduler_.closeRequested())
++    {
++        auto [ec, socket] = co_await pauseControlAcceptor_->async_accept(asio::as_tuple(detail::recycled(asio::use_awaitable)));
++        if (ec)
++        {
++            if (ec == asio::error::operation_aborted || scheduler_.closeRequested())
++            {
++                break;
++            }
++            ShowWarningFmt("Pause control accept error: {}", ec.message());
++            co_await scheduler_.yieldFor(100ms);
++            continue;
++        }
++        scheduler_.postToMainThread(handlePauseControlClient(std::move(socket)));
++    }
++}
++
++auto MapEngine::handlePauseControlClient(asio::local::stream_protocol::socket socket) -> Task<void>
++{
++    // Only this coroutine can release the pause it acquired. The control
++    // connection is the lease; EOF also covers app death and bridge failure.
++    PauseAdmission admission;
++    bool ownsPause = false;
++    bool draining = false;
++    std::string buffer;
++    try
++    {
++        while (!scheduler_.closeRequested())
++        {
++            const auto [readEc, bytes] = co_await asio::async_read_until(
++                socket, asio::dynamic_buffer(buffer, 128), '\n',
++                asio::as_tuple(detail::recycled(asio::use_awaitable)));
++            if (readEc)
++            {
++                break;
++            }
++
++            const auto command = buffer.substr(0, bytes - 1);
++            buffer.erase(0, bytes);
++            std::string_view reply = "REFUSED\n";
++            if (command == "CAPABILITIES" && PauseAdmission::lobbyReady())
++            {
++                reply = "XIFO_SOLO_LEASE_1\n";
++            }
++            else if (command.starts_with("STATUS "))
++            {
++                reply = "INELIGIBLE\n";
++                if (!scheduler_.isSimulationBlocked() && PauseAdmission::lobbyReady() && hasSoloSession(command.substr(7)))
++                {
++                    reply = "ELIGIBLE\n";
++                }
++            }
++            else if (command.starts_with("PAUSE ") && !ownsPause &&
++                     PauseAdmission::lobbyReady() && admission.acquire(LOCK_EX))
++            {
++                const auto login = command.substr(6);
++                if (!scheduler_.isSimulationBlocked() && hasSoloSession(login))
++                {
++                    // Hold lobby and UDP admission closed across every yield.
++                    draining = true;
++                    scheduler_.beginSimulationPause();
++                    const auto deadline = timer::clock::now() + 2s;
++                    while (scheduler_.hasSimulationWorkInFlight() && !scheduler_.closeRequested() &&
++                           timer::clock::now() < deadline)
++                    {
++                        co_await scheduler_.yieldFor(5ms);
++                    }
++                    if (!scheduler_.closeRequested() && !scheduler_.hasSimulationWorkInFlight() && hasSoloSession(login))
++                    {
++                        ownsPause = pauseSimulation();
++                    }
++                    if (!ownsPause)
++                    {
++                        scheduler_.setSimulationPaused(false);
++                    }
++                    draining = false;
++                }
++                if (ownsPause)
++                {
++                    ShowInfo("World simulation paused");
++                    reply = "PAUSED\n";
++                }
++                else
++                {
++                    admission.release();
++                }
++            }
++            else if (command == "RESUME" && ownsPause)
++            {
++                resumeSimulation();
++                ownsPause = false;
++                admission.release();
++                reply = "RUNNING\n";
++            }
++
++            const auto [writeEc, written] = co_await asio::async_write(
++                socket, asio::buffer(reply.data(), reply.size()),
++                asio::as_tuple(detail::recycled(asio::use_awaitable)));
++            if (writeEc)
++            {
++                break;
++            }
++        }
++    }
++    catch (const std::exception& error)
++    {
++        ShowWarningFmt("Pause control failed: {}", error.what());
++    }
++    if (ownsPause)
++    {
++        resumeSimulation();
++    }
++    else if (draining)
++    {
++        scheduler_.setSimulationPaused(false);
++    }
++}
++#endif
+diff --git a/src/map/map_engine.h b/src/map/map_engine.h
+index 9bee0ab4b8..e563f14deb 100644
+--- a/src/map/map_engine.h
++++ b/src/map/map_engine.h
+@@ -26,6 +26,14 @@
+ #include <common/macros.h>
+ #include <common/timer.h>
+ 
++#ifndef _WIN32
++#include <asio/local/stream_protocol.hpp>
++#endif
++
++#include <atomic>
++#include <cstdint>
++#include <string>
++
+ #include "map_config.h"
+ #include "zone.h"
+ 
+@@ -72,6 +80,16 @@ public:
+ 
+     auto persistSweep() -> Task<void>;
+ 
++    //
++    // Cooperative Offline Pause & Checkpoint
++    //
++
++    auto saveCheckpointOnMainThread() -> std::size_t;
++    auto hasSoloSession(const std::string& login) -> bool;
++    auto pauseSimulation() -> bool;
++    void resumeSimulation();
++    auto countOnlineCharacters() const -> std::size_t;
++
+     //
+     // Commands callbacks
+     //
+@@ -110,4 +128,16 @@ private:
+     std::unique_ptr<IPCClient>     ipcClient_;
+     std::atomic<timer::time_point> watchdogLastUpdate_;
+     MapConfig&                     config_;
++
++    bool              worldPaused_{ false };
++    timer::time_point pauseStartedSteady_{};
++    std::int64_t      lastCheckpointEpochMs_{ 0 };
++
++#ifndef _WIN32
++    std::string                                        pauseControlSocketPath_;
++    std::unique_ptr<asio::local::stream_protocol::acceptor> pauseControlAcceptor_;
++    void                                               startPauseControlServer();
++    auto                                               acceptPauseControlLoop() -> Task<void>;
++    auto                                               handlePauseControlClient(asio::local::stream_protocol::socket socket) -> Task<void>;
++#endif
+ };
+diff --git a/src/map/map_networking.cpp b/src/map/map_networking.cpp
+index 98a9904762..dd338c4868 100644
+--- a/src/map/map_networking.cpp
++++ b/src/map/map_networking.cpp
+@@ -135,6 +135,12 @@ void MapNetworking::handle_incoming_packet(ByteSpan buffer, const IPP& ipp)
+ {
+     TracyZoneScoped;
+ 
++    // This is the main-thread ingress, before login, rebinding, and packet dispatch.
++    if (scheduler_.isSimulationBlocked())
++    {
++        return;
++    }
++
+     // find player session. May be null if there is a pending session for that char id
+     MapSession* PSession = mapSessions_.getSessionByIPP(ipp);
+ 
+diff --git a/src/map/map_session_container.cpp b/src/map/map_session_container.cpp
+index 41ae0f304c..860fa85bee 100644
+--- a/src/map/map_session_container.cpp
++++ b/src/map/map_session_container.cpp
+@@ -58,6 +58,11 @@ auto MapSessionContainer::createPendingSession(uint32 charId) -> MapSession*
+ {
+     TracyZoneScoped;
+ 
++    if (scheduler_.isSimulationBlocked())
++    {
++        return nullptr;
++    }
++
+     ShowDebugFmt("Creating pending session for character id {}", charId);
+ 
+     const auto rset = db::preparedStmt("SELECT charid FROM accounts_sessions WHERE charid = ? LIMIT 1", charId);
+@@ -356,6 +361,54 @@ void MapSessionContainer::cleanupSessions(IPP mapIPP)
+         });
+ }
+ 
++void MapSessionContainer::tapAllSessions()
++{
++    TracyZoneScoped;
++
++    for (auto& [_, session] : sessions_)
++    {
++        if (session->forceLinkDead)
++        {
++            continue;
++        }
++        session->tapLastUpdate();
++        if (auto* PChar = session->PChar.get(); PChar != nullptr && PChar->isLinkDead)
++        {
++            db::preparedStmt("UPDATE char_flags SET disconnecting = 0 WHERE charid = ?", session->charID);
++            PChar->isLinkDead = false;
++            PChar->updatemask |= UPDATE_HP;
++        }
++    }
++
++    for (auto& [_, session] : pending_sessions_)
++    {
++        session->tapLastUpdate();
++    }
++}
++
++auto MapSessionContainer::soloPauseSession() const -> const MapSession*
++{
++    if (sessions_.size() != 1)
++    {
++        return nullptr;
++    }
++    const auto& session = *sessions_.begin()->second;
++    for (const auto& [charId, pending] : pending_sessions_)
++    {
++        if (charId != session.charID)
++        {
++            return nullptr;
++        }
++    }
++    if (!session.PChar || !session.hasSentGameOk || session.shuttingDown ||
++        session.forceLinkDead || session.PChar->isLinkDead ||
++        session.client_ipp.getIPString() != "127.0.0.1")
++    {
++        return nullptr;
++    }
++    return &session;
++}
++
+ void MapSessionContainer::shutdown()
+ {
+     TracyZoneScoped;
+diff --git a/src/map/map_session_container.h b/src/map/map_session_container.h
+index 430a0898e5..a7532910bf 100644
+--- a/src/map/map_session_container.h
++++ b/src/map/map_session_container.h
+@@ -49,6 +49,8 @@ public:
+     auto getSessionsByIP(uint32 ip) -> std::vector<MapSession*>;
+ 
+     void cleanupSessions(IPP mapIPP);
++    void tapAllSessions();
++    auto soloPauseSession() const -> const MapSession*;
+     void shutdown();
+ 
+     void destroySession(IPP ipp);
+diff --git a/src/map/zone.cpp b/src/map/zone.cpp
+index c5010849f8..4a672a9924 100644
+--- a/src/map/zone.cpp
++++ b/src/map/zone.cpp
+@@ -799,6 +799,11 @@ auto CZone::followWeather(const xi::weather::WeatherSchedule& schedule) -> Task<
+     while (!scheduler_.closeRequested())
+     {
+         co_await scheduler_.yieldFor(schedule.untilNext(earth_time::now()));
++        co_await scheduler_.waitWhileSimulationPaused();
++        if (scheduler_.closeRequested())
++        {
++            co_return;
++        }
+
+         const auto& change = schedule.at(xi::weather::cycleMinute(earth_time::now()));
+         if (change != weather_.latest())

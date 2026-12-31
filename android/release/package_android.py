@@ -47,8 +47,11 @@ WORLD_PICTURES = ("drawable-nodpi/bg_dark_fantasy.png", "drawable-nodpi/bg_fruti
                   "drawable-xxxhdpi/ic_stat_xifo.png")
 WORLD_CLASSES = ("com.xifo.servercontrol.MainActivity", "com.xifo.servercontrol.PlayHere",
                  "com.xifo.servercontrol.UpdateJob", "com.xifo.servercontrol.UpdateReceiver",
-                 "com.xifo.servercontrol.ApkProvider", "com.xiforever.game.LocalWorld")
+                 "com.xifo.servercontrol.ApkProvider", "com.xifo.servercontrol.PauseTermux", "com.xiforever.game.LocalWorld")
 WORLD_PAGES = "com.xifo.servercontrol.MainActivity"
+GAMEPLAY_SERVICE = "com.xiforever.game.ClientForegroundService"
+GAMEPLAY_CLASSES = ("com.xiforever.game.GameSession", "com.xiforever.game.OfflinePause",
+                    "com.xiforever.game.PauseChannel", "com.xiforever.game.PauseState", GAMEPLAY_SERVICE)
 
 
 def require(condition, message):
@@ -122,12 +125,15 @@ def check_world(apk, names):
         # (the packager names a folder for the oldest Android that reads it: drawable-nodpi-v4)
         found = [n for n in names if re.fullmatch(rf"res/{re.escape(folder)}(-v[0-9]+)?/{re.escape(name)}", n)]
         require(len(found) == 1 and apk.getinfo(found[0]).file_size > 0, f"The APK has no res/{picture}")
+
+def check_components(apk, names):
     code = b"".join(apk.read(n) for n in sorted(names) if re.fullmatch(r"classes[0-9]*\.dex", n))
-    for name in WORLD_CLASSES:
+    for name in WORLD_CLASSES + GAMEPLAY_CLASSES:
         require(b"L" + name.replace(".", "/").encode() + b";" in code, f"The APK has no class {name}")
     manifest = apk.read("AndroidManifest.xml")           # compiled: its words are there as UTF-16 or UTF-8
-    require(WORLD_PAGES.encode("utf-16-le") in manifest or WORLD_PAGES.encode() in manifest,
-            "The APK's manifest does not name the pages of My world on this phone")
+    for name in (WORLD_PAGES, GAMEPLAY_SERVICE):
+        require(name.encode("utf-16-le") in manifest or name.encode() in manifest,
+                f"The APK's manifest does not name {name}")
 
 
 def check_apk(path, build, library_sha256=None):
@@ -146,6 +152,7 @@ def check_apk(path, build, library_sha256=None):
             require(apk.getinfo(needed).file_size > 0, f"{needed} is empty")
         check_addons(apk, names)
         check_world(apk, names)
+        check_components(apk, names)
         for built in ("SDL3-", "glslang-"):                # what the build fetched and compiled: its licenses too
             require(any(n.startswith("assets/licenses/" + built) and apk.getinfo(n).file_size > 0 for n in names),
                     f"The APK has no license for {built[:-1]}")

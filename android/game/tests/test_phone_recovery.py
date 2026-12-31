@@ -12,6 +12,7 @@ import xifoserver  # noqa: E402
 class Recovery(unittest.TestCase):
     def probe(self, actions):
         watch = xifoserver.WATCH.replace('/root/xifo-state/run', 'run')
+        watch = watch.replace('/root/xifo-state/pause-', 'run/pause-')
         watch = watch.replace('/root/.xifo-update-unfinished', 'unfinished')
         shell = "set -uo pipefail\n" + watch + r"""
 XIFO_SRV=$PWD
@@ -62,6 +63,17 @@ ready
 echo 5 > "$since"
 ready
 """), ["waiting", "waiting", "ready"])
+
+    def test_current_pause_socket_signals_readiness_without_log_offset(self):
+        self.assertEqual(self.probe("""
+rm "$start"
+echo 1234 > run/xi_map-54230.pid
+python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind("run/pause-1234.ctl")'
+touch -d '+1 second' "$since"
+ready
+touch -d '-1 second' "$since"
+ready
+"""), ["waiting", "ready"])
 
     def test_surviving_services_do_not_get_a_second_world(self):
         script = xifoserver.phone_setup()

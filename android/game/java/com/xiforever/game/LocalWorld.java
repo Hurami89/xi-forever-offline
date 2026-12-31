@@ -15,6 +15,19 @@ import android.content.Intent;
 public final class LocalWorld {
     /* XIFO Server's pages (android/game/xifoserver.py: PAGES). Named, not referred to: the Hub page stands alone. */
     static final String PAGES = "com.xifo.servercontrol.MainActivity";
+    static final String PAUSE_LOGIN = "com.xiforever.game.PAUSE_LOGIN";
+    static final String AUTO_PAUSE = "com.xiforever.game.AUTO_PAUSE";
+
+    static String pauseLogin(GameSession.World world, String host, String login) {
+        return world == GameSession.World.PHONE && "127.0.0.1".equals(host)
+                && login != null && login.matches("[A-Za-z0-9]{3,16}") ? login : null;
+    }
+
+    static boolean autoPause(GameSession launch, String pauseLogin, boolean configured) {
+        return launch != null && launch.world == GameSession.World.PHONE
+                && !launch.background && pauseLogin != null && configured;
+    }
+
     private static final long FRESH = 60000L * 1000000L;   // a minute, in nanoseconds
 
     static final class SignIn {

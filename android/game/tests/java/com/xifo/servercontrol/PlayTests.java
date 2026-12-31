@@ -1,6 +1,7 @@
 package com.xifo.servercontrol;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.view.View;
@@ -12,6 +13,7 @@ import android.widget.TextView;
 
 import com.xiforever.game.Handed;
 import com.xiforever.game.HubActivity;
+import com.rubymatrix.xionanything.GameActivity;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -140,6 +142,20 @@ public final class PlayTests {
     private static void nothingHanded(int startedBefore) {
         ok(Handed.take() == null, "no sign-in was handed over");
         same(startedBefore, page.started.size(), "and the Hub page was not asked for");
+    }
+
+    private static void playingKeepsThePassword() throws Exception {
+        fresh();
+        kept().put(PlayHere.ACCOUNT, "player");
+        kept().put(PlayHere.READY, "player");
+        Handed.startPhoneGame(page);
+        try {
+            button.performClick();
+            same(0, page.sent.size(), "PLAY sends no password change while a game is alive");
+            same(GameActivity.class, page.started.get(0).target, "PLAY returns to the current game");
+        } finally {
+            ActivityManager.running.clear();
+        }
     }
 
     private static String lastToast() {
@@ -325,6 +341,14 @@ public final class PlayTests {
             ok(!button.isEnabled(), "not while the world is " + state);
         }
         page.state = "running";
+        page.loading = true;
+        play.update();
+        ok(!button.isEnabled(), "a live map process cannot be played while its areas load");
+        ok(note.getText().toString().contains("loading its zones"), "the status explains the wait");
+        button.performClick();
+        same("The map server is still loading the world's areas.", lastToast(), "an early tap explains the wait");
+        same(0, page.sent.size(), "the account is untouched before the map is ready");
+        page.loading = false;
         page.serverBusy = true;
         play.update();
         ok(!button.isEnabled(), "not while the world is being started or stopped");
@@ -541,7 +565,10 @@ public final class PlayTests {
 
     public static void main(String[] args) throws Exception {
         Activity.main = Thread.currentThread();
+        Activity.filesRoot = new File(args[2], "servercontrol");
+        ok(Activity.filesRoot.mkdir(), "a disposable phone for the server pages");
         theStandInIsThePagesOwn(new File(args[0]), new File(args[1]));
+        playingKeepsThePassword();
         aNewPlayer();
         anAccountThatWasThereBefore();
         aNameSomeoneElseHolds();

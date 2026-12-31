@@ -99,6 +99,17 @@ echo 'ready to work' >> log/map-server-54230.log
 ready
 """), ['waiting', 'ready'])
 
+    def test_all_maps_must_finish_their_current_start(self):
+        self.assertEqual(self.probe("""
+rm run/xi_map-54231.ready
+echo 0 > run/xi_map-54231.from
+ready
+echo 'ready to work' > log/map-server-54230.log
+ready
+echo 'ready to work' > log/map-server-54231.log
+ready
+"""), ['waiting', 'waiting', 'ready'])
+
     def test_old_supervisor_does_not_restart_new_session(self):
         self.assertEqual(self.probe("""
 echo second > run/owner
