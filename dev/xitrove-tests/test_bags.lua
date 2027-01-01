@@ -77,20 +77,20 @@ do
     check(P.decode('bags', lines('bags|0|0')).ok == true, 'no mates')
     check(P.decode('bags', lines('bag|1|Altair|3|150', 'bags|2|1')) == nil, 'a count that does not match is not an answer')
     check(P.decode('bags', lines('bag|4|Vega|0|150', 'bag|1|Altair|3|150', 'bags|2|1')) == nil, 'slots that do not rise are not an answer')
-    -- (0.5.4, 18 squad slots) 1-18 a mate's bag, 101-118 the squad bag beside an enlisted mate; 19-100 and 119+ are not bags
-    check(P.decode('bags', lines('bag|19|Vega|0|150', 'bags|1|1')) == nil, 'slot 19 is not an answer')
+    -- (36 squad slots) 1-36 a mate's bag, 101-136 the squad bag beside an enlisted mate; 37-100 and 137+ are not bags
+    check(P.decode('bags', lines('bag|37|Vega|0|150', 'bags|1|1')) == nil, 'slot 37 is not an answer')
     check(P.decode('bags', lines('bag|100|Vega|0|150', 'bags|1|1')) == nil, 'slot 100 is not an answer')
-    check(P.decode('bags', lines('bag|119|Vega|0|150', 'bags|1|1')) == nil, 'slot 119 is not an answer')
-    local ov = P.decode('bags', lines('bag|2|Vega|5|560', 'bag|12|Rigel|0|150', 'bag|18|Deneb|1|150', 'bag|102|Vega|3|150', 'bags|4|1'))
+    check(P.decode('bags', lines('bag|137|Vega|0|150', 'bags|1|1')) == nil, 'slot 137 is not an answer')
+    local ov = P.decode('bags', lines('bag|2|Vega|5|560', 'bag|12|Rigel|0|150', 'bag|36|Deneb|1|150', 'bag|102|Vega|3|150', 'bags|4|1'))
     check(ov and ov.ok and #ov.bags == 4 and ov.bags[2].slot == 12 and ov.bags[4].slot == 102 and ov.bags[1].capacity == 560,
-        'mates in slots 12 and 18, and the squad bag beside an enlisted mate in slot 2 (102)')
+        'mates in slots 12 and 36, and the squad bag beside an enlisted mate in slot 2 (102)')
     local many = { }
-    for s = 1, 18 do many[#many + 1] = string.format('bag|%d|M%d|0|150', s, s) end
-    for s = 1, 18 do many[#many + 1] = string.format('bag|%d|M%d|1|150', 100 + s, s) end
-    many[#many + 1] = 'bags|36|1'
+    for s = 1, 36 do many[#many + 1] = string.format('bag|%d|M%d|0|150', s, s) end
+    for s = 1, 36 do many[#many + 1] = string.format('bag|%d|M%d|1|150', 100 + s, s) end
+    many[#many + 1] = 'bags|72|1'
     local all = P.decode('bags', lines((table.unpack or unpack)(many)))
-    check(all and #all.bags == 36, 'eighteen mates, each with a squad bag beside it: 36 bags')
-    check(P.isBag(0) and not P.isBag(0, false) and P.isBag(18) and not P.isBag(19) and P.isBag(101) and P.isBag(118) and not P.isBag(100), 'P.isBag')
+    check(all and #all.bags == 72 and #many <= P.MAX_LINES, 'thirty-six mates, each with a squad bag beside it: 72 bags')
+    check(P.isBag(0) and not P.isBag(0, false) and P.isBag(36) and not P.isBag(37) and P.isBag(101) and P.isBag(136) and not P.isBag(100), 'P.isBag')
     check(select(1, P.slotOf(112)) == 12 and select(2, P.slotOf(112)) == true and select(2, P.slotOf(12)) == false, 'P.slotOf')
     local bi = P.decode('binfo', lines('binfo|115|Vega|7|150|44|1'))
     check(bi and bi.slot == 115, 'binfo of a squad bag beside a mate in slot 15')
@@ -525,8 +525,8 @@ do
     check(h.client.set_bag(0) == true, 'back')
     h.settle()
     check(S.bag == 0 and ids(S.cat.rows) == '1:4096x12 2:4098x5', 'the trove again: ' .. ids(S.cat.rows))
-    -- (0.5.4) 1-18 and 101-118 are places; 19-100, 119 and -1 are not
-    check(h.client.set_bag(19) == false and h.client.set_bag(100) == false and h.client.set_bag(119) == false
+    -- (0.5.4) 1-36 and 101-136 are places; 37-100, 137 and -1 are not
+    check(h.client.set_bag(37) == false and h.client.set_bag(100) == false and h.client.set_bag(137) == false
         and h.client.set_bag(-1) == false and S.bag == 0, 'a slot that cannot be')
 end
 
@@ -669,7 +669,7 @@ do
     check(h.sent('bput') == 0 and h.sent('put') == 0, 'no transfer line')
 
     -- a note with a bag that cannot be is not acted on
-    local bad = { ['Tester:' .. sv.scope] = { v = 2, char = 'Tester', scope = sv.scope, reqid = 'x2-bbbb-1', op = 'put', bag = 20, itemId = 4148, qty = 4, slot = 2,
+    local bad = { ['Tester:' .. sv.scope] = { v = 2, char = 'Tester', scope = sv.scope, reqid = 'x2-bbbb-1', op = 'put', bag = 40, itemId = 4148, qty = 4, slot = 2,
                                               row = 0, args = { 'x2-bbbb-1', 2, 4148, 4, FP }, state = 'sent', created = 1 } }
     local h2 = harness(sv, { files = bad })
     h2.settle()

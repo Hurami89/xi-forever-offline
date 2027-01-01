@@ -92,10 +92,10 @@ local function base36(n)
 end
 C.base36 = base36
 
--- (0.5.4) a place the window can show: 0 the trove, 1-18 a mate's bag, 101-118 the squad bag beside an enlisted mate
+-- (0.5.4) a place the window can show: 0 the trove, 1-36 a mate's bag, 101-136 the squad bag beside an enlisted mate
 -- (the same numbers as protocol.lua P.isBag; kept here too, as a record is checked before the protocol is known)
 function C.isPlace(n)
-    return n == 0 or (n >= 1 and n <= 18) or (n >= 101 and n <= 118) or n == 200 -- (200: the craft storage, 0.7.0)
+    return n == 0 or (n >= 1 and n <= 36) or (n >= 101 and n <= 136) or n == 200 -- (200: the craft storage, 0.7.0)
 end
 
 -- (0.6.2) several stacks in one request (protocol.lua "several stacks"): at most this many, and what each stack of

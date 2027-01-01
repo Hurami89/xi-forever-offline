@@ -67,7 +67,7 @@ do
     check(P.parse('XT1|abcd1|end|x') == false, 'bad count')
     check(P.parse('XT1|abcd1|end|1|2') == false, 'end with extra fields')
     check(P.parse('XT1|abcd1|0|info') == false, 'line 0')
-    check(P.parse('XT1|abcd1|65|info') == false, 'line above the limit')
+    check(P.parse('XT1|abcd1|81|info') == false, 'line above the limit')
     check(P.parse('XT1|abcd1|1|INFO|x') == false, 'bad kind')
     check(P.parse('XT1|abcd1|1|info|a\tb') == false, 'control character')
     check(P.parse('XT1|abcd1|1|info|' .. string.rep('a', 200)) == false, 'oversize line')

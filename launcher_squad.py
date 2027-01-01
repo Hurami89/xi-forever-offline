@@ -56,7 +56,7 @@ def _read_optional_jobs():
 
 
 _read_optional_jobs()
-MAX_SLOTS = 18  # squad mates a character can keep (2026-12-11, Squadmates V2: 18, room for every recruit; 2026-11-29: 9, was 7; 2026-11-26: 7, was 6); the same number as MAX_SLOTS in the server's squad.lua
+MAX_SLOTS = 36  # squad mates a character can keep (2027-01-01: 36; 2026-12-11, Squadmates V2: 18, room for every recruit; 2026-11-29: 9, was 7; 2026-11-26: 7, was 6); the same number as MAX_SLOTS in the server's squad.lua
 MAX_LEVEL = 75
 
 # Bot players are real characters too, on accounts reserved from this id up
