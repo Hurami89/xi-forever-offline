@@ -24,7 +24,7 @@ P.SCOPED    = { put = true, take = true, stat = true, void = true, rows = true, 
                 brows = true, bput = true, btake = true, bmove = true,
                 cputm = true, ctakem = true, cfill = true, -- (0.7.0) the craft storage
                 have = true, synth = true } -- (0.8.0) the recipes
--- Squad bags: the same four requests, asked about the bag of the squad mate in a slot (1-18) instead of the trove.
+-- Squad bags: the same four requests, asked about the bag of the squad mate in a slot (1-36) instead of the trove.
 -- The client keeps asking "rows", "item", "put" and "take"; P.wire names the request that goes out.
 P.BAG_OPS   = { rows = 'brows', item = 'bitem', put = 'bput', take = 'btake' }
 P.BAG_BACK  = { bput = 'put', btake = 'take', bmove = 'move' } -- how the answers name them, in the client's words
@@ -33,13 +33,13 @@ P.BAG_BACK  = { bput = 'put', btake = 'take', bmove = 'move' } -- how the answer
 -- stacks at a time have names of their own. The server's half: "Craft storage" in its xitrove.lua.
 P.CRAFT     = 200
 P.CRAFT_OPS = { putm = 'cputm', takem = 'ctakem', fill = 'cfill' }
--- (0.5.4, 18 squad slots) 1-18 a mate's bag (an enlisted mate's: its recruit's own bags), 101-118 the squad bag beside
+-- (36 squad slots, 18 until 2027-01-01) 1-36 a mate's bag (an enlisted mate's: its recruit's own bags), 101-136 the squad bag beside
 -- it (0.5.3: 1-9 and 11-19; slots 10-18 are mates now)
-P.MAX_SLOT  = 18
+P.MAX_SLOT  = 36
 P.OVERFLOW  = 100 -- 100 + n: the squad bag of the enlisted mate in slot n (what did not fit in its own bags)
 P.MAX_BAG   = P.OVERFLOW + P.MAX_SLOT
 
--- a bag number: 1-18 or 101-118 (0, the trove, too when withTrove). The craft storage is no bag: P.isPlace.
+-- a bag number: 1-36 or 101-136 (0, the trove, too when withTrove). The craft storage is no bag: P.isPlace.
 function P.isBag(n, withTrove)
     n = tonumber(n)
     return n ~= nil and ((withTrove ~= false and n == 0) or (n >= 1 and n <= P.MAX_SLOT) or (n > P.OVERFLOW and n <= P.MAX_BAG))
@@ -67,7 +67,7 @@ end
 P.MAX_BULK  = 200  -- stored stacks in one "rows" answer (the server gives at most that many)
 P.COMMAND   = '!trove'
 P.MAX_LINE  = 120  -- bytes of a request after "!trove " (the server refuses more)
-P.MAX_LINES = 64   -- lines of one answer the addon accepts (the server sends at most 22)
+P.MAX_LINES = 80   -- lines of one answer the addon accepts (the most: 73, the bags of 36 mates with a squad bag beside each)
 
 -- "\30\81[22:41:16]\30\1 text" (colour codes, a timestamp addon's "[hh:mm:ss]") -> the bare text
 function P.plain(message)
