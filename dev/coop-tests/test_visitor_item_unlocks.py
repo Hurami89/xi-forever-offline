@@ -33,10 +33,17 @@ class VisitorItems(unittest.TestCase):
             CREATE TABLE squad_job(squad_id INTEGER, job INTEGER, level INTEGER);
             CREATE TABLE squad_equip(squad_id INTEGER, job INTEGER, slot INTEGER, itemid INTEGER);
             CREATE TABLE squad_unlock(charid INTEGER, itemid INTEGER, PRIMARY KEY(charid, itemid));
-            CREATE TABLE coop_away(charid INTEGER, accid INTEGER, nonce TEXT, state TEXT, generation INTEGER,
+            CREATE TABLE coop_away(charid INTEGER PRIMARY KEY, accid INTEGER, nonce TEXT, state TEXT, generation INTEGER,
                                    squad INTEGER, updated TEXT);
             INSERT INTO chars VALUES (1, 77, 'Testhero', 0), (2, 88, 'Testguest', 0);
             INSERT INTO coop_away VALUES(1, 10, 'trip', 'away', 1, 1, '');
+            CREATE TABLE accounts(id INTEGER PRIMARY KEY, login TEXT);
+            INSERT INTO accounts VALUES(10, 'homeuser'), (77, 'coopaway');
+            CREATE TABLE coop_guest(charid INTEGER, accid INTEGER, state TEXT);
+            CREATE TABLE coop_receipts(charid INTEGER, nonce TEXT, generation INTEGER, accid INTEGER,
+                                       login TEXT, host TEXT, PRIMARY KEY(charid,nonce));
+            ALTER TABLE coop_away ADD host TEXT DEFAULT '{}';
+            ALTER TABLE coop_away ADD since TEXT DEFAULT 'now';
             INSERT INTO squad_mate VALUES (11, 1, 1, 'Ally', 1);
             INSERT INTO squad_job VALUES (11, 1, 20);
             INSERT INTO squad_equip VALUES (11, 1, 0, 16535);

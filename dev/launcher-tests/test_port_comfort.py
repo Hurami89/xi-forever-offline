@@ -3,6 +3,8 @@ is on, and an installed FFXIPort (the separate download until v0.5.8) taken over
 Run:  python dev/launcher-tests/test_port_comfort.py"""
 import json
 import os
+import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -79,6 +81,95 @@ class PortComfort(unittest.TestCase):
     def test_on_without_the_addon_adds_no_line(self):
         self.play(True)
         self.assertNotIn("/addon load Port", self.lines())
+        self.assertTrue(any("Port.lua" in msg for msg in self.said))
+
+    def test_plugin_directive_becomes_one_addon_load(self):
+        self.ship()
+        self.script("  /LoAd PoRt\n/load addons\n/addon load Port\n/echo done\n")
+        self.assertTrue(self.play(True))
+        self.assertTrue(self.play(True))
+        self.assertEqual(self.lines(), ["/load addons", "  /addon load Port", "/echo done", ""])
+
+    def test_port_plugin_typo_secondary_script(self):
+        self.ship()
+        self.script("/load FFXIPort\n/echo /load port\n# /load port\n/load Portal\n", "dualbox.txt")
+        self.play(False)
+        self.assertEqual(self.lines("dualbox.txt"), ["/load addons", "/addon load Port",
+                         "/echo /load port", "# /load port", "/load Portal", ""])
+
+    def test_port_plugin_typo_obeys_off_switch(self):
+        self.ship()
+        self.script("/load port\n/echo safe\n")
+        self.assertFalse(self.play(False))
+        self.assertEqual(self.lines(), ["/echo safe", ""])
+
+    def test_real_port_plugin_left_alone(self):
+        self.ship()
+        self.put(os.path.join(self.ash, "plugins", "Port.dll"), "fixture")
+        self.script("/load port\n")
+        self.assertFalse(self.play(False))
+        self.assertEqual(self.lines(), ["/load port", ""])
+
+    def test_existing_load_needs_the_plugin_first(self):
+        self.ship()
+        for late in ("", "/LOAD Addons\n"):
+            with self.subTest(late=late):
+                self.script("# /load addons\n/addon load Port\n" + late + "/echo testing\n")
+                self.assertTrue(self.play(True))
+                self.assertTrue(self.play(True))
+                self.assertEqual([line.lower() for line in self.lines()], [
+                    "# /load addons", "/load addons", "/addon load port", "/echo testing", ""])
+
+    def test_plugin_repair_preserves_script_bom_comments_and_newlines(self):
+        raw = b"\xef\xbb\xbf# /addon load Port\r\n/ADDON LOAD Port\r\n/echo hi\r\n/LOAD Addons"
+        fixed = b"\xef\xbb\xbf# /addon load Port\r\n/LOAD Addons\r\n/ADDON LOAD Port\r\n/echo hi\r\n"
+        self.assertEqual(port._plugin_first(raw), fixed)
+        self.assertEqual(port._plugin_first(fixed), fixed)
+
+    def test_card_login_cleanup_cannot_remove_the_plugin_port_depends_on(self):
+        import launcher_charcards as cards
+        self.ship()
+        path = os.path.join(self.ash, "scripts", "xiforever.txt")
+        for already_on in (True, False):
+            with self.subTest(already_on=already_on):
+                self.script("/addon load Port\n" if already_on else "/echo hello\n")
+                cards.set_autologin(path, 1)
+                self.assertTrue(self.play(True))
+                self.assertIn("/addon load autologin 1", self.lines())
+                # GM opens beside the first window using that same boot script.
+                cards.set_autologin(path, None)
+                lines = self.lines()
+                self.assertEqual(lines.count("/load addons"), 1)
+                self.assertLess(lines.index("/load addons"), lines.index("/addon load Port"))
+                self.assertNotIn("/addon load autologin 1", lines)
+
+    def test_required_files_cover_the_boot_imports(self):
+        required = set(port._REQUIRED)
+        for name in required:
+            with open(os.path.join(KIT, "addons-src", "Port", name), encoding="utf-8") as handle:
+                for module in re.findall(r"""require\(['"](port\.[\w.]+)['"]\)""", handle.read()):
+                    self.assertIn(module.replace(".", "/") + ".lua", required)
+
+    def test_missing_module_is_repaired_when_an_earlier_addon_stopped_the_refresh(self):
+        self.ship()
+        path = os.path.join(self.ash, "addons", "Port", "port", "ui", "mapview.lua")
+        os.remove(path)
+        shutil.copytree(os.path.join(KIT, "addons-src", "Port"), os.path.join(self.kit, "addons-src", "Port"))
+        self.assertTrue(self.play(True))
+        self.assertGreater(os.path.getsize(path), 0)
+        self.assertEqual(self.lines().count("/addon load Port"), 1)
+
+    def test_truncated_module_does_not_replace_the_working_legacy_addon(self):
+        self.old_install()
+        self.ship()
+        path = os.path.join(self.ash, "addons", "Port", "port", "ui", "mapview.lua")
+        self.put(path, "")
+        before = self.lines()
+        self.assertTrue(self.play(False))
+        self.assertEqual(self.lines(), before)
+        self.assertIn("ffxiport", tp.load_state(self.kit))
+        self.assertTrue(os.path.isfile(os.path.join(self.ash, "addons", "FFXIPort", "FFXIPort.lua")))
+        self.assertTrue(any("mapview.lua" in msg for msg in self.said))
 
     def test_an_installed_ffxiport_in_use_is_taken_over_and_stays_on(self):
         self.old_install("/addon load ffxiport")
@@ -106,12 +197,16 @@ class PortComfort(unittest.TestCase):
         self.assertIn("ffxiport", tp.load_state(self.kit))
         self.put(os.path.join(self.ash, "addons", "Port", "Port.lua"), "new")
         self.assertTrue(self.play(False))
+        self.assertEqual(self.lines(), before)
+        self.assertIn("ffxiport", tp.load_state(self.kit))
+        self.ship()
+        self.assertTrue(self.play(False))
         self.assertEqual(self.lines().count("/addon load Port"), 1)
         self.assertNotIn("ffxiport", tp.load_state(self.kit))
 
     def test_takeover_does_not_load_both_copies_or_edit_echoes(self):
         self.old_install("/addon load FFXIPort\n/addon load port\n/addon load FFXIPort")
-        self.put(os.path.join(self.ash, "addons", "Port", "Port.lua"), "new")
+        self.ship()
         self.assertTrue(self.play(False))
         self.assertEqual(self.lines(), ["/load addons", "/addon load servermenu", "/addon load Port", ""])
         self.assertFalse(self.play(False))

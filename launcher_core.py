@@ -1,5 +1,6 @@
 """Logic for the XI: Forever Offline launcher (no GUI code here, so it can be tested on its own)."""
 import json, os, re, shutil, subprocess, sys
+import threading
 from contextlib import contextmanager
 try:                                   # (2026-11-25) certificate checks that skip Windows' stale intermediates
     import launcher_tls
@@ -524,6 +525,10 @@ def explain_start_error(problem):
     return text
 
 
+LOADER_OMITTED = "[... middle of large loader log omitted ...]"
+LOADER_DISCONNECT = re.compile(r"\bFFXI-(?:3001|4001)\b", re.I)
+
+
 def loader_log_since(since, appdata=None):
     """(path, text) of the newest log xiloader wrote at or after `since` (xiloader 3 keeps one per start in
     %APPDATA%\\xiloader\\logs), or ('', '')."""
@@ -544,8 +549,19 @@ def loader_log_since(since, appdata=None):
     if not best:
         return "", ""
     try:
-        with open(best, encoding="utf-8", errors="replace") as handle:
-            return best, handle.read()
+        # A runaway log can be large enough to exhaust the launcher. Keep the
+        # initial handoff banner and the final diagnostics, dropping split lines.
+        with open(best, "rb") as handle:
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(0)
+            if size <= 131072:
+                raw = handle.read(size)
+            else:
+                head = handle.read(65536).rpartition(b"\n")[0]
+                handle.seek(size - 65536)
+                end = handle.read(65536).partition(b"\n")[2]
+                raw = b"\n".join((head, LOADER_OMITTED.encode("ascii"), end))
+            return best, raw.decode("utf-8", "replace").replace("\r\n", "\n")
     except OSError:
         return "", ""
 
@@ -556,6 +572,10 @@ LOADER_TROUBLE = ("fail", "error", "unsupported", "not found", "cannot", "could 
 def game_gave_up(loader_log):
     """True when the loader did its whole job (logged in, profile loaded, no complaint) and the game then closed by
     itself: FINAL FANTASY XI's own start refused something."""
+    # A network disconnect or unknown middle of a long log is not evidence
+    # for changing Sandbox or the player's game-file settings.
+    if LOADER_OMITTED in loader_log or LOADER_DISCONNECT.search(loader_log):
+        return False
     said = [row.strip().lower() for row in loader_log.splitlines() if row.strip()]
     return (any("profile loaded" in row for row in said)
             and not any(mark in row for row in said for mark in LOADER_TROUBLE))
@@ -641,6 +661,11 @@ def why_game_closed(seconds, loader_log, windows=True, ashita_ran=False):
     log of this start ('' when it wrote none). ashita_ran: Ashita wrote a session log in this start, so the loader did run
     and its runtime is there (Dexee, 2026-12-27: players were sent to the Visual C++ download for nothing)."""
     lines = [f"The game closed {int(seconds)} seconds after it started."]
+    disconnect = LOADER_DISCONNECT.search(loader_log)
+    if disconnect:
+        lines.append(f"The loader reported {disconnect[0].upper()}. Check the connection to the world "
+                     "and use SYSTEM > Logs > Bundle logs if this happens again.")
+        return lines
     rows = [row.strip() for row in loader_log.splitlines() if row.strip()]
     said = [re.sub(r"^\[[^\]]*\]\s*", "", row) for row in rows]
     trouble = [row for row in said if any(mark in row.lower() for mark in LOADER_TROUBLE)]
@@ -659,6 +684,8 @@ def why_game_closed(seconds, loader_log, windows=True, ashita_ran=False):
             lines.append("FINAL FANTASY XI could not open its game window. What fixed it for others: CONFIG > Graphics, "
                          "Window: Borderless window instead of Fullscreen, then PLAY again. If that does not help, open "
                          "PlayOnline and use Check Files for FINAL FANTASY XI.")
+    elif LOADER_OMITTED in loader_log:
+        lines.append("The loader log was too large to check in full. No automatic settings were changed.")
     elif any("profile loaded" in row.lower() for row in said):
         lines.append("The loader logged in and handed over to FINAL FANTASY XI, and the game itself closed before its "
                      "window opened. That points at the game files or how they are registered, not at the server. "
@@ -669,23 +696,33 @@ def why_game_closed(seconds, loader_log, windows=True, ashita_ran=False):
 
 
 def map_ready(logs_dir):
-    try:
-        with open(os.path.join(logs_dir, "xi_map.log"), "rb") as f:
-            return "ready to work" in f.read().decode("utf-8", "ignore")
-    except OSError:
-        return False
+    return map_ready_from(logs_dir, 0)[0]
+
+
+# Application::markLoaded writes the first form. Older servers used a space.
+MAP_READY_LINES = (b"map-server is ready to work", b"map server is ready to work")
+
 
 def map_ready_from(logs_dir, offset):
-    """(ready, new offset). Looks only at what the map log gained since 'offset', so a big log is not read again every second."""
+    """Read only new bytes, with bounded memory even for a full recheck of a long session."""
     path = os.path.join(logs_dir, "xi_map.log")
     try:
-        size = os.path.getsize(path)
-        if size < offset:                       # the log was started afresh
-            offset = 0
         with open(path, "rb") as f:
-            f.seek(max(0, offset - 20))         # a little overlap, in case the phrase was split between two reads
-            data = f.read()
-            return b"ready to work" in data, f.tell()
+            size = f.seek(0, os.SEEK_END)
+            if size < offset:                  # the log was started afresh
+                offset = 0
+            overlap = max(map(len, MAP_READY_LINES)) - 1
+            f.seek(max(0, offset - overlap))
+            prefix = b""
+            while f.tell() < size:             # leave later writes for the next poll
+                block = f.read(min(65536, size - f.tell()))
+                if not block:
+                    break
+                data = prefix + block
+                if any(marker in data for marker in MAP_READY_LINES):
+                    return True, size
+                prefix = data[-overlap:]
+            return False, f.tell()
     except OSError:
         return False, offset
 
@@ -698,7 +735,11 @@ def log_size(logs_dir, name):
 def tail(path, lines=12):
     try:
         with open(path, "rb") as f:
-            data = f.read().decode("utf-8", "ignore")
+            # A failed server or Proton run can leave gigabytes of output.
+            # Never load the whole file to display its last few lines.
+            size = f.seek(0, os.SEEK_END)
+            f.seek(max(0, size - 65536))
+            data = f.read(65536).decode("utf-8", "ignore")
         data = re.sub(r"\x1b\[[0-9;]*m", "", data)
         return "\n".join(data.strip().splitlines()[-lines:])
     except OSError:
@@ -1642,7 +1683,10 @@ def population_of(rates):
 
 def needs_ai(rates):
     """True when something in this world talks through the local AI (Ollama)."""
-    chat_ai = rates.get("crowds_chat_ai", True) and (rates.get("crowds", True) or rates.get("bots", True))
+    # Match start_crowd_chat_ai: visible crowds can have chat disabled and bots
+    # can answer independently even in a world with no town crowds.
+    town_chat = rates.get("crowds", True) and rates.get("crowds_chat", True)
+    chat_ai = rates.get("crowds_chat_ai", True) and (town_chat or rates.get("bots", True))
     # (2026-12-11) squad mates on written lines need no model (squad_chat.py --stub)
     squad_ai = rates.get("squad_chat", True) and not rates.get("squad_chat_written", False)
     if int(rates.get("main.QUIET_CHATTER", 0) or 0) == 1:      # (2026-12-11) nobody in the squad talks: no model for it
@@ -1789,13 +1833,15 @@ def write_crowds_config(server_dir, rates):
         f.write("-- Written by the XI: Forever Offline launcher (Rates tab). Do not edit: it is rewritten every launch.\n")
         f.write("return { %s }\n" % ", ".join(
             "%s = %s" % (key, "true" if rates.get(key, True) else "false") for key in EXTRAS_KEYS))
-    with open(os.path.join(module_dir, "squad_config.lua"), "w", encoding="utf-8", newline="\n") as f:
+    # The map reads scroll rules and shared perks while the launcher is running.
+    # A partial Lua file can permanently grant a mate spells it never learned.
+    with _atomic_text(os.path.join(module_dir, "squad_config.lua"), newline="\n") as f:
         f.write("-- Written by the XI: Forever Offline launcher (Rates tab). Do not edit: it is rewritten every launch.\n")
         f.write("return { call_cooldown_min = %d, spell_scrolls = %s, keep_gear = %s, training_dummies = %s, all_gear = %s }\n" % (
             clean_call_cooldown(rates.get("squad_call_cooldown", 5)), "true" if rates.get("spell_scrolls", False) else "false",
             "true" if rates.get("squad_keep_gear", False) else "false", "true" if rates.get("training_dummies", True) else "false",
             "true" if rates.get("squad_all_gear", False) else "false"))
-    with open(os.path.join(module_dir, "perks_config.lua"), "w", encoding="utf-8", newline="\n") as f:
+    with _atomic_text(os.path.join(module_dir, "perks_config.lua"), newline="\n") as f:
         perks = {name: bool(rates.get(key, True)) for key, name in SQUAD_PERK_KEYS.items()}
         f.write("-- Written by the XI: Forever Offline launcher (Rules page). Do not edit: it is rewritten every launch.\n")
         # (2026-12-11, Hurami) notice = true: the perk "Monsters don't notice it" is off whatever the rest says.
@@ -1917,14 +1963,17 @@ def _world_switches(data):
     return out
 
 
-def load_rates(here):
+def load_rates(here, *, strict=False):
+    """Missing files are normal on first run. A writer needs to know about failed reads."""
     rates = dict(RATE_DEFAULTS)
+    has_world = False
     try:
         with open(rates_path(here), "r", encoding="utf-8-sig") as f:
             saved = json.load(f)
         if not isinstance(saved, dict):
-            return rates
+            raise ValueError("Expected an object in rates.json.")
         saved = _world_switches(saved)
+        has_world = not WORLD_SWITCHES["quiet"].keys().isdisjoint(saved)
         try:
             version = int(saved.get("defaults_version", 1) or 1)
         except (TypeError, ValueError, OverflowError):
@@ -2042,25 +2091,62 @@ def load_rates(here):
                     rates[key] = max(lo, min(hi, int(saved[key])))
                 except (TypeError, ValueError):
                     pass
-    except (OSError, ValueError):
+    except FileNotFoundError:
         pass
+    except (OSError, ValueError, TypeError, OverflowError):
+        if strict:
+            raise
+    if not has_world:
+        # Setup also records the original world in config.json. Recover it only
+        # for a missing file or a legacy rates file with no world switches.
+        try:
+            cfg = load_config(os.path.join(here, "config.json"))
+            if isinstance(cfg, dict):
+                rates.update(WORLD_SWITCHES.get(cfg.get("world"), {}))
+        except (OSError, ValueError, TypeError):
+            pass
     return rates
 
 
-def save_rates(here, rates):
-    import tempfile
+_rates_lock = threading.Lock()
+
+
+def save_rates(here, rates, *, merge=False):
+    """Serialize EXIT and PLAY. A late worker change must keep newer choices, including unknown keys."""
+    with _rates_lock:
+        if merge:
+            try:
+                with open(rates_path(here), encoding="utf-8-sig") as handle:
+                    current = json.load(handle)
+                if not isinstance(current, dict):
+                    raise ValueError("Expected an object in rates.json.")
+            except ValueError as error:
+                raise OSError(f"Cannot update {rates_path(here)} ({error})") from error
+            current.update(rates)
+            rates = current
+        _write_rates(here, rates)
+
+
+def _write_rates(here, rates):
     data = dict(rates)
     data["main.SQUAD_BODIES"] = 2
     data.pop("main.SQUAD_MATES_RAISABLE", None)
     # PLAY and EXIT both save here. A partial JSON file would load as defaults on the next start.
-    path = os.path.realpath(rates_path(here))
+    with _atomic_text(rates_path(here)) as temp:
+        json.dump(data, temp, indent=2)
+
+
+@contextmanager
+def _atomic_text(path, newline=None):
+    import tempfile
+    path = os.path.realpath(path)
     if os.path.exists(path) and not os.access(path, os.W_OK):
         raise PermissionError(f"{path} is read-only")
-    temp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=os.path.dirname(path),
+    temp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline=newline, dir=os.path.dirname(path),
                                        prefix=".rates-", suffix=".tmp", delete=False)
     try:
         with temp:
-            json.dump(data, temp, indent=2)
+            yield temp
         if os.path.exists(path):
             shutil.copymode(path, temp.name)
         os.replace(temp.name, path)
@@ -2424,6 +2510,11 @@ def apply_rates(server_dir, rates):
         _skill = 1.0
     wanted["map.lua"].append(("SKILLUP_AMOUNT_MULTIPLIER", max(1, int(_skill // 5)), "int"))
     wanted["map.lua"].append(("FISHING_ENABLE", True, "bool"))
+    # (2026-12-31, Dexee) Era and Era+ sessions (launcher_hardcore.ERA_PROFILE): a death costs experience from level 4, and
+    # 10% of the level instead of 8% up to level 24. Any other world keeps the server's own rule (from level 31).
+    if rates.get("era_exp_loss"):
+        wanted["map.lua"].append(("EXP_LOSS_LEVEL", 4, "int"))
+        wanted["map.lua"].append(("USE_PRE_ABYSSEA_EXP_LOSS_TIERS", True, "bool"))
     # (2026-12-07, UnNamedKiller) RULES > Comforts "Gear scaling under level sync": off = gear above your synced or capped level comes off (as Phoenix)
     wanted["map.lua"].append(("DISABLE_GEAR_SCALING", not rates.get("gear_scaling_sync", False), "bool"))
     # (2026-12-14, Darkroot) RULES > Skills and crafting "Defensive skill-ups on every hit": off = the era (the server's
@@ -2541,20 +2632,9 @@ def apply_rates(server_dir, rates):
             f.write("return { enabled = " + ("true" if rates.get("era_exp", False) else "false") + " }\n")
     except OSError as problem:
         messages.append(f"era_exp_config.lua: could not be written ({problem})")
-    # Ambient crowds (modules/custom/lua/crowds.lua) read their switch and size from this small file
-    try:
-        module_dir = os.path.join(server_dir, "modules", "custom", "lua")
-        os.makedirs(module_dir, exist_ok=True)
-        with open(os.path.join(module_dir, "crowds_config.lua"), "w", encoding="utf-8", newline="\n") as f:
-            f.write("-- Written by the XI: Forever Offline launcher (Rates tab). Do not edit: it is rewritten every launch.\n")
-            f.write("return { enabled = %s, per_zone = %d }\n" % ("true" if rates.get("crowds", True) else "false",
-                                                             clean_crowd_size(rates.get("crowds_per_zone", 15))))
-    except OSError as problem:
-        messages.append(f"crowds_config.lua: could not be written ({problem})")
-    try:
-        write_crowds_config(server_dir, rates)   # the full file, with the chat settings
-    except OSError as problem:
-        messages.append(f"crowds_config.lua (chat): could not be written ({problem})")
+    # These files also set the bots and squad rules. A stale bots_config.lua could start
+    # a living world after the player chose Quiet. Let the launcher report the failing path.
+    write_crowds_config(server_dir, rates)
     # Fast travel from the Home Point crystals: always on, whatever an update did to init.txt
     try:
         messages.extend(ensure_fast_travel(server_dir))

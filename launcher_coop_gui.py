@@ -433,7 +433,10 @@ class CoopTab(tk.Frame):
         self.info = tk.Text(parent, height=6, width=62, bg=PANEL, fg=DIM, relief="flat", font=(_UI_FONT, 9), wrap="word",
                             highlightbackground=BORDER, highlightthickness=1, state="disabled")
         self.info.pack(fill="x", pady=4)
-        tk.Label(parent, text="YOUR CHARACTERS IN OTHER WORLDS", bg=BG, fg=DIM, font=(_UI_FONT, 8, "bold"), anchor="w").pack(fill="x", pady=(6, 0))
+        heading = tk.Frame(parent, bg=BG)
+        heading.pack(fill="x", pady=(6, 0))
+        tk.Button(heading, text="Check returns", command=self.check_returns, bg=PANEL, fg=FG, font=SMALL).pack(side="right")
+        tk.Label(heading, text="YOUR CHARACTERS IN OTHER WORLDS", bg=BG, fg=DIM, font=(_UI_FONT, 8, "bold"), anchor="w").pack(side="left")
         self.away_box = tk.Frame(parent, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
         self.away_box.pack(fill="x", pady=2)
         self.away_pick = tk.StringVar()
@@ -1309,6 +1312,8 @@ class CoopTab(tk.Frame):
             kind = "leaving" if guest["state"] == "left" else ("playing" if guest["online"] else "resting")
             self.badge(line, kind, kind.upper()).pack(side="left", padx=4)
             if guest["state"] == "left":
+                tk.Button(line, text="Save copy", command=lambda key=guest["guest_id"]: self.save_return_copy(key),
+                          bg=PANEL2, fg=FG, relief="flat", font=SMALL).pack(side="left", padx=4)
                 tk.Button(line, text="Return help", command=lambda key=guest["guest_id"]: self.return_help(key),
                           bg=PANEL2, fg=GOLD, relief="flat", font=SMALL).pack(side="left", padx=4)
                 detail = "waiting for confirmation"
@@ -1329,6 +1334,23 @@ class CoopTab(tk.Frame):
                 widget.pack(side="left", padx=(8, 0))
                 widget.configure(state="normal" if active else "disabled")
 
+    def save_return_copy(self, guest_id):
+        path = filedialog.asksaveasfilename(parent=self, title="Keep a private return copy. Choose a new name.",
+                                            defaultextension=".zip", filetypes=[("Private character archive", "*.zip")])
+        if not path:
+            return
+
+        def save():
+            conn = self.connect()
+            try:
+                return pp.copy_locked_return(conn, guest_id, self.kit, path)
+            finally:
+                conn.close()
+
+        self.job(save, lambda name: messagebox.showinfo("Private return copy",
+                 f"Saved a copy for {name}. Keep it private. The visitor is still locked. "
+                 "No data was sent or restored.", parent=self), "Checking the packed return...")
+
     def return_help(self, guest_id):
         """Only read local status. Contact on its own does not confirm a return."""
         guest = next((g for g in self.guest_rows if g["guest_id"] == guest_id and g["state"] == "left"), None)
@@ -1348,7 +1370,10 @@ class CoopTab(tk.Frame):
                             "Ask the visitor to check CO-OP on the launcher that started this trip.\n\n"
                             "If listed under YOUR CHARACTERS IN OTHER WORLDS, log out of the game, keep both launchers "
                             "open and select that character there. Press COME HOME and note any error.\n\n"
-                            "If already playable at home, the confirmation may have been lost. Keep both copies "
+                            "If missing from both lists, use Save copy here and keep the original worlds. "
+                            "Keep the ZIP offline. Do not post it in chat.\n\n"
+                            "If already playable at home, the confirmation may have been lost. Use Check returns on "
+                            "the original launcher. If there is no matching receipt, keep both copies "
                             "and report the pending return. Do not restore or reimport the character.", parent=self)
 
     def picked_guest(self):
@@ -2022,13 +2047,39 @@ class CoopTab(tk.Frame):
         return [(r["charid"], bool(r["host"].get("arrived")), bool(r["host"].get("unreachable_since")), co.can_take_back(r["host"])[0])
                 for r in rows]
 
+    def check_returns(self):
+        def check():
+            conn = self.connect()
+            try:
+                return pp.return_issues(conn, self.kit)
+            finally:
+                conn.close()
+        self.job(check, self.show_return_checks, "Checking local returns...")
+
+    def show_return_checks(self, issues):
+        details = "\n".join(f"{name} - {note}" for name, note, _ in issues)
+        messagebox.showinfo("Check returns", (details or "No unmatched return records found in this world.") +
+                            "\n\nIf a character is missing, check the original world, account and launcher. "
+                            "Keep both saves and the host's return file. Do not restore over either copy.", parent=self)
+        for name, _, visit in issues:
+            if visit and messagebox.askyesno("Retry receipt",
+                    f"Only continue if {name} is playable on the original account at home. "
+                    "The host may remove its visitor copy. Send just the confirmation again?",
+                    default="no", parent=self):
+                # One request per check. Re-read the world before offering another.
+                self.job(lambda key=visit: co.retry_return_receipt(self.cfg, key, connect=self.connect),
+                         lambda _: self.note("Return confirmed. Run Check returns to check any other visits."),
+                         "Confirming the return...")
+                break
+
     def show_away(self, buttons=True):
         if not hasattr(self, "away_box"):
             return
         for child in self.away_box.winfo_children():
             child.destroy()
         if not self.away_rows:
-            tk.Label(self.away_box, text="All your characters are home.", bg=PANEL, fg=DIM, font=SMALL, anchor="w").pack(fill="x", padx=8, pady=6)
+            tk.Label(self.away_box, text="No visits listed. Missing someone? Use Check returns.", bg=PANEL,
+                     fg=DIM, font=SMALL, anchor="w").pack(fill="x", padx=8, pady=6)
             self.show_away_buttons()
             return
         ids = [str(row["charid"]) for row in self.away_rows]

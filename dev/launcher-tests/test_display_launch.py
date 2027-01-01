@@ -129,6 +129,7 @@ class Display(unittest.TestCase):
         closed = []
         page = SimpleNamespace(collect_draw=lambda: {"world": 1, "entity": 2})
         obj = SimpleNamespace(running=False, cfg={}, graphics_tab=page, stop_companions=lambda: None,
+                              rates_tab=SimpleNamespace(collect=lambda: {}), save_rules=lambda _: None,
                               cleanup=lambda: None, destroy=lambda: closed.append(True))
         windowed = dict(self.current, window_mode=1)
         auto = dict(self.current, screen_w="", screen_h="", menu_w="", menu_h="")

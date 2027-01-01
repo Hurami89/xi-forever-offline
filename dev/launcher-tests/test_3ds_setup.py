@@ -468,6 +468,36 @@ class MakeData(Folders):
                 maker["collect"](tool, args)
         self.assertEqual([path.read_bytes() for path in targets], [previous, previous])
 
+    def test_locked_second_startup_file_keeps_the_prior_pair(self):
+        maker = runpy.run_path(MAKE)
+        first = Path(self.tmp) / "maker/z235.xz3"
+        write(first, ZONE)
+        targets = [Path(self.tmp) / rel for rel in ("card/z235.xz3", "card/zone.xz3")]
+        previous = ZONE[:-1] + b"s"
+        real = os.replace
+
+        def locked(candidate, target):
+            if target == targets[1]:
+                raise PermissionError("in use")
+            return real(candidate, target)
+
+        for had_first in (True, False):
+            with self.subTest(previous=had_first):
+                for path in targets:
+                    write(path, previous)
+                if not had_first:
+                    targets[0].unlink()
+                with mock.patch.object(os, "replace", side_effect=locked):
+                    with self.assertRaisesRegex(PermissionError, "in use"):
+                        maker["collect_start"](first, targets)
+                self.assertEqual(targets[1].read_bytes(), previous)
+                self.assertEqual(targets[0].exists(), had_first)
+                if had_first:
+                    self.assertEqual(targets[0].read_bytes(), previous)
+                maker["collect_start"](first, targets)
+                self.assertEqual([p.read_bytes() for p in targets], [ZONE, ZONE])
+                self.assertFalse(targets[0].samefile(targets[1]))
+
     def test_wrong_kind_of_first_area_is_not_a_retry_target(self):
         self.tools()
         path = os.path.join(n3ds.source_dir(self.kit, "data"), "build", "3ds", "xinet", "zones", "z235.xz3")

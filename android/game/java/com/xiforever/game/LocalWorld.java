@@ -1,6 +1,7 @@
 package com.xiforever.game;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 
 /*
@@ -55,11 +56,21 @@ public final class LocalWorld {
         String why = problem(host, login, password, pin);
         if (why != null)
             return why;
+        SignIn attempt = new SignIn(host, login, password, pin);
         synchronized (LocalWorld.class) {
-            waiting = new SignIn(host, login, password, pin);
+            waiting = attempt;
         }
-        from.startActivity(new Intent(from, HubActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        try {
+            from.startActivity(new Intent(from, HubActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        } catch (ActivityNotFoundException | SecurityException | IllegalStateException e) {
+            // The Hub must not consume a failed launch when it next resumes.
+            synchronized (LocalWorld.class) {
+                if (waiting == attempt)
+                    waiting = null;
+            }
+            return "Could not open the game. Return to My world on this phone and press PLAY again.";
+        }
         return null;
     }
 

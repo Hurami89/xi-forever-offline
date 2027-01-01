@@ -7,6 +7,7 @@ and Pillow; the pictures must have been built (dev/ventures/build_venture_addon.
 import json
 import os
 import sys
+from pathlib import Path
 import tempfile
 import unittest
 
@@ -60,7 +61,7 @@ class World:
 
     def game_takes_in(self):
         path = os.path.join(self.kit, "ventures", "in.txt")
-        ids = [line.split("|")[0] for line in open(path).read().splitlines() if line] if os.path.exists(path) else []
+        ids = [line.split("|")[0] for line in Path(path).read_text().splitlines() if line] if os.path.exists(path) else []
         with open(os.path.join(self.kit, "ventures", "out.txt"), "a") as f:
             for vid in ids:
                 f.write(vid + "|ok\n")
@@ -80,7 +81,7 @@ class World:
 
     def requests(self):
         base = os.path.join(self.ashita, "config", "addons", "venture", "req")
-        return sorted(open(os.path.join(base, f)).read().strip() for f in os.listdir(base)) if os.path.isdir(base) else []
+        return sorted(Path(base, f).read_text().strip() for f in os.listdir(base)) if os.path.isdir(base) else []
 
 
 @unittest.skipIf(Window is None, "lupa or Pillow is not installed")
@@ -121,7 +122,7 @@ class AddOn(unittest.TestCase):
         self.assertEqual(win.printed(), [])
         settings = os.path.join(win.ashita, "config", "addons", "venture", "settings.txt")
         win.command("/venture sound")
-        self.assertNotIn("hinted", open(settings).read(), "the setting of 1.0's one-time chat line is gone")
+        self.assertNotIn("hinted", Path(settings).read_text(), "the setting of 1.0's one-time chat line is gone")
         with open(settings, "a") as f:
             f.write("hinted = yes\n")                    # (a settings file 1.0 wrote is read without complaint)
         again = Window(win.ashita)
@@ -197,7 +198,7 @@ class AddOn(unittest.TestCase):
         self.assertTrue(any("Lv." in t for t in win.texts()), "the monster's name plate")
         self.assertNotIn("0 kills", win.texts())          # (the whole text: "10 kills" is not "0 kills")
         self.assertTrue(any(t.endswith(" kills") for t in win.texts()))
-        self.assertTrue(any(i.startswith(("m/", "mt/")) for i in win.images()), "a monster is drawn")
+        self.assertTrue(any(i.startswith(("m/detail/", "mt/detail/")) for i in win.images()), "a monster is drawn")
         frames = set()
         for _ in range(12):                                # it moves: places and poses change from frame to frame
             win.frame(advance=0.12)
@@ -221,7 +222,7 @@ class AddOn(unittest.TestCase):
         self.assertTrue(win.has("Read the report"))
         self.assertTrue(any(t.startswith("+") and "exp" in t and "item(s)" in t for t in win.texts()))
         self.assertFalse(win.has("Away:"), "they are home: they can be picked again")
-        self.assertIn(fields[2] + "|Hurami|", open(os.path.join(w.kit, "ventures", "in.txt")).read())
+        self.assertIn(fields[2] + "|Hurami|", Path(w.kit, "ventures", "in.txt").read_text())
 
         win.frame(click="Read the report")
         self.assertEqual([r for r in w.requests() if "|seen|" in r], [f"Hurami|seen|{fields[2]}"])
@@ -341,6 +342,48 @@ class AddOn(unittest.TestCase):
         self.assertTrue(any(r.startswith("Hurami|start|") and r.endswith("|3|ronfaure|2") for r in w.requests()), w.requests())
 
     # ---------------------------------------------------------------- how it is drawn
+    def test_enemy_picker_changes_only_the_local_camp_preview(self):
+        w = self.make()
+        vid, camp = "vfoetest0001", "valkurm_beach"
+        w.relay.local.start("local", {"id": vid, "char": "Hurami", "slots": [0], "camp": camp, "hours": 1})
+        with open(os.path.join(w.kit, "ventures", "plans", vid + ".json")) as f:
+            target = next(e for e in json.load(f)["events"] if e["k"] == "kill")
+        w.launcher(target["t"] - 10)  # Keep Volker fighting while Curilla previews the same camp.
+        win = w.window()
+        w.see(win)
+        win.frame(click="Curilla")
+        win.frame()
+        state = win.mod.V
+        self.assertEqual((state.campId, state.previewFoe), (camp, 1))
+        self.assertTrue(win.has("PREVIEW ENEMY"))
+
+        def stage_enemies():
+            # Portraits and landscape thumbnails are outside the two stage draws.
+            inside, enemies = False, []
+            for texture in win.images():
+                if texture.startswith("bg/"):
+                    inside = True
+                elif texture.startswith("fg/"):
+                    inside = False
+                elif inside and texture.startswith(("mt/", "m/")):
+                    enemies.append(texture)
+            self.assertEqual(len(enemies), 2)
+            return enemies
+
+        live, preview = stage_enemies()
+        before = w.requests()
+        choice = 3 if target["m"] == 1 else 2  # Different from the live and initial preview targets.
+        button = f"##venture_foe{camp}_{choice}"
+        _, x, y, width, height = next(item for item in win.items if item[0] == button)
+        win.frame(click=(x + width / 2, y + height / 2))
+        win.frame()
+        after_live, after_preview = stage_enemies()
+        self.assertEqual((state.previewFoe, state.campId, state.picked[1]), (choice, camp, True))
+        self.assertEqual(after_live, live)
+        self.assertNotIn(after_preview, (live, preview))
+        self.assertEqual(w.requests(), before)
+        self.assertEqual(win.printed(), [])
+
     def test_sizes(self):
         w = self.make()
         w.relay.local.start("local", {"id": "vsizes000001", "char": "Hurami", "slots": [0], "camp": "valkurm_beach", "hours": 1})
@@ -509,10 +552,21 @@ class Scene(unittest.TestCase):
                          [("mate", "WAR", 1 + h(n) % 8) for n in ("Zuki", "Roru", "Mihli", "Balrahn")])
         # the hub's race wins; a job without a sheet keeps the old party sprite
         party = self.lua.table_from([self.lua.table_from({"name": "Zuki", "job": "WAR", "race": 7}),
-                                     self.lua.table_from({"name": "Roru", "job": "GEO"})])
+                                     self.lua.table_from({"name": "Roru", "job": "UNKNOWN"})])
         got = [dict(m) for m in self.stage.membersOf(self.lua.table_from([]), party).values()]
         self.assertEqual((got[0]["kind"], got[0]["race"]), ("mate", 7))
         self.assertEqual((got[1]["kind"], got[1]["idx"]), ("party", (h("Roru") + 1) % 6))
+
+    def test_optional_jobs_keep_their_identity(self):
+        codes = ["DNC", "SCH", "GEO", "RUN"]
+        empty = self.lua.table_from([])
+        for race in range(1, 9):
+            own = self.lua.table_from([self.lua.table_from({"name": j, "race": race, "face": 0, "job": i})
+                                       for i, j in enumerate(codes, 19)])
+            guest = self.lua.table_from([self.lua.table_from({"name": j, "race": race, "job": j}) for j in codes])
+            for result in [self.stage.membersOf(own, empty), self.stage.membersOf(empty, guest)]:
+                self.assertEqual([(r["kind"], r["job"], r["race"]) for r in result.values()],
+                                 [("mate", j, race) for j in codes])
 
     def test_mate_frames(self):
         f = self.stage.mateFrame
@@ -535,13 +589,13 @@ class Files(unittest.TestCase):
         art = os.path.join(KIT, "addons-src", "venture", "art.lua")
         if not os.path.exists(art):
             self.skipTest("the add-on's pictures are not built")
-        text = open(art, encoding="ascii").read()
+        text = Path(art).read_text(encoding="ascii")
         for camp in V.camp_list():
             self.assertIn(f"['{camp['scene']}'] = true", text, camp["id"])
             for mob in camp["mobs"]:
                 own = "".join(ch if ch.isalnum() and ch.isascii() else "_" for ch in mob["name"])
                 self.assertTrue(f"['{own}'] = true" in text or f"['{mob['look']}'] = true" in text, mob)
-        for job in ("WAR", "MNK", "WHM", "BLM", "RDM", "THF", "PLD", "DRK", "BST", "BRD", "RNG", "SAM", "NIN", "DRG", "SMN", "BLU", "COR", "PUP"):
+        for job in ("WAR", "MNK", "WHM", "BLM", "RDM", "THF", "PLD", "DRK", "BST", "BRD", "RNG", "SAM", "NIN", "DRG", "SMN", "BLU", "COR", "PUP", "DNC", "SCH", "GEO", "RUN"):
             for race in range(1, 9):
                 self.assertTrue(os.path.exists(os.path.join(KIT, "addons-src", "venture", "assets", "gm", f"{job}_{race}.png")), (job, race))
 
@@ -555,12 +609,12 @@ class Files(unittest.TestCase):
             self.skipTest("the add-on's pictures are not built")
         seen = 0
         for kind in ("bg", "fg", "m", "mt", "p", "gm"):
-            names = sorted(os.listdir(os.path.join(base, kind)))
+            names = sorted(n for n in os.listdir(os.path.join(base, kind)) if n.endswith(".png"))
             for name in names[:3] + names[-2:]:
-                im = Image.open(os.path.join(base, kind, name))
-                self.assertEqual(im.mode, "RGBA", name)
-                for side in im.size:
-                    self.assertEqual(side & (side - 1), 0, f"{kind}/{name}: {im.size} is not a power of two")
+                with Image.open(os.path.join(base, kind, name)) as im:
+                    self.assertEqual(im.mode, "RGBA", name)
+                    for side in im.size:
+                        self.assertEqual(side & (side - 1), 0, f"{kind}/{name}: {im.size} is not a power of two")
                 seen += 1
         self.assertGreater(seen, 20)
 

@@ -38,6 +38,9 @@ class FakeMaria:
             return Done(code=1, err="it failed once")
         if text.endswith("SHOW TABLES"):
             return Done(self.tables)
+        if kw.get("input") == b"SELECT @@datadir;\n":
+            folder = os.path.dirname(os.path.dirname(cmd[0]))
+            return Done(os.path.join(folder, "data").replace("\\", "/") + "\n")
         for part in cmd:
             if str(part).startswith("--result-file="):
                 if self.dump is None:

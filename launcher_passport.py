@@ -166,6 +166,11 @@ DDL = (
     "CREATE TABLE IF NOT EXISTS `coop_ban` (`kind` VARCHAR(8) NOT NULL, `value` VARCHAR(64) NOT NULL, "
     "`reason` VARCHAR(200) NOT NULL DEFAULT '', `since` DATETIME NOT NULL, PRIMARY KEY (`kind`, `value`)) "
     "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+    # Local outbox only. Never sent in a passport. A later departure
+    # replaces coop_away and must not erase an unacknowledged import.
+    "CREATE TABLE IF NOT EXISTS `coop_receipts` (`charid` INT UNSIGNED NOT NULL, `nonce` VARCHAR(64) NOT NULL, "
+    "`generation` INT UNSIGNED NOT NULL, `accid` INT UNSIGNED NOT NULL, `login` VARCHAR(64) NOT NULL, "
+    "`host` TEXT NOT NULL, PRIMARY KEY (`charid`,`nonce`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
 )
 
 
@@ -249,7 +254,7 @@ def _now():
 
 
 def ensure_tables(conn):
-    """The three small co-op tables (made the first time co-op is used; creating a table ends any open transaction)."""
+    """The local co-op tables (creating a table ends any open transaction)."""
     cur = conn.cursor()
     for statement in DDL:
         cur.execute(statement)
@@ -372,18 +377,30 @@ def schema_signature(conn):
 def world_identity(conn, default_name=None):
     """This world's id (made once, kept in the database) and name."""
     ensure_tables(conn)
-    cur = conn.cursor()
-    row = _one(cur, "SELECT v FROM coop_meta WHERE k = 'world_id'")
-    if row is None:
-        cur.execute("INSERT INTO coop_meta (k, v) VALUES ('world_id', ?)", (secrets.token_hex(12),))
-        row = _one(cur, "SELECT v FROM coop_meta WHERE k = 'world_id'")
-    name = _one(cur, "SELECT v FROM coop_meta WHERE k = 'world_name'")
-    if name is None and default_name:
-        cur.execute("INSERT INTO coop_meta (k, v) VALUES ('world_name', ?)", (clean_world_name(default_name),))
-        name = (clean_world_name(default_name),)
-    conn.commit()
-    cur.close()
-    return {"id": row[0], "name": name[0] if name else "A world"}
+    # The host and its announcer can both be the first reader. Keep the
+    # winner's values, including when another transaction supplied the name.
+    for attempt in range(3):
+        cur = conn.cursor()
+        try:
+            row = _one(cur, "SELECT v FROM coop_meta WHERE k = 'world_id'")
+            if row is None:
+                cur.execute("INSERT IGNORE INTO coop_meta (k, v) VALUES ('world_id', ?)", (secrets.token_hex(12),))
+                row = _one(cur, "SELECT v FROM coop_meta WHERE k = 'world_id' FOR UPDATE")
+            name = _one(cur, "SELECT v FROM coop_meta WHERE k = 'world_name'")
+            if name is None and default_name:
+                cur.execute("INSERT IGNORE INTO coop_meta (k, v) VALUES ('world_name', ?)", (clean_world_name(default_name),))
+                name = _one(cur, "SELECT v FROM coop_meta WHERE k = 'world_name' FOR UPDATE")
+            if not row or not row[0]:
+                raise PassportError("This world has no usable identity. Keep the original database.")
+            conn.commit()
+            return {"id": row[0], "name": name[0] if name else "A world"}
+        except Exception as exc:
+            conn.rollback()
+            # MariaDB can reject a stale snapshot or choose a deadlock victim.
+            if attempt == 2 or getattr(exc, "errno", None) not in (1020, 1213):
+                raise
+        finally:
+            cur.close()
 
 
 def clean_world_name(name):
@@ -864,6 +881,13 @@ def _own_house(cols, values, charid):
             inside = False
         if inside:
             values[i] = charid
+            # A legacy house uses zone zero. Both lobbies route it to the
+            # previous city, but the map loads the saved destination verbatim.
+            if "pos_zone" in cols and "pos_prevzone" in cols:
+                zone = cols.index("pos_zone")
+                city = values[cols.index("pos_prevzone")]
+                if values[zone] == 0 and type(city) is int and city > 0:
+                    values[zone] = city
     return values
 
 
@@ -915,6 +939,7 @@ def home_characters(conn):
     try:
         rows = _all(cur, "SELECT c.charid, c.charname FROM chars c JOIN accounts a ON a.id = c.accid "
                          "WHERE c.accid < ? AND a.login <> ? AND c.charid NOT IN (SELECT charid FROM coop_guest WHERE state <> 'gone') "
+                         "AND NOT EXISTS (SELECT 1 FROM coop_away v WHERE v.charid = c.charid AND v.state = 'away') "
                          "ORDER BY c.charname", (BOT_ACCOUNT_BASE, AWAY_LOGIN))
         return [(int(r[0]), r[1]) for r in rows]
     finally:
@@ -929,11 +954,141 @@ def away_list(conn):
     try:
         rows = _all(cur, "SELECT a.charid, c.charname, a.nonce, a.generation, a.host, a.since, a.state FROM coop_away a "
                          "JOIN chars c ON c.charid = a.charid WHERE a.state = 'away' ORDER BY a.since")
-        return [{"charid": int(r[0]), "name": r[1], "nonce": r[2], "generation": int(r[3]), "host": json.loads(r[4] or "{}"),
-                 "since": str(r[5])} for r in rows]
+        visits = []
+        for r in rows:
+            try:
+                host = json.loads(r[4] or "{}")
+            except (ValueError, TypeError):
+                continue  # Check returns reports these separately. Leave other trips usable.
+            if isinstance(host, dict):
+                visits.append({"charid": int(r[0]), "name": r[1], "nonce": r[2], "generation": int(r[3]),
+                               "host": host, "since": str(r[5])})
+        return visits
     finally:
         cur.close()
         conn.rollback()
+
+
+def _return_owner(cur, charid, accid, away, login=None):
+    """Refuse to unlock into an invisible account or overwrite a reused character id."""
+    owner = _one(cur, "SELECT login FROM accounts WHERE id = ? AND id > 0 AND id < ? FOR UPDATE",
+                 (accid, BOT_ACCOUNT_BASE))
+    current = _one(cur, "SELECT c.accid, a.login FROM chars c JOIN accounts a ON a.id = c.accid "
+                   "WHERE c.charid = ? FOR UPDATE", (charid,))
+    if (not owner or not owner[0] or owner[0] == AWAY_LOGIN or (login and owner[0] != login) or not current
+            or (current[1] != AWAY_LOGIN if away else int(current[0]) != int(accid))
+            or _one(cur, "SELECT 1 FROM coop_guest WHERE (charid = ? OR accid = ?) AND state <> 'gone' LIMIT 1 FOR UPDATE",
+                    (charid, accid))):
+        raise PassportError("The home account or the reserved character no longer matches this trip. "
+                            "Keep both saves. Check the original world before trying again.")
+    return owner[0]
+
+
+def return_issues(conn, kit=None):
+    """Read-only checks for visits the normal character lists cannot explain. No host keys in the result."""
+    cur = conn.cursor()
+    try:
+        rows = _all(cur, "SELECT v.charid, v.state, v.accid, v.generation, v.nonce, v.host, c.charname, c.accid, "
+                    "a.login, h.login FROM coop_away v LEFT JOIN chars c ON c.charid = v.charid "
+                    "LEFT JOIN accounts a ON a.id = c.accid LEFT JOIN accounts h ON h.id = v.accid ORDER BY v.charid")
+        issues = []
+        for cid, state, owner, gen, nonce, raw, name, current, account, target in rows:
+            try:
+                host = json.loads(raw or "{}")
+            except (TypeError, ValueError):
+                host = None
+            if state != "away" and name is None:
+                continue  # Characters can be deleted normally after a completed return.
+            receipt = None
+            if name is None:
+                note = "The original character row is missing. Keep the host's return file."
+            elif (not target or target == AWAY_LOGIN or not 0 < owner < BOT_ACCOUNT_BASE
+                  or (isinstance(host, dict) and host.get("_home_login", target) != target)):
+                note = "The original home account is missing or invalid."
+            elif not account or (state == "away" and account != AWAY_LOGIN) or (state == "home" and current != owner):
+                note = "The character is no longer on the expected account."
+            elif state == "away" and (not isinstance(host, dict) or not host.get("guest_id") or not host.get("gkey")):
+                note = "The visit details are incomplete. Check the original launcher and world."
+            else:
+                continue
+            issues.append((name or f"Character #{cid}", note, receipt))
+        # An old receipt can outlive another trip. Do not offer to send it
+        # while the character is away or if the home account has changed.
+        for cid, nonce, gen, name, at_home in _all(cur,
+                "SELECT r.charid, r.nonce, r.generation, c.charname, "
+                "v.state = 'home' AND v.accid = r.accid AND c.accid = r.accid AND a.login = r.login "
+                "FROM coop_receipts r LEFT JOIN coop_away v ON v.charid = r.charid "
+                "LEFT JOIN chars c ON c.charid = r.charid LEFT JOIN accounts a ON a.id = c.accid "
+                "ORDER BY r.charid, r.nonce"):
+            receipt = (int(cid), nonce, int(gen)) if at_home else None
+            note = ("The return was imported but the receipt is pending." if receipt else
+                    "A receipt is on hold until the original character is home on the original account.")
+            issues.append((name or f"Character #{cid}", note, receipt))
+        for (name,) in _all(cur, "SELECT c.charname FROM chars c JOIN accounts a ON a.id = c.accid "
+                            "LEFT JOIN coop_away v ON v.charid = c.charid WHERE a.login = ? AND v.charid IS NULL",
+                            (AWAY_LOGIN,)):
+            issues.append((name, "The character is locked without a visit record. Keep both saves.", None))
+        if kit is not None:
+            # A restored or switched database can lack both the character and its trip.
+            # Treat files as clues only. Never create a world ID or offer an ACK here.
+            local = _one(cur, "SELECT v FROM coop_meta WHERE k = 'world_id'")
+            seen = {int(r[0]): r[4] for r in rows}
+            for folder, kind in (("outgoing", "visit"), ("checkpoints", "checkpoint")):
+                path = os.path.join(kit, "coop", folder)
+                if not os.path.isdir(path):
+                    continue
+                with os.scandir(path) as files:
+                    for entry in files:
+                        if not re.fullmatch(r"[1-9][0-9]{0,9}\.zip", entry.name) or not entry.is_file(follow_symlinks=False):
+                            continue
+                        cid = int(entry.name[:-4])
+                        label = f"{folder}/{entry.name}"
+                        try:
+                            with open(entry.path, "rb") as handle:
+                                p = unpack(handle.read(MAX_PASSPORT_BYTES + 1))
+                            home = p.get("home")
+                            if (p.get("kind") != kind or not isinstance(home, dict)
+                                    or type(home.get("charid")) is not int or home["charid"] != cid or not p.get("nonce")):
+                                raise PassportError("Unexpected visit metadata.")
+                        except (OSError, PassportError):
+                            issues.append((label, "Cannot match this saved copy. Keep the original.", None))
+                            continue
+                        if not local or not local[0] or local[0] != home.get("world"):
+                            note = "This copy cannot be matched to this world. Check the original launcher and world."
+                        elif seen.get(cid) != p["nonce"]:
+                            note = "No matching trip here. Keep this file, the host return and both worlds."
+                        else:
+                            continue
+                        issues.append((p["name"], f"{label} - {note}", None))
+        return issues
+    finally:
+        cur.close()
+        conn.rollback()
+
+
+def pending_receipt(conn, visit, *, delivered=False):
+    """Read or clear only a receipt recorded by a committed network return."""
+    charid, nonce, generation = visit
+    cur = conn.cursor()
+    try:
+        row = _one(cur, "SELECT r.accid, r.host, r.login FROM coop_receipts r JOIN coop_away v "
+                   "ON v.charid = r.charid AND v.accid = r.accid WHERE r.charid = ? AND r.nonce = ? "
+                   "AND r.generation = ? AND v.state = 'home' FOR UPDATE", (charid, nonce, generation))
+        host = json.loads(row[1] or "{}") if row else {}
+        if not isinstance(host, dict) or not host.get("guest_id") or not host.get("gkey"):
+            raise PassportError("The saved return has changed. Refresh the co-op page.")
+        _return_owner(cur, charid, row[0], False, row[2])
+        if delivered:
+            cur.execute("DELETE FROM coop_receipts WHERE charid = ? AND nonce = ? AND generation = ?", visit)
+            conn.commit()
+        else:
+            conn.rollback()
+        return host
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
 
 
 def depart(conn, charid, host, versions=None, travel_rates=None):
@@ -949,6 +1104,10 @@ def depart(conn, charid, host, versions=None, travel_rates=None):
         accid, name = int(row[0]), row[1]
         if accid >= BOT_ACCOUNT_BASE:
             raise PassportError("Bot players cannot travel.")
+        account = _one(cur, "SELECT login FROM accounts WHERE id = ? AND id > 0 AND login <> ? FOR UPDATE", (accid, AWAY_LOGIN))
+        if not account or not account[0]:
+            raise PassportError("This character has no available home account. Keep its existing trip and saves.")
+        host = dict(host or {}, _home_login=account[0])
         if _one(cur, "SELECT 1 FROM coop_away WHERE charid = ? AND state = 'away'", (charid,)):
             raise PassportError(f"{name} is already visiting another world.")
         if _one(cur, "SELECT 1 FROM coop_guest WHERE charid = ? AND state <> 'gone'", (charid,)):
@@ -960,12 +1119,13 @@ def depart(conn, charid, host, versions=None, travel_rates=None):
         nonce = secrets.token_hex(16)
         passport = _make("visit", tables, name, world, {"world": world["id"], "charid": charid}, nonce, 1,
                          layout_signature(layout, squad), versions, squad=_read_squad(cur, squad, charid))
+        data = pack(passport)  # A packing failure must not commit a locked character.
         cur.execute("REPLACE INTO coop_away (charid, accid, nonce, generation, state, host, since, updated, squad) "
                     "VALUES (?, ?, ?, 1, 'away', ?, ?, ?, ?)",
                     (charid, accid, nonce, json.dumps(host or {}), _now(), _now(), 1 if squad else 0))
         cur.execute("UPDATE chars SET accid = ? WHERE charid = ?", (away_account(cur), charid))
         conn.commit()
-        return pack(passport), nonce
+        return data, nonce
     except Exception:
         conn.rollback()
         raise
@@ -978,6 +1138,13 @@ def update_away(conn, charid, host=None, generation=None):
     cur = conn.cursor()
     try:
         if host is not None:
+            if host.get("guest_id"):
+                prior = _one(cur, "SELECT host FROM coop_away WHERE charid = ? AND state = 'away' FOR UPDATE", (charid,))
+                saved = json.loads(prior[0] or "{}") if prior else {}
+                if saved.get("guest_id") != host["guest_id"]:
+                    raise PassportError("This trip has changed. Refresh the co-op page.")
+                if "_home_login" in saved:
+                    host = dict(host, _home_login=saved["_home_login"])
             cur.execute("UPDATE coop_away SET host = ?, updated = ? WHERE charid = ? AND state = 'away'",
                         (json.dumps(host), _now(), charid))
         if generation is not None:
@@ -1229,13 +1396,29 @@ def come_home(conn, data, backup_dir=None, strict=False, expected_visit=None):
     _finish_for(conn, passport)
     cur = conn.cursor()
     try:
-        away = _one(cur, "SELECT accid, nonce, state, generation, squad FROM coop_away WHERE charid = ? FOR UPDATE", (charid,))
+        away = _one(cur, "SELECT accid, nonce, state, generation, squad, host FROM coop_away WHERE charid = ? FOR UPDATE", (charid,))
         if away is None or away[1] != passport.get("nonce"):
             raise PassportError("That passport is from an older visit and cannot be used any more.")
         name_row = _one(cur, "SELECT charname FROM chars WHERE charid = ? FOR UPDATE", (charid,))
         if name_row is None:
             raise PassportError("That character does not exist here any more.")
-        if expected_visit is not None and away[2] != "away" and int(away[3]) != generation:
+        host = json.loads(away[5] or "{}")
+        if not isinstance(host, dict):
+            raise PassportError("Missing visit details. Keep both saves.")
+        # Validate the recorded trip inside the lock, even when the file picker
+        # cannot see an away row. Aliases affect the visitor's local name only.
+        recorded = host.get("world") or {}
+        origin = passport.get("world") or {}
+        if (not isinstance(recorded, dict) or not isinstance(origin, dict)
+                or (recorded.get("id") and recorded["id"] != origin.get("id"))
+                or name_row[0] != passport["name"]):
+            raise PassportError("The sending world or original character has changed. Keep both saves.")
+        if host.get("open") and not strict:
+            passport = unpack(data, OPEN_PASSPORT_BYTES)
+            strict = True
+        owner = _return_owner(cur, charid, away[0], away[2] == "away", host.get("_home_login"))
+        if expected_visit is not None and away[2] != "away" and (
+                int(away[3]) != generation or host.get("_imported_generation") != generation):
             raise PassportError("This character already came home from a different generation. Keep both copies.")
         if away[2] != "away":
             conn.rollback()
@@ -1246,6 +1429,9 @@ def come_home(conn, data, backup_dir=None, strict=False, expected_visit=None):
         _check_tables(passport, layout, squad, older=True)
         if strict:
             inspect_passport(cur, passport, layout, squad)
+        # Keep a local return before the host receives permission to release
+        # its copy. Repack only passport.json, before any local transformations.
+        inbound = pack(passport) if backup_dir and expected_visit is not None else None
         freed = strict and _out_of_gaol(passport)
         # Did the squad leave with the character? Not on a visit that began with the first co-op build: then the
         # squad at home is left exactly as it is, whatever the passport holds.
@@ -1278,6 +1464,16 @@ def come_home(conn, data, backup_dir=None, strict=False, expected_visit=None):
                 handle.write(contents)
                 handle.flush()
                 os.fsync(handle.fileno())
+            if inbound is not None:
+                saved = os.path.join(backup_dir, f"inbound-{charid}-{generation}-{secrets.token_hex(6)}.zip")
+                try:
+                    with open(saved, "xb") as handle:
+                        handle.write(inbound)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                except OSError as exc:
+                    raise PassportError("Could not save the return copy in backups/coop. "
+                                        "The trip is still locked. Check disk space and try again.") from exc
         if took_squad:
             _keep_home_unlocks(passport, before_tables, before_squad, strict)
         doubles = []
@@ -1287,8 +1483,16 @@ def come_home(conn, data, backup_dir=None, strict=False, expected_visit=None):
             notes.append("Keep the pre-return backup in backups/coop. It contains the original linkshell items.")
         if freed:
             notes.append(f"{name_row[0]} came back from that world's jail and was put at its home point.")
+        _return_owner(cur, charid, away[0], False, owner)
+        if expected_visit is not None:
+            host["_imported_generation"] = generation
+            cur.execute("UPDATE coop_away SET host = ? WHERE charid = ?", (json.dumps(host), charid))
+        if expected_visit is not None and host.get("guest_id") and host.get("gkey"):
+            delivery = {k: host[k] for k in ("guest_id", "gkey", "address", "port", "pin") if k in host}
+            cur.execute("INSERT INTO coop_receipts (charid, nonce, generation, accid, login, host) "
+                        "VALUES (?, ?, ?, ?, ?, ?)", (charid, away[1], generation, away[0], owner, json.dumps(delivery)))
         cur.execute("UPDATE coop_away SET state = 'home', generation = ?, updated = ? WHERE charid = ?",
-                    (int(passport.get("generation", 0)), _now(), charid))
+                    (generation, _now(), charid))
         conn.commit()
         after = passport["summary"] if took_squad else dict(passport["summary"], squad=[])
         return {"name": name_row[0], "already": False, "changes": difference(before, after), "notes": notes,
@@ -1312,14 +1516,16 @@ def take_back(conn, charid, checkpoint=None, backup_dir=None, strict=False, *, e
     ensure_tables(conn)
     cur = conn.cursor()
     try:
-        away = _one(cur, "SELECT accid, state, nonce, generation FROM coop_away WHERE charid = ? FOR UPDATE", (charid,))
+        away = _one(cur, "SELECT accid, state, nonce, generation, host FROM coop_away WHERE charid = ? FOR UPDATE", (charid,))
         name_row = _one(cur, "SELECT charname FROM chars WHERE charid = ?", (charid,))
         if away is None or name_row is None:
             raise PassportError("That character is not away.")
         if expected_visit is not None and (away[1] != "away" or (away[2], int(away[3])) != expected_visit):
             raise PassportError("The visit or its latest saved copy changed. Refresh the list and check it again.")
         if away[1] == "away":
+            owner = _return_owner(cur, charid, away[0], True, json.loads(away[4] or "{}").get("_home_login"))
             cur.execute("UPDATE chars SET accid = ? WHERE charid = ?", (int(away[0]), charid))
+            _return_owner(cur, charid, away[0], False, owner)
             cur.execute("UPDATE coop_away SET state = 'home', updated = ? WHERE charid = ?", (_now(), charid))
         conn.commit()
         return {"name": name_row[0], "already": away[1] != "away", "changes": {}, "notes": [], "summary": None}
@@ -1331,6 +1537,45 @@ def take_back(conn, charid, checkpoint=None, backup_dir=None, strict=False, *, e
 
 
 # ----- host world: a visitor arrives, is saved, leaves -----
+def copy_locked_return(conn, guest_id, kit, destination):
+    """Copy an existing, matching local archive. Never issue a new return or confirm one."""
+    cur = conn.cursor()
+    try:
+        row = _one(cur, "SELECT name, nonce, generation, home_world, home_charid, final_file FROM coop_guest "
+                   "WHERE guest_id = ? AND state = 'left' FOR UPDATE", (guest_id,))
+        local = _one(cur, "SELECT v FROM coop_meta WHERE k = 'world_id'")
+        if not row or not local or not local[0] or not row[1] or not row[5]:
+            raise PassportError("No packed return for this visit. Keep the original host world.")
+        folder = os.path.realpath(os.path.join(kit, "backups", "coop"))
+        path = os.path.realpath(row[5])
+        if (os.path.normcase(os.path.dirname(path)) != os.path.normcase(folder)
+                or not path.lower().endswith(".zip") or not os.path.isfile(path)):
+            raise PassportError("The original ZIP is missing from backups/coop. Preserve the host world.")
+        with open(path, "rb") as handle:
+            data = handle.read(MAX_PASSPORT_BYTES + 1)
+        saved = unpack(data)
+        home = saved.get("home")
+        if (saved.get("kind") != "return" or saved["name"] != row[0] or saved.get("nonce") != row[1]
+                or type(saved.get("generation")) is not int or saved["generation"] != int(row[2])
+                or not isinstance(home, dict) or type(home.get("charid")) is not int
+                or home != {"world": row[3], "charid": int(row[4])}
+                or not isinstance(saved.get("world"), dict) or saved["world"].get("id") != local[0]):
+            raise PassportError("This file does not match the locked visit. Keep both originals.")
+        _check_tables(saved, local_layout(cur), squad_layout(cur), older=True)
+        # Exclusive creation also protects the original if the same folder is selected.
+        try:
+            with open(destination, "xb") as handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+        except FileExistsError:
+            raise PassportError("That file already exists. Choose a new file name.") from None
+        return saved["name"]
+    finally:
+        cur.close()
+        conn.rollback()
+
+
 def guest_list(conn, include_gone=False, lockers=False):
     """The visitors of this world. lockers=True also lists the places kept for visitors who went home (open worlds)."""
     ensure_tables(conn)

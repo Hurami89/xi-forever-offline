@@ -222,6 +222,31 @@ class VanaCoreBundle(unittest.TestCase):
         self.assertNotIn("Ashita log sample:", about)
         self.assertNotIn("secret", about)
 
+    def test_separate_3001_4001_and_map_timeout_markers_without_private_text(self):
+        self.put("logs/vana-client.log", b"12:07:01 ffxi-3001 --pass private\n12:07:03 FFXI-4001\n"
+                 b"12:07:05 FFXI-3001\n")
+        self.put("logs/old/vana-client.log", b"09:12:00 FFXI-4001 --user private\n")
+        self.put("logs/ashita-gm.log", b"12:09:01 FFXI-30010 --user private\n")
+        self.put("Ashita/logs/current.txt", b"[12:04:51] FFXI-3001 user private\n", 10)
+        self.put("logs/xi_map.log", b"[12/31/26 12:05:01:400][map][info] [map-timeout] age=62s limit=60s\n"
+                 b"2026/12/31 12:08:03:120 | map | [map-timeout] age=64s limit=60s character=true otherMap=false\n"
+                 b"12:12:12 [map-timeout] age=private limit=1s\n")
+        files, about = self.bundle({"game_client": "vana"})
+        self.assertIn("vana-client log sample: first FFXI-3001 marker at 12:07:01.", about)
+        self.assertIn("vana-client log sample: first FFXI-4001 marker at 12:07:03.", about)
+        self.assertIn("Ashita log sample: first FFXI-3001 marker at 12:04:51.", about)
+        self.assertIn("latest map timeout at 12:08:03, age 64s, limit 60s.", about)
+        for other in ("private", "12:07:05", "12:05:01", "12:09:01", "12:12:12", "09:12:00", "otherMap"):
+            self.assertNotIn(other, about)
+        for name in ("logs/vana-client.log", "logs/old/vana-client.log", "logs/ashita-gm.log"):
+            self.assertNotIn(b"private", files[name])
+
+    def test_classic_clock_and_unrecognized_prefix(self):
+        self.assertEqual(reports._map_timeout_note(b"[12/31/26 12:05:01:400][map][info] [map-timeout] age=62s limit=60s"),
+                         ["xi_map.log sample: latest map timeout at 12:05:01, age 62s, limit 60s."])
+        self.assertEqual(reports._disconnect_note(b"private 12:12:12 FFXI-3001", "Ashita"),
+                         ["Ashita log sample: first FFXI-3001 marker."])
+
     def test_tail_keeps_a_complete_first_line_and_discards_a_partial_login(self):
         path = self.kit / "logs/launcher.log"
         line = b"00:12:23 FFXI-4001\n"

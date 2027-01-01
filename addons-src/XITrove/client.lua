@@ -3982,7 +3982,9 @@ function C.new(deps)
             on_character(name)
         end
 
-        if S.char == nil then
+        -- Keep identity changes visible immediately, but defer entity checks
+        -- and inventory work until the same deadline as outgoing requests.
+        if S.char == nil or t < S.resumeAt then
             return
         end
 
@@ -4077,7 +4079,7 @@ function C.new(deps)
             ask_names()
         end
 
-        if deps.engaged then
+        if S.open and deps.engaged then
             local okE, engaged = pcall(deps.engaged)
             engaged = okE and engaged == true
             if S.engaged ~= nil and engaged ~= S.engaged and S.open then

@@ -36,6 +36,37 @@ class LaunchDisplay(unittest.TestCase):
         self.assertEqual(self.app.play_display_choices["screen_w"], "")
         self.app.launch_ashita.assert_called_once()
 
+    def test_deck_dock_cycle_reaches_the_vana_profile_and_keeps_auto(self):
+        src = kit / "launcher_gui.pyw"
+        app = next(n for n in ast.parse(src.read_text(encoding="utf-8-sig")).body
+                   if isinstance(n, ast.ClassDef) and n.name == "App")
+        method = next(n for n in app.body if isinstance(n, ast.FunctionDef) and n.name == "play_vana")
+        self.app.boot_ini = self.profile(core.DEFAULT_BOOT)
+        self.app.graphics_tab = True
+        self.app.check = Mock()
+        context = dict(core=core, HERE=self.app.ashita)
+        exec(compile(ast.Module([method], []), str(src), "exec"), context)
+        self.app.play_vana = lambda cfg, boot: context["play_vana"](self.app, cfg, boot)
+        seen = []
+
+        def play(*args, boot):
+            self.assertEqual(boot, core.DEFAULT_BOOT)
+            values = core.read_boot_graphics(self.app.boot_ini)
+            seen.append([values[k] for k in ("screen_w", "screen_h", "menu_w", "menu_h")])
+            return True
+
+        client = SimpleNamespace(use=lambda *a: True, play=play)
+        with patch.dict(sys.modules, {"launcher_vana": client}), patch.object(core, "IS_LINUX", True), \
+                patch.object(core, "device_id", return_value="mock Deck"), patch.object(core.subprocess, "run") as run:
+            for size in ("3840x2160", "1280x800", "1920x1080", "1280x800"):
+                run.return_value.stdout = "DP disconnected\neDP connected primary " + size + "+0+0 (normal)\n"
+                self.start(self.app)
+                core.save_graphics(self.app.ashita, self.app.play_display_choices)
+                self.app.play_display_choices = core.load_graphics(self.app.ashita, self.app.boot_ini)
+                self.assertEqual(self.app.play_display_choices["screen_w"], "")
+        self.assertEqual(seen, [[3840, 2160]*2, [1280, 800]*2, [1920, 1080]*2, [1280, 800]*2])
+        self.app.launch_ashita.assert_not_called()
+
     def profile(self, name):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

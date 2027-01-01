@@ -980,18 +980,46 @@ def update_kit(kit, release, fetch, log=print, progress=None):
     return True
 
 
-def broken_game_table(stderr, server_dir):
-    """The table a failed mariadb-dump names as missing its tablespace (InnoDB error 194 / 1030), when it is game data
-    the server's sql folder makes again (not a player table); else None."""
+# The PS2 door's two tables. Only a world that lets PlayStation 2 consoles in (The Hub) ever puts a row in them.
+PS2_DOOR_TABLES = ("accounts_pol", "chars_pol")
+
+
+def broken_game_table(stderr, server_dir, home=False):
+    """The table a failed mariadb-dump names as missing its tablespace (InnoDB error 194 / 1030) or as unknown to the
+    engine (1932), when it is game data the server's sql folder makes again (not a player table); else None.
+    home: this is a player's own world, where the PS2 door's tables are always empty and count as game data."""
     m = re.search(r"table `([A-Za-z0-9_]+)`.*?(?:Tablespace is missing|error 194\b)", stderr or "", re.S)
     if not m:
         m = re.search(r"Tablespace is missing for table [`'\"]?(?:[A-Za-z0-9_]+[`'\"]?\.[`'\"]?)?([A-Za-z0-9_]+)", stderr or "")
     if not m:
+        # (2026-12-31, Mokatu Galaxius) Table 'xiforever.accounts_pol' doesn't exist in engine (1932)
+        m = re.search(r"Table '(?:[A-Za-z0-9_]+\.)?([A-Za-z0-9_]+)' doesn't exist in engine", stderr or "")
+    if not m:
         return None
     table = m.group(1)
-    if table in player_tables(server_dir) or table in PLAYER_DATA:
+    if (table in player_tables(server_dir) or table in PLAYER_DATA) and not (home and table in PS2_DOOR_TABLES):
         return None
     return table if os.path.isfile(os.path.join(server_dir, "sql", table + ".sql")) else None
+
+
+def _set_aside_table_file(kit, cfg, table, run, log):
+    """A dropped damaged table can leave its data file behind, and the database then refuses to make the table again
+    ("Tablespace already exists"). Moves that file to backups/damaged-tables; deletes nothing."""
+    import launcher_setup as setup
+    try:
+        said = setup.sql(cfg["mariadb_dir"], int(cfg.get("db_port", 3306)), cfg["db_user"], cfg["db_pass"],
+                         "SELECT @@datadir", database=cfg["db_name"], run=run)
+        lines = [line.strip() for line in str(said or "").splitlines() if line.strip()]
+        if not lines:
+            return
+        left = os.path.join(lines[-1], cfg["db_name"], table + ".ibd")
+        if not os.path.isfile(left):
+            return
+        folder = os.path.join(kit, "backups", "damaged-tables")
+        os.makedirs(folder, exist_ok=True)
+        os.replace(left, os.path.join(folder, f"{table}-{time.strftime('%Y%m%d-%H%M%S')}.ibd"))
+    except Exception as problem:
+        log(f"The old file of the table {table} could not be moved away ({problem}).")
 
 
 def player_tables(server_dir):
@@ -1100,7 +1128,8 @@ def _save_database_first(kit, cfg, server, release, log, run):
             break
         except (RuntimeError, launcher_trove.TroveRefusal) as e:
             said = str(e)
-            broken = None if isinstance(e, launcher_trove.TroveRefusal) else broken_game_table(said, server)
+            broken = None if isinstance(e, launcher_trove.TroveRefusal) else broken_game_table(
+                said, server, home=not os.path.isfile(os.path.join(kit, "world.json")))
             if broken is None or broken in dropped or len(dropped) >= 20:
                 raise RuntimeError("Could not save the database, so nothing was changed: " + said[-300:])
         # (2026-11-30, Unleashable: "Tablespace is missing for a table" on abilities_charges) a game-data table whose
@@ -1108,6 +1137,7 @@ def _save_database_first(kit, cfg, server, release, log, run):
         # so it is dropped and the save is tried again. A broken player table still stops the update.
         setup.sql(cfg["mariadb_dir"], int(cfg.get("db_port", 3306)), cfg["db_user"], cfg["db_pass"],
                   f"DROP TABLE IF EXISTS `{broken}`", database=cfg["db_name"], run=run)
+        _set_aside_table_file(kit, cfg, broken, run, log)
         dropped.append(broken)
         log(f"The game-data table {broken} was damaged (its file is missing); it is made again from the new version.")
     return dump

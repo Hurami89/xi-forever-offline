@@ -5,7 +5,8 @@ and our addons) is a Windows program and runs through Proton, which the launcher
 folder. Nothing is installed system-wide and nothing needs `sudo`, so it works on the Steam Deck's read-only system too.
 
 ## What you need
-- A 64-bit Linux from 2022 or newer (SteamOS 3.5+, Bazzite, Fedora 37+, Ubuntu 22.04+, Arch, Mint 21+...).
+- A 64-bit Intel or AMD Linux system (x86-64) from 2022 or newer (SteamOS 3.5+, Bazzite, Fedora 37+, Ubuntu 22.04+, Arch, Mint 21+...).
+  The Linux server and MariaDB downloads require x86-64. There is no native ARM64 Linux package for this setup.
 - About 25 GB free: the game (about 16 GB), Proton and its runtime (about 2 GB), the server and the database.
 - **FINAL FANTASY XI**, its `SquareEnix` folder (the one with `PlayOnlineViewer` and `FINAL FANTASY XI` in it). We never
   host Square Enix's files. It can come from a Windows PC (inside `C:\Program Files (x86)\PlayOnline`, copied to a USB stick

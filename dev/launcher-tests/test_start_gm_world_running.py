@@ -10,8 +10,11 @@ import tempfile
 import textwrap
 import types
 import unittest
+from unittest.mock import Mock, patch
 
 KIT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, KIT)
+import launcher_core
 
 
 @lru_cache(None)
@@ -44,7 +47,7 @@ class StartGm(unittest.TestCase):
         exec(start_gm_of(os.path.join(KIT, "launcher_gui.pyw"), "gm_feedback"), scope)
         self.start_gm = scope["start_gm"]
         app = types.SimpleNamespace(cfg={"ashita_boot_gm": "xiforever_gm.ini"}, ashita=folder.name, running=True,
-                                    launch_boot=None, stop_requested=False, said=[], extra=[], started=[], tabs=[],
+                                    launch_boot=None, stop_requested=False, world_confirmed=True, said=[], extra=[], started=[], tabs=[],
                                     updates_tab=types.SimpleNamespace(write=self.feedback.append))
         app.gm_feedback = types.MethodType(scope["gm_feedback"], app)
         app.gm_graphics = lambda boot: None
@@ -82,11 +85,53 @@ class StartGm(unittest.TestCase):
         self.assertEqual(self.feedback, app.said)
         self.assertEqual(app.started, [])
 
+    def test_loading_does_not_erase_the_main_cards_login(self):
+        cards = Mock()
+        with patch.dict(sys.modules, {"launcher_charcards_gui": cards}):
+            self.app.world_confirmed = False
+            self.running_programs = {"xiloader"}     # a different game is already open
+            self.press()
+            self.assertIn("local world", self.feedback[-1])
+            self.app.world_confirmed = True
+            self.running_programs.clear()
+            self.press()
+            self.assertIn("still starting", self.feedback[-1])
+            cards.before_gm.assert_not_called()
+            self.assertFalse(self.app.extra)
+
     def test_beside_the_game_in_vana_client(self):
         self.running_programs = {"vana-client"}
         app = self.press()
         self.assertEqual(app.extra, [("xiforever_gm.ini", "ashita-gm.log")])
         self.assertEqual(app.said, ["Starting the GM game next to your other window..."])
+
+    def test_waiting_world_has_a_card_queued_for_the_next_worker_tick(self):
+        import launcher_charcards as cards
+        from pathlib import Path
+        app = self.app
+        script = Path(app.ashita, "scripts", "xiforever.txt")
+        script.parent.mkdir()
+        script.write_text("/load addons\n/addon load Port\n")
+        app.scripts = types.SimpleNamespace(path=str(script))
+        cards.set_autologin(script, 3)
+        pending = script.read_bytes()
+        app.world_waiting = app.world_game = True
+        self.press()
+        self.assertEqual(script.read_bytes(), pending)
+        self.assertEqual(app.extra, [])
+        self.assertIn("starting", self.feedback[-1])
+        app.world_waiting = app.world_game = False
+        self.running_programs = {"xiloader"}
+        self.press()
+        self.assertEqual(script.read_text(), "/load addons\n/addon load Port\n")
+        self.assertEqual(len(app.extra), 1)
+
+    def test_stop_in_progress_does_not_open_a_new_gm_client(self):
+        self.app.stop_requested = True
+        self.running_programs = {"vana-client"}
+        self.press()
+        self.assertEqual(self.app.extra, [])
+        self.assertIn("stopping", self.feedback[-1])
 
     def test_into_a_world_left_waiting_by_start_world(self):
         self.app.world_waiting = True
@@ -129,7 +174,8 @@ class StartGm(unittest.TestCase):
                 (5, False, False, "ashita2.log", False)):
             callbacks = []
             process = types.SimpleNamespace(poll=lambda: code)
-            linux = types.SimpleNamespace(start_game=lambda *args: process) if proton else None
+            linux = types.SimpleNamespace(start_game=lambda *args: process, game_lang=lambda _: "US",
+                                          apply_boot_lang=lambda *args: None) if proton else None
             app.after = lambda ms, fn: callbacks.append(fn)
             app.apply_game_lang = lambda boot: None
             app.apply_revamped = lambda: None
@@ -138,7 +184,8 @@ class StartGm(unittest.TestCase):
             self.feedback.clear()
             app.stop_requested = stop
             scope = {"linux": linux, "LOGS": app.ashita, "HERE": app.ashita, "os": os,
-                     "core": types.SimpleNamespace(NO_WINDOW=0, check_offline_boot=lambda *_: None),
+                     "core": types.SimpleNamespace(NO_WINDOW=0, check_offline_boot=lambda *_: None,
+                                                   ashita_attach_error=launcher_core.ashita_attach_error),
                      "subprocess": types.SimpleNamespace(Popen=lambda *args, **kw: process, STDOUT=None)}
             exec(start_gm_of(os.path.join(KIT, "launcher_gui.pyw"), "launch_extra"), scope)
             scope["launch_extra"](app, "gm.ini", log)
@@ -152,6 +199,31 @@ class StartGm(unittest.TestCase):
             if wanted:
                 self.assertIn("ashita-gm.log", app.said[0])
                 self.assertIn(f"code {code}", app.said[0])
+
+    def test_zero_exit_with_explicit_attach_failure_uses_only_the_current_gm_log(self):
+        app = self.app
+        callbacks = []
+        app.after = lambda ms, fn: callbacks.append(fn)
+        app.apply_game_lang = lambda boot: None
+        app.apply_revamped = lambda: None
+        app.logfiles = []
+        def start(*args, stdout, **kwargs):
+            stdout.write(b"[E] Injection failed --pass private\n")
+            stdout.flush()
+            return types.SimpleNamespace(poll=lambda: 0)
+        scope = dict(linux=None, LOGS=app.ashita, os=os, core=launcher_core,
+                     subprocess=types.SimpleNamespace(Popen=start, STDOUT=None))
+        exec(start_gm_of(os.path.join(KIT, "launcher_gui.pyw"), "launch_extra"), scope)
+        with patch.object(launcher_core, "check_offline_boot"):
+            for _ in range(2):
+                scope["launch_extra"](app, "gm.ini", "ashita-gm.log")
+                self.addCleanup(app.logfiles[-1].close)
+        for callback in callbacks:
+            callback()
+        self.assertEqual(len(self.feedback), 1)
+        self.assertIn("ashita-gm.log", self.feedback[0])
+        self.assertIn("could not attach", self.feedback[0])
+        self.assertNotIn("private", self.feedback[0])
 
     def test_cancelled_or_failed_gm_preflight_leaves_next_play_on_the_main_profile(self):
         self.app.running = False

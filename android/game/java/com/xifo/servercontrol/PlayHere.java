@@ -220,6 +220,7 @@ final class PlayHere {
         update();
         a.ctl(new MainActivity.Done() {
             public void run(MainActivity.Result r) {
+                if (a.isFinishing() || a.isDestroyed()) return;
                 busy = false;
                 update();
                 String problem = MainActivity.problem(r);
@@ -275,7 +276,9 @@ final class PlayHere {
 
     private void keep(String login, boolean ready, boolean thenPlay) {
         if (a.importing) return;
-        SharedPreferences.Editor e = prefs().edit().putString(ACCOUNT, login).remove(IMPORTED);
+        // The imported world can outlive this login. Keep its extra confirmation
+        // until the next import, including after reopening the app.
+        SharedPreferences.Editor e = prefs().edit().putString(ACCOUNT, login);
         if (ready) {
             e.putString(READY, login);
         } else {
@@ -300,8 +303,17 @@ final class PlayHere {
         update();
         a.ctl(new MainActivity.Done() {
             public void run(MainActivity.Result r) {
+                if (a.isFinishing() || a.isDestroyed()) return;
                 String problem = MainActivity.problem(r);
                 if (ready && problem != null && problem.startsWith("There is no player account")) {
+                    if (choosingAfterImport()) {
+                        // Recreating a missing login would start an empty roster.
+                        prefs().edit().remove(ACCOUNT).remove(READY).apply();
+                        busy = false;
+                        update();
+                        a.toast("That imported account is missing. Check Players and select your account again.");
+                        return;
+                    }
                     prefs().edit().remove(READY).apply();       // deleted under Players since: made again
                     make(login, password);
                     return;
@@ -318,6 +330,7 @@ final class PlayHere {
     private void make(final String login, final String password) {
         a.ctl(new MainActivity.Done() {
             public void run(MainActivity.Result r) {
+                if (a.isFinishing() || a.isDestroyed()) return;
                 made(login, password, MainActivity.problem(r));
             }
         }, "account-add", login, password);

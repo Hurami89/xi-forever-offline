@@ -617,6 +617,18 @@ do
     -- (2026-12-26) 22: the 18 jobs of the era and the four optional ones (Dancer, Scholar, Geomancer, Rune Fencer)
     check(same == jobs and jobs == 22, string.format('M.stock_alliance gives the Stock Alliance set of every job again (%d of %d)', same, jobs))
     check(deep(M.STOCK_TEMPLATES) == stockBefore, 'making the Stock Alliance sets changes nothing of the Stock sets')
+    -- The tankless-party and designated-tank Provoke rows both need the alliance guard, as does Flash.
+    local guarded = { PROVOKE = 0, FLASH = 0 }
+    for i, row in ipairs(M.ALLIANCE_TEMPLATES.RUN.rules) do
+        if row.target == 'TARGET' and guarded[row.name] then
+            local original = M.STOCK_TEMPLATES.RUN.rules[i]
+            local slot = row.name == 'PROVOKE' and 'cond3' or 'cond2'
+            check(row[slot] == 'MAIN_TANK_NOT_ON' and original[slot] == nil,
+                  'RUN row ' .. i .. ' guards ' .. row.name .. ' only in Stock Alliance')
+            guarded[row.name] = guarded[row.name] + 1
+        end
+    end
+    check(guarded.PROVOKE == 2 and guarded.FLASH == 1, 'RUN retains both Provoke branches and Flash')
     check(M.stock_row_key({ target = 'PARTY', kind = 'family', name = 'CURE' }) == 'PARTY family:CURE' and M.stock_row_key({ target = 'TARGET', kind = 'nuke' }) == 'TARGET nuke',
           'a Stock row is named by its target and action')
 

@@ -17,8 +17,8 @@ local function yes() return true end
 local frames, starts, ends, prompts, scroll, presses = 0, 0, 0, 0, nil, 0
 local pressed, visible, title, screen = false, true, false, {450, 300}
 local pos, size, limits
-S = {sheetOpen = {true}, sheetFresh = true, sheetSlot = 1}
-X = {windowColors = noop, vars = noop, pushFont = noop, popFont = noop,
+S = {sheetOpen = {true}, sheetFresh = true, sheetSlot = 1, queue = {}, sheetWaitUntil = 1}
+X = {inWorld = yes, windowColors = noop, vars = noop, pushFont = noop, popFont = noop,
      sheetShown = noop, orderedMates = function() return {} end, fit = noop,
      draftTick = noop, draftPrompt = function() prompts = prompts + 1 end}
 U = {push = noop, pop = noop, esc = {window = noop}}

@@ -147,9 +147,36 @@ def resolve_mariadb(fetch, linux=None, series=None):
                        "into the mariadb folder.")
 
 
+def valid_mariadb_package(path, sha256=None):
+    """Check the program and the complete archive before extracting any files."""
+    import hashlib
+    import tarfile
+    import zlib
+    try:
+        if sha256:
+            digest = hashlib.sha256()
+            with open(path, "rb") as handle:
+                for block in iter(lambda: handle.read(1 << 20), b""):
+                    digest.update(block)
+            if digest.hexdigest() != sha256.lower():
+                return False
+        if path.endswith(".zip"):
+            with zipfile.ZipFile(path) as archive:
+                return (any(info.filename.partition("/")[2] == "bin/mariadbd.exe" and info.file_size
+                            for info in archive.infolist()) and archive.testzip() is None)
+        # is_tarfile accepts just a header. Read through to the gzip trailer.
+        with tarfile.open(path, "r:gz") as archive:
+            members = archive.getmembers()
+            while archive.fileobj.read(1 << 20):
+                pass
+            return any(info.name.partition("/")[2] == "bin/mariadbd" and info.isfile() and info.size
+                       for info in members)
+    except (OSError, EOFError, RuntimeError, tarfile.TarError, zipfile.BadZipFile, zlib.error):
+        return False
+
+
 def local_mariadb_package(folder, linux=None):
     """A complete MariaDB package already in downloads/mariadb (downloaded before, or put there by hand), else None."""
-    import tarfile
     try:
         names = sorted(os.listdir(folder), reverse=True)
     except OSError:
@@ -158,11 +185,7 @@ def local_mariadb_package(folder, linux=None):
         path = os.path.join(folder, name)
         if not mariadb_package_wanted(name, linux) or not os.path.isfile(path):
             continue
-        try:
-            ok = zipfile.is_zipfile(path) if name.endswith(".zip") else tarfile.is_tarfile(path)
-        except OSError:
-            ok = False
-        if ok:
+        if valid_mariadb_package(path):
             return path
     return None
 
@@ -173,6 +196,31 @@ def mariadb_archive_url(found, linux=None):
     sub = ("bintar-linux-systemd-x86_64" if "systemd" in found["name"] else "bintar-linux-x86_64") if linux \
         else "winx64-packages"
     return f"https://archive.mariadb.org/mariadb-{found['version']}/{sub}/{found['name']}"
+
+
+def download_mariadb_package(folder, found, tp, fetch, log):
+    """Keep damaged downloads for inspection. A timeout can resume the same partial file."""
+    name = found["name"]
+    if not name or any(c in name for c in ("/", "\\", ":")) or name in (".", ".."):
+        raise RuntimeError("Unexpected MariaDB package name.")
+    path = os.path.join(folder, name)
+    retry = 0
+    for mirror, url in enumerate((found["url"], mariadb_archive_url(found))):
+        # download_file reuses any final file. Skip rejected copies, not unfinished .part files.
+        while os.path.lexists(path):
+            if retry and os.path.isfile(path) and valid_mariadb_package(path, found.get("sha256")):
+                return path
+            retry += 1
+            path = os.path.join(folder, "retry" if retry == 1 else f"retry-{retry}", name)
+        try:
+            tp.download_file(url, path, log=log, sha256=found.get("sha256"), fetch=fetch)
+            if not valid_mariadb_package(path):
+                raise OSError("The MariaDB package is incomplete or damaged")
+            return path
+        except (OSError, RuntimeError) as problem:
+            if mirror:
+                raise RuntimeError(mariadb_by_hand(folder, problem)) from problem
+            log(f"   The download failed ({problem}). Trying MariaDB's archive server instead...")
 
 
 def mariadb_by_hand(folder, problem):
@@ -1000,12 +1048,21 @@ def same_path(a, b):
 
 def again_choices(kit, cfg):
     """What the setup window starts from when it is run again: this install's own folders, account and world."""
+    import launcher_core as core
     layout = default_layout(kit)
+    world = cfg.get("world") or "living"
+    if os.path.exists(core.rates_path(kit)):
+        # Setup uses this value to decide whether to download the local AI model.
+        # The original installation choice may predate a switch to Quiet World.
+        try:
+            world = core.world_of(core.load_rates(kit, strict=True))
+        except (OSError, ValueError, TypeError, OverflowError):
+            world = "custom"  # unreadable rules are left untouched, no automatic AI download
     return {"ffxi_dir": cfg.get("ffxi_client_dir") or "", "ashita_dir": cfg.get("ashita_dir") or layout["ashita_dir"],
             "server_dir": cfg.get("server_dir") or layout["server_dir"],
             "mariadb_dir": cfg.get("mariadb_dir") or layout["mariadb_dir"],
             "login": cfg.get("game_user") or "player1", "password": cfg.get("game_pass") or "",
-            "world": cfg.get("world") or "living"}
+            "world": world}
 
 
 def update_config(kit, values, drop=()):
@@ -1322,6 +1379,16 @@ def install_free_games(kit, crystalboy_cfg):
 
 
 # ----- the whole setup -----
+def linux_package_warning():
+    """Identify native ARM Linux without blocking a working emulated installation."""
+    if IS_LINUX:
+        import platform
+        if platform.machine().lower() in ("arm64", "aarch64"):
+            return ("This is ARM64 Linux. The bundled Linux server and MariaDB require x86-64. "
+                    "There is no native ARM64 build of these downloads.")
+    return ""
+
+
 def run_setup(kit, choices, tp, log=print, fetch=None, run=subprocess.run, popen=subprocess.Popen, again=None):
     """choices: ffxi_dir, ashita_dir, server_dir, mariadb_dir, world, population, interface, extras (list of
     thirdparty ids), login, password. Every step can be run again: what is already there is kept.
@@ -1336,6 +1403,9 @@ def run_setup(kit, choices, tp, log=print, fetch=None, run=subprocess.run, popen
         choices["login"], choices["password"], choices["world"] = start["login"], start["password"], start["world"]
         log("Setup again: your world, characters and settings are kept.")
     ashita, server, mdb = choices["ashita_dir"], choices["server_dir"], choices["mariadb_dir"]
+    architecture = linux_package_warning()
+    if architecture:
+        log(architecture)
 
     if IS_MAC:
         import launcher_macos
@@ -1503,19 +1573,11 @@ def run_setup(kit, choices, tp, log=print, fetch=None, run=subprocess.run, popen
         except OSError as problem:
             raise RuntimeError(mariadb_by_hand(folder, problem)) from problem
         log(f"Downloading MariaDB {found['version']}...")
-        path = os.path.join(folder, found["name"])
         # (2026-11-23, Art-Machine: setup sat on "Downloading MariaDB" with no sign of life) streamed to disk on Windows
         # too: a progress line every 10%, a stalled mirror gives up after 60 s instead of 30 minutes, a second try
         # carries on from the part already downloaded, and a zip already in downloads\mariadb is used as it is.
         log(f"   (from {found['url'].split('/')[2] if '//' in found['url'] else 'mariadb.org'}; about 100 MB on Windows)")
-        try:
-            tp.download_file(found["url"], path, log=log, sha256=found.get("sha256"), fetch=fetch)
-        except OSError as problem:                     # the mirror timed out: MariaDB's own archive has every release
-            log(f"   The download stopped ({problem}); trying MariaDB's archive server instead...")
-            try:
-                tp.download_file(mariadb_archive_url(found), path, log=log, sha256=found.get("sha256"), fetch=fetch)
-            except OSError as again:
-                raise RuntimeError(mariadb_by_hand(folder, again)) from again
+        path = download_mariadb_package(folder, found, tp, fetch, log)
         unpack_package(path, mdb)
     if IS_LINUX:
         still = fill_missing_libs(mdb, os.path.join(kit, *COMPAT_LIBS), log=log)
@@ -1531,7 +1593,12 @@ def run_setup(kit, choices, tp, log=print, fetch=None, run=subprocess.run, popen
         with open(secrets_file, "w", encoding="utf-8") as handle:
             json.dump(keys, handle)
     import launcher_mariadb_fallback          # (2026-12-02, Dawn Charis) a brand-new 11.4 that freezes: MariaDB 10.11 instead
-    proc = launcher_mariadb_fallback.init_and_start(sys.modules[__name__], mdb, keys, kit, fetch, log=log, run=run, popen=popen)
+    try:
+        proc = launcher_mariadb_fallback.init_and_start(sys.modules[__name__], mdb, keys, kit, fetch, log=log, run=run, popen=popen)
+    except (OSError, RuntimeError) as problem:
+        if architecture:
+            raise RuntimeError(f"{architecture}\n\n{problem}") from problem
+        raise
     try:
         if not IS_WINDOWS:
             set_root_password(mdb, keys["port"], keys["root"], run=run)

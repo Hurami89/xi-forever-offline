@@ -17,7 +17,13 @@ COLS = ["charname", "pos_zone", "pos_prevzone", "moghouse", "nation"]
 
 class OwnHouse(unittest.TestCase):
     def test_in_a_mog_house_it_is_the_characters_own_here(self):
-        self.assertEqual(lp._own_house(COLS, ["Wife", 0, 234, 1, 1], 7), ["Wife", 0, 234, 7, 1])
+        self.assertEqual(lp._own_house(COLS, ["Wife", 0, 234, 1, 1], 7), ["Wife", 234, 234, 7, 1])
+
+    def test_house_map_matches_lobby_without_moving_other_characters(self):
+        for zone, previous, house in ((234, 235, 42), (0, 230, 0), (0, 0, 42), (0, None, 42)):
+            with self.subTest(zone=zone, previous=previous, house=house):
+                self.assertEqual(lp._own_house(COLS, ["Hero", zone, previous, house, 0], 9),
+                                 ["Hero", zone, previous, 9 if house else 0, 0])
 
     def test_outside_a_mog_house_nothing_changes(self):
         self.assertEqual(lp._own_house(COLS, ["Wife", 234, 234, 0, 1], 7), ["Wife", 234, 234, 0, 1])

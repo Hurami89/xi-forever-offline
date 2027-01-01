@@ -91,6 +91,8 @@ FIXED = {2: {"main.HOMEPOINT_TELEPORT": 0, "main.ENABLE_SURVIVAL_GUIDE": 0},
 ERA_PROFILE = {
     # experience, loot and gil: 1x
     "map.EXP_RATE": 1.0, "main.EXP_RATE": 1.0, "main.BOOK_EXP_RATE": 1.0, "main.ROE_EXP_RATE": 1.0, "map.CAPACITY_RATE": 1.0,
+    # (2026-12-31, Dexee; Hurami: yes, Era and Era+) a death costs experience from level 4, as until May 2011, not from 31
+    "era_exp_loss": True,
     "map.EXP_LOSS_RATE": 1.0, "main.EXP_CHAIN_TIME_MULTIPLIER": 1.0, "main.FAME_RATE": 1.0, "main.ASSAULT_POINT_RATE": 1.0,
     "main.SPARKS_RATE": 1.0, "map.DROP_RATE_MULTIPLIER": 1.0, "map.MOB_GIL_MULTIPLIER": 1.0, "map.ALL_MOBS_GIL_BONUS": 0,
     "main.GIL_RATE": 1.0, "main.TABS_RATE": 1.0, "main.CASKET_DROP_RATE": 0.15, "main.AH_PRICE_RATE": 1.0,

@@ -1506,9 +1506,11 @@ def keep_visit(cfg, kit, row, log=print, post=None, connect=None, now=None):
     return result
 
 
-def _confirm_return(host, generation, post, already):
+def _confirm_return(host, generation, post, already, *, before_send=None):
     """After a successful import, retry only the receipt for the same offline visit."""
     receipt = {"op": "confirm_home", "generation": generation}
+    if before_send is not None:
+        before_send()
     try:
         _guest_call(host, receipt, timeout=30, post=post)
         return
@@ -1523,7 +1525,31 @@ def _confirm_return(host, generation, post, already):
         if (status.get("state") != "left" or status.get("online") is not False
                 or type(status.get("generation")) is not int or status["generation"] != generation):
             raise
+        if before_send is not None:
+            before_send()
         _guest_call(host, receipt, timeout=5, post=post)
+
+
+def _saved_receipt(connect, visit, delivered=False):
+    conn = connect()
+    try:
+        return pp.pending_receipt(conn, visit, delivered=delivered)
+    finally:
+        conn.close()
+
+
+def retry_return_receipt(cfg, visit, post=None, connect=None):
+    """Resend only a committed return's receipt. Never fetch or import a second copy."""
+    connect = connect or (lambda: pp.connect(cfg))
+    host = _saved_receipt(connect, visit)
+    status, _ = _guest_call(host, {"op": "status"}, timeout=5, post=post)
+    if status.get("state") not in ("gone", "locker"):
+        if (status.get("state") != "left" or status.get("online") is not False
+                or type(status.get("generation")) is not int or status["generation"] != visit[2]
+                or _saved_receipt(connect, visit) != host):
+            raise CoopError("The host does not have the same offline return. Keep both copies and check the visit.")
+        _confirm_return(host, visit[2], post, already=True)
+    _saved_receipt(connect, visit, delivered=True)
 
 
 def come_home(cfg, kit, charid, force=False, log=print, post=None, connect=None):
@@ -1545,15 +1571,32 @@ def come_home(cfg, kit, charid, force=False, log=print, post=None, connect=None)
             raise Refused(str(e) + " Take back brings the character home as it last was.", "bad")
     finally:
         conn.close()
+    visit = (int(charid), row.get("nonce"), reply.get("generation"))
+
+    def verify_home():
+        # A timeout can leave enough time to switch worlds. Reopen the guest
+        # database before each send and keep the checkpoint on a mismatch.
+        saved = _saved_receipt(connect, visit)
+        if any(saved.get(key) != host[key] for key in ("guest_id", "gkey")):
+            raise pp.PassportError("The return no longer matches the host. Keep both saves and check the visit.")
+
+    checked = host.get("guest_id") and host.get("gkey") and not result.get("already")
     if host.get("open"):                      # that world keeps the character's place: note where, and until when
         try:
             remember_place(kit, row, host)
         except Exception:
             pass
     try:
-        _confirm_return(host, reply.get("generation"), post, result.get("already"))
+        _confirm_return(host, visit[2], post, result.get("already"), before_send=verify_home if checked else None)
     except CoopError:                         # the host keeps the spent copy until it hears; nothing is lost either way
-        result.setdefault("notes", []).append("Your friend's launcher has not been told yet that the trip home is done.")
+        result.setdefault("notes", []).append("Your friend's launcher has not been told yet that the trip home is done. "
+                                               "When playable at home, use Check returns in Co-op.")
+    else:
+        if host.get("gkey") and not result.get("already"):
+            try:
+                _saved_receipt(connect, visit, delivered=True)
+            except Exception:
+                log("The trip is complete. Use Check returns to refresh the local receipt.")
     _remove(checkpoint_file(kit, charid))
     try:
         copy_user_folder(cfg.get("ffxi_client_dir"), host.get("host_charid"), charid)
@@ -1638,15 +1681,14 @@ def cancel_visit(cfg, kit, charid, log=print, connect=None):
 def load_return_file(cfg, kit, path, connect=None):
     """A going-home passport the host sent as a file (when the two launchers could not talk)."""
     with open(path, "rb") as handle:
-        data = handle.read()
+        data = handle.read(pp.MAX_PASSPORT_BYTES + 1)
     connect = connect or (lambda: pp.connect(cfg))
-    try:                                      # a file from an open world is checked like anything else it sends
-        strict = bool(_away_row(cfg, int((pp.unpack(data).get("home") or {}).get("charid", 0)), connect)["host"].get("open"))
-    except Exception:
-        strict = False
+    if pp.unpack(data).get("kind") != "return":
+        raise pp.PassportError("Choose the host's final return file. Keep any checkpoints separately.")
     conn = connect()
     try:
-        return pp.come_home(conn, data, backup_dir=os.path.join(kit, "backups", "coop"), strict=strict)
+        # come_home reads the open-world policy from the locked trip.
+        return pp.come_home(conn, data, backup_dir=os.path.join(kit, "backups", "coop"))
     finally:
         conn.close()
 

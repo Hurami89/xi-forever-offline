@@ -336,7 +336,7 @@ class World:
             for note in core.apply_rates(self.cfg["server_dir"], dict(self.rates, coop_hosting=self.hosting, crowds_chat_ai=self.cloud_chat())):
                 self.say(note)
         except Exception as e:
-            self.say(f"Could not apply the rates ({e}) - starting with the server's normal settings.")
+            raise WorldError(f"Could not apply the world settings ({e}). Check the server files and restart.") from e
         # (2026-11-25) the HARDCORE server files, as PLAY writes them: this world's hardcore switches, open or not, and on
         # The Hub whether visitors play at the rates they bring from home (hardcore.json "visitor_rates")
         try:
@@ -363,26 +363,21 @@ class World:
         return core.start_server(self.cfg, name, self.logs)
 
     def wait_for_map(self):
-        """Waits for the map server to say it is ready (as PLAY does: as long as its log keeps growing, at most ten
-        minutes). WorldError when a server stops meanwhile."""
-        cfg, start = self.cfg, self.clock()
-        offset, grew, last_size = 0, self.clock(), core.log_size(self.logs, "xi_map")
-        while self.clock() - start < cfg.get("map_max_wait_seconds", 600):
+        """Accept visitors only after the map finishes startup, even on a slow or silent host."""
+        start, offset = self.clock(), 0
+        limit = self.cfg.get("map_max_wait_seconds", 600)
+        while True:
             if self.stopping.is_set():
                 raise WorldError("Stopped while the world was loading.")
             self.check_servers()
             ready, offset = core.map_ready_from(self.logs, offset)
+            elapsed = self.clock() - start
             if ready:
-                break
-            size = core.log_size(self.logs, "xi_map")
-            if size != last_size:
-                last_size, grew = size, self.clock()
-            if self.clock() - start > cfg.get("map_wait_seconds", 25) and size == 0:
-                break                                    # the log cannot be read: carry on after the fixed wait
-            if self.clock() - grew > 90:
-                break                                    # the log has stopped moving: carry on instead of waiting for ever
+                self.check_servers()
+                return int(elapsed)
+            if elapsed >= limit:
+                raise WorldError(f"xi_map did not confirm startup within {int(elapsed)} seconds. Check logs/xi_map.log.")
             self.sleep(1)
-        return int(self.clock() - start)
 
     def check_servers(self):
         for name, proc in self.procs.items():

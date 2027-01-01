@@ -637,14 +637,21 @@ class Keeping(WorldCase):
         self.installed(server=self.NEW_SERVER)
         self.assertEqual(self.world().run(), keep.RESTART_CODE)
         world = self.world()
-        world.map_says = "still loading\n"                                         # (the start gives up waiting; the servers live)
+        world.map_says = "still loading\n"
+        ready_at = world.clock() + 125
+
+        def slow_load(seconds):
+            world.pass_time(seconds)
+            if world.clock() >= ready_at and not core.map_ready(world.logs):
+                self.assertEqual((world.state, keep.load_state(self.kit_host)["state"]), ("starting", "trying"))
+                self.assertIsNone(world.host)
+                with open(os.path.join(world.logs, "xi_map.log"), "ab") as handle:
+                    handle.write(b"the map server is ready to work\n")
+
+        world.sleep = slow_load
         world.start()
-        self.assertEqual((world.state, keep.load_state(self.kit_host)["state"]), ("running", "trying"))
-        world.tick()
-        self.assertEqual(keep.load_state(self.kit_host)["state"], "trying")
-        with open(os.path.join(self.kit_host, "logs", "xi_map.log"), "ab") as handle:
-            handle.write(b"the map server is ready to work\n")
-        world.tick()
+        self.assertGreaterEqual(world.clock(), ready_at)
+        self.assertEqual(world.state, "running")
         self.assertIsNone(keep.load_state(self.kit_host))
         self.assertIn("This world is now on v0.3.3.", world.lines)
 

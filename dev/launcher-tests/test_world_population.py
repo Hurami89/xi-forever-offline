@@ -17,6 +17,28 @@ class Population(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
 
+    def test_rules_cards_preserve_the_world_after_play_and_restart(self):
+        import launcher_presets
+        import launcher_settings
+        for world in (*core.WORLD_SWITCHES, "custom"):
+            for name in launcher_presets.NAMES:
+                with self.subTest(world=world, preset=name):
+                    before = core.apply_world(core.RATE_DEFAULTS, world, "small")
+                    if world == "custom":
+                        before.update(bots=False, crowds=True, squad_chat=False, squad_chat_written=True)
+                    # The GUI overlays just these keys. Its preset comparison uses apply_preset.
+                    card = core.RATE_PRESETS[name]
+                    self.assertTrue(set(core.WORLD_SWITCHES["quiet"]).isdisjoint(card))
+                    selected = core.lock_player_rates({**before, **card})
+                    self.assertEqual(core.lock_player_rates(core.apply_preset(before, name)), selected)
+                    core.save_rates(self.root, selected)
+                    after = core.load_rates(self.root)
+                    self.assertEqual(core.world_of(after), world)
+                    self.assertEqual(after["squad_chat_written"], before["squad_chat_written"])
+                    self.assertEqual(core.needs_ai(after), core.needs_ai(before))
+                    self.assertEqual(after["map.EXP_RATE"], card["map.EXP_RATE"])
+                    self.assertEqual(launcher_settings.preset_now(core, after, launcher_presets.NAMES, True), name)
+
     def test_quiet_profile_round_trip_keeps_limits_inactive(self):
         for value in ("false", "OFF", " 0 ", "No", 0, False):
             with self.subTest(value=value):
@@ -45,6 +67,42 @@ class Population(unittest.TestCase):
             rates = core.load_rates(self.root)
             for key in saved.keys() - {"defaults_version"}:
                 self.assertEqual(rates[key], saved[key])
+
+    def test_read_failure_keeps_original_until_next_launch_or_retry(self):
+        path = Path(__file__).resolve().parents[2] / "launcher_gui.pyw"
+        tree = ast.parse(path.read_text(encoding="utf-8-sig"))
+        app = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "App")
+        methods = [n for n in app.body if isinstance(n, ast.FunctionDef)
+                   and n.name in ("load_rules", "save_rules", "save_play_choices")]
+        box = Mock()
+        ns = dict(core=core, HERE=self.root, messagebox=box)
+        exec(compile(ast.Module(body=methods, type_ignores=[]), str(path), "exec"), ns)
+        # A brand new installation can still save.
+        self.assertEqual(ns["load_rules"](self), core.RATE_DEFAULTS)
+        box.askretrycancel.assert_not_called()
+        quiet = core.apply_world(core.RATE_DEFAULTS, "quiet")
+        ns["save_rules"](self, quiet)
+        saved = self.root / "rates.json"
+        good = saved.read_bytes()
+        box.askretrycancel.return_value = False
+        with patch("builtins.open", side_effect=PermissionError("locked")):
+            self.saved_play_rates = ns["load_rules"](self)
+        ns["save_play_choices"](self, port_window=True)
+        ns["save_rules"](self, core.RATE_DEFAULTS)
+        self.assertEqual(saved.read_bytes(), good)
+        for broken in (b'{"bots":false,', b'[]', b'\x80'):
+            saved.write_bytes(broken)
+            self.saved_play_rates = ns["load_rules"](self)
+            ns["save_rules"](self, core.RATE_DEFAULTS)
+            ns["save_play_choices"](self, bots_head_start_done=True)
+            self.assertEqual(saved.read_bytes(), broken)
+        def repair(*args, **kwargs):
+            saved.write_bytes(good)
+            return True
+        box.askretrycancel.side_effect = repair
+        self.assertEqual(core.world_of(ns["load_rules"](self)), "quiet")
+        ns["save_rules"](self, dict(quiet, xitrove=True))
+        self.assertTrue(core.load_rates(self.root)["xitrove"])
 
     def test_quiet_blue_caskets_and_trove_after_interrupted_save(self):
         rates = core.apply_world(core.RATE_DEFAULTS, "quiet")
@@ -106,6 +164,32 @@ class Population(unittest.TestCase):
         self.assertEqual(rates["bots_online"], 0)
         self.assertFalse(rates["squad_chat"])
         self.assertTrue(rates["squad_chat_written"])
+
+    def test_setup_world_is_the_fallback_only_when_no_switch_was_saved(self):
+        (self.root / "config.json").write_text('{"world": "quiet"}')
+        self.assertEqual(core.world_of(core.load_rates(self.root, strict=True)), "quiet")
+        core.save_rates(self.root, {"map.EXP_RATE": 4, "main.BLUE_CASKET_ITEMS": 1, "xitrove": True})
+        rates = core.load_rates(self.root, strict=True)
+        self.assertFalse(core.needs_ai(rates))
+        self.assertEqual(core.world_of(rates), "quiet")
+        self.assertEqual(rates["map.EXP_RATE"], 4)
+        self.assertTrue(rates["xitrove"])
+        self.assertEqual(rates["main.BLUE_CASKET_ITEMS"], 1)
+        for world in ("living_ai", "living"):
+            core.save_rates(self.root, core.apply_world(rates, world))
+            self.assertEqual(core.world_of(core.load_rates(self.root)), world)
+        core.save_rates(self.root, {"bots": False})
+        self.assertEqual(core.world_of(core.load_rates(self.root)), "custom")
+
+    def test_setup_again_does_not_request_the_old_worlds_ai_download(self):
+        import launcher_setup as setup
+        cfg = {"world": "living_ai"}
+        for world in ("quiet", "living", "living_ai"):
+            core.save_rates(self.root, core.apply_world(core.RATE_DEFAULTS, world))
+            self.assertEqual(setup.again_choices(self.root, cfg)["world"], world)
+        (self.root / "rates.json").write_text("{")
+        self.assertNotEqual(setup.again_choices(self.root, cfg)["world"], "living_ai")
+        self.assertEqual((self.root / "rates.json").read_text(), "{")
 
 
 if __name__ == "__main__":

@@ -93,6 +93,7 @@ local V = {
     who = nil, whoPicked = false, me = nil,
     picked = {},            -- slot -> true
     campId = nil, hours = 2,
+    previewCamp = nil, previewFoe = 1,    -- local display choices only, never sent
     report = nil, replay = nil, how = false, allPast = false, confirm = nil,
     resize = nil,           -- a size asked for with /venture size: applied once
     counter = 0,
@@ -368,18 +369,22 @@ end
 -- the app's look (its Dark Fantasy colours) and words
 -----------------------------------------------------------------------
 local TH = {
-    ink = '#F0EDE2', dim = '#B5BFD2', link = '#F0CC83', err = '#F08070', good = '#9BC78A',
-    back = 'rgba(6,12,30,0.97)', winBg = 'rgba(12,20,45,0.96)', paneBg = 'rgba(4,9,28,0.64)', paneEdge = '#7184AB',
-    rowLine = 'rgba(175,195,231,0.18)', rowPressed = 'rgba(102,145,208,0.36)', rowHover = 'rgba(102,145,208,0.17)', title = '#F5D693',
-    btn = { '#41578E', '#273D73', '#182956' }, btnEdge = '#A3B2D5', btnText = '#F5D693',
-    primary = { '#F5D693', '#D6AE64', '#B38B48' }, primaryEdge = '#F3DFA0', primaryText = '#1A0F06',
+    ink = '#FFF3DC', dim = '#B8CDD9', link = '#88EBF4', err = '#FF9985', good = '#94EACA',
+    back = 'rgba(4,13,25,0.97)', winBg = 'rgba(13,31,51,0.98)', paneBg = 'rgba(4,13,27,0.68)', paneEdge = '#607486',
+    rowLine = 'rgba(174,209,226,0.17)', rowPressed = 'rgba(40,130,163,0.27)', rowHover = 'rgba(123,196,221,0.13)', title = '#FFDF9E',
+    btn = { '#335368', '#19374B', '#10283D' }, btnEdge = '#7B9CAB', btnText = '#FBF4DE',
+    primary = { '#FFEDB7', '#ECC482', '#C79147' }, primaryEdge = '#FFF0C0', primaryText = '#1A1720',
     off = { '#26314B', '#161F38' }, offText = '#9BA6BA',
-    on = '#D6AE64', onEdge = '#F3DFA0', onText = '#1A0F06',
-    barBg = 'rgba(0,0,0,0.5)', barFill = '#D6AE64',
-    silver = '#A8B4CF', gilt = '#E6C477', midnight = { '#263E69', '#091331' }, pearl = '#E9ECF7',
+    on = '#E6BC73', onEdge = '#FFDE9B', onText = '#0B1A2A',
+    barBg = '#040F1D', barFill = '#6FE2EE',
+    silver = '#7398AC', gilt = '#E6C477', midnight = { '#234358', '#10273D' }, pearl = '#EEF6FF',
 };
 local RACE = { 'Hume', 'Hume', 'Elvaan', 'Elvaan', 'Tarutaru', 'Tarutaru', 'Mithra', 'Galka' };
 local JOBS = Stage.JOBS;
+local ROLE = { WAR='Warrior', MNK='Monk', WHM='White Mage', BLM='Black Mage', RDM='Red Mage', THF='Thief',
+    PLD='Paladin', DRK='Dark Knight', BST='Beastmaster', BRD='Bard', RNG='Ranger', SAM='Samurai', NIN='Ninja',
+    DRG='Dragoon', SMN='Summoner', BLU='Blue Mage', COR='Corsair', PUP='Puppetmaster', DNC='Dancer',
+    SCH='Scholar', GEO='Geomancer', RUN='Rune Fencer' };
 
 local function n(v)
     local s = tostring(math.floor((tonumber(v) or 0) + 0.5));
@@ -529,9 +534,12 @@ local function button(id, label, x, y, w, h, kind, size)
             fill = r;
         end
         local edge = kind == 'primary' and TH.primaryEdge or (kind == 'on' and TH.onEdge or TH.btnEdge);
-        gfx.rect(x, y, x + w, y + h, gfx.col(edge), 3);
+        gfx.rect(x, y, x + w, y + h, gfx.col(hover and TH.title or edge), 3);
         gfx.vgrad(x + 1, y + 1, x + w - 1, y + h - 1, fill);
-        gfx.rect(x + 2, y + 2, x + w - 2, y + 1 + (h - 2) * 0.45, gfx.col('#FFFFFF', hover and 0.10 or 0.05));
+        gfx.rect(x + 2, y + 2, x + w - 2, y + 3, gfx.col('#FFFFFF', hover and 0.46 or 0.16));
+        if kind == 'primary' or kind == 'on' then
+            gfx.frame(x + 2, y + 2, x + w - 2, y + h - 2, gfx.col('#825223', 0.52));
+        end
         local col = kind == 'primary' and TH.primaryText or (kind == 'off' and TH.offText or (kind == 'on' and TH.onText or TH.btnText));
         local text = gfx.fit(label, size, w - 6);
         gfx.text(x + (w - gfx.width(text, size)) / 2, y + (h - size) / 2 - 1, gfx.col(col), text, size, kind == 'primary');
@@ -548,8 +556,15 @@ end
 local function strip(x, y, w, title, right)
     local size = tiny();
     if not gfx.dry then
-        gfx.text(x + px(4), y + px(7), gfx.col(TH.dim), title:upper(), size, true);
-        if right then gfx.text(x + w - px(4) - gfx.width(right, size), y + px(7), gfx.col(TH.dim), right, size); end
+        local left = x + px(8);
+        local key = gfx.fit(title:upper(), size, w - px(14), true);
+        gfx.rect(x, y + px(8), x + px(2), y + px(7) + size, gfx.col(TH.gilt));
+        gfx.text(left, y + px(7), gfx.col(TH.title), key, size, true);
+        local room = w - gfx.width(key, size, true) - px(20);
+        if right and room > size * 3 then
+            local hint = gfx.fit(right, size, room);
+            gfx.text(x + w - px(4) - gfx.width(hint, size), y + px(7), gfx.col(TH.dim), hint, size);
+        end
     end
     return px(7) + lineH(size) + px(3);
 end
@@ -570,11 +585,12 @@ local function card(x, y, w, title, opts, draw)
         if clicked then opts.click(); end
     end
     if not gfx.dry and h > 0 then
-        gfx.rect(x, y, x + w, y + h, gfx.col(TH.paneEdge), 8);
-        gfx.rect(x + 1, y + 1, x + w - 1, y + h - 1, gfx.col(TH.winBg), 7);
+        gfx.rect(x, y, x + w, y + h, gfx.col(over and TH.gilt or TH.paneEdge), 4);
+        gfx.rect(x + 1, y + 1, x + w - 1, y + h - 1, gfx.col(TH.winBg), 3);
         if over then gfx.rect(x + 1, y + 1, x + w - 1, y + h - 1, gfx.col(TH.rowHover), 7); end
         if titleH > 0 then
             gfx.vgrad(x + 2, y + 2, x + w - 2, y + titleH, TH.midnight, nil, 10);
+            gfx.rect(x + 1, y, x + w - 1, y + 1, gfx.col(TH.gilt));
             local dx, dy = x + px(12), y + math.floor(titleH / 2);
             for j = -3, 3 do
                 local r = 3 - math.abs(j);
@@ -584,8 +600,9 @@ local function card(x, y, w, title, opts, draw)
             title = title:upper();
             local room = w - px(34);
             if opts.right then
-                local rw = gfx.width(opts.right, small());
-                gfx.text(x + w - px(10) - rw, y + (titleH - small()) / 2, gfx.col(TH.dim), opts.right, small());
+                local value = gfx.fit(opts.right, small(), room * 0.54);
+                local rw = gfx.width(value, small());
+                gfx.text(x + w - px(10) - rw, y + (titleH - small()) / 2, gfx.col(TH.link), value, small());
                 room = room - rw - px(10);
             end
             if opts.close then room = room - px(26); end
@@ -656,6 +673,34 @@ end
 local function campsOf(v)
     if v and v.src == 'hub' and V.camps.hub then return V.camps.hub; end
     return V.camps.here;
+end
+
+-- A visual selector for camp opponents. Its state is deliberately separate from
+-- the squad slots and camp request. Live encounters always come from the plan.
+local function opponentPicker(x, y, w, camp, selected)
+    local list = camp.mobs or {};
+    if #list < 2 then return 0; end
+    local h = strip(x, y, w, 'Preview enemy', list[selected].name);
+    local gap = px(6);
+    local side = math.min(px(45), math.floor((w + gap) / #list) - gap);
+    if side < 12 then return 0; end
+    local start = x + math.floor((w - #list * (side + gap) + gap) / 2);
+    for i, mob in ipairs(list) do
+        local left, top = start + (i - 1) * (side + gap), y + h + px(2);
+        local click, hover = hit('foe' .. camp.id .. '_' .. i, left, top, side, side);
+        if click then V.previewFoe = i; end
+        if not gfx.dry then
+            local active = V.previewFoe == i;
+            gfx.vgrad(left, top, left + side, top + side, TH.midnight, nil, 6);
+            if hover or active then gfx.rect(left, top, left + side, top + side, gfx.col(active and TH.rowPressed or TH.rowHover)); end
+            if not Stage.foePortrait(left, top, side, mob, camp.scene) then
+                local label = tostring(i);
+                gfx.text(left + (side - gfx.width(label, small())) / 2, top + (side - small()) / 2, gfx.col(TH.dim), label, small());
+            end
+            gfx.frame(left, top, left + side, top + side, gfx.col(active and TH.gilt or (hover and TH.link or TH.silver)), active and 2 or 1);
+        end
+    end
+    return h + side + px(7);
 end
 
 -----------------------------------------------------------------------
@@ -969,7 +1014,12 @@ local function screen(x, y, w)
                     mates = v.mates, party = v.party, label = label, state = s });
                 if not gfx.dry then
                     gfx.rect(bx, by + h, bx + bw, by + h + px(4), gfx.col(TH.barBg));
-                    gfx.rect(bx, by + h, bx + bw * math.min(1, sec / math.max(1, v['end'] - v.start)), by + h + px(4), gfx.col(TH.barFill));
+                    local progress = math.max(0, math.min(1, sec / math.max(1, v['end'] - v.start)));
+                    gfx.rect(bx, by + h, bx + bw * progress, by + h + px(4), gfx.col(TH.barFill));
+                    for i = 1, 3 do
+                        local tick = bx + bw * i / 4;
+                        gfx.rect(tick, by + h, tick + 1, by + h + px(4), gfx.col(TH.paneEdge));
+                    end
                 end
                 local ux, uy, uw = bx + px(10), by + h + px(4) + px(10), bw - px(20);
                 local tally = { tostring(s.kills) .. ' kills', '+' .. n(s.exp) .. ' exp' };
@@ -1063,19 +1113,34 @@ local function screen(x, y, w)
                             for k = 0, px(6) do gfx.rect(tx + px(6.5) + k, ty + px(10.5) - k, tx + px(6.5) + k + 2, ty + px(10.5) - k + 2, c); end
                         end
                         local job = JOBS[m.job] or '?';
+                        local accent = Stage.ACCENT[job] or TH.pearl;
                         local left, top = tx + s + px(10), ry + (rowH - badge) / 2;
                         gfx.vgrad(left, top, left + badge, top + badge, TH.midnight, nil, 8);
-                        gfx.frame(left, top, left + badge, top + badge, gfx.col(on and TH.gilt or TH.silver));
-                        -- Only selected mates load a sprite. The texture cache can empty when nobody is picked.
-                        if not on or not Stage.portrait(left, top, badge, m) then
+                        gfx.frame(left, top, left + badge, top + badge, gfx.col(accent, on and 1 or 0.67));
+                        if on then gfx.rect(bx, ry + 1, bx + px(2), ry + rowH - 1, gfx.col(accent)); end
+                        -- Roster badges remain visible when the texture cache is empty.
+                        if not (on or hover) or not Stage.portrait(left, top, badge, m) then
                             local size = tiny();
-                            gfx.text(left + (badge - gfx.width(job, size, true)) / 2, top + (badge - size) / 2, gfx.col(TH.pearl), job, size, true);
+                            local cx = left + badge / 2;
+                            gfx.rect(cx - badge * 0.23, top + badge * 0.23, cx + badge * 0.23, top + badge * 0.23 + 1, gfx.col(accent, 0.65));
+                            gfx.rect(cx - badge * 0.23, top + badge * 0.77, cx + badge * 0.23, top + badge * 0.77 + 1, gfx.col(accent, 0.65));
+                            gfx.text(left + (badge - gfx.width(job, size, true)) / 2, top + (badge - size) / 2, gfx.col(accent), job, size, true);
                         end
-                        local info = { RACE[m.race] or '?', job .. ' Lv.' .. tostring(m.level) };
                         local nameX = left + badge + px(10);
                         local nameY = ry + (rowH - lineH(body()) - lineH(small())) / 2;
-                        gfx.text(nameX, nameY, gfx.col(on and TH.title or TH.ink), gfx.fit(m.name, body(), bx + bw - nameX - px(8), true), body(), true);
-                        dotted(nameX, nameY + lineH(body()), info, small(), TH.dim);
+                        local room = bx + bw - nameX - px(8);
+                        local level = 'Lv.' .. tostring(m.level);
+                        local lw = gfx.width(level, small(), true);
+                        local race = RACE[m.race] or '?';
+                        local details = { ROLE[job] or job, race };
+                        if dottedWidth(details, small()) > room then details = { job, race }; end
+                        gfx.text(nameX, nameY, gfx.col(on and TH.title or TH.ink), gfx.fit(m.name, body(), room - lw - px(6), true), body(), true);
+                        gfx.text(nameX + room - lw, nameY + (body() - small()) / 2, gfx.col(accent), level, small(), true);
+                        if dottedWidth(details, small()) <= room then
+                            dotted(nameX, nameY + lineH(body()), details, small(), TH.dim);
+                        else
+                            gfx.text(nameX, nameY + lineH(body()), gfx.col(TH.dim), job, small(), true);
+                        end
                     end
                 end
                 y2 = y2 + rowH * #home + px(8);
@@ -1136,10 +1201,14 @@ local function screen(x, y, w)
                 y2 = y2 + total + px(8);
                 local pick = V.campId and camps[V.campId];
                 if pick then
+                    if V.previewCamp ~= pick.id or not (pick.mobs or {})[V.previewFoe] then
+                        V.previewCamp, V.previewFoe = pick.id, 1;
+                    end
                     local sh = scene(bx, y2, bw, nil, { camps = camps, anyCamp = V.camps.first,
-                        events = { { t = 0, k = 'arrive', camp = pick.id }, { t = 999999, k = 'kill', c = pick.id, m = 0 } }, sec = 10, over = false,
+                        events = { { t = 0, k = 'arrive', camp = pick.id }, { t = 999999, k = 'kill', c = pick.id, m = V.previewFoe - 1 } }, sec = 10, over = false,
                         mates = chosen, party = {}, label = pick.title, preview = true });
                     y2 = y2 + sh + px(4);
+                    y2 = y2 + opponentPicker(bx, y2, bw, pick, V.previewFoe);
                 end
                 -- Let the full preview use the per-frame texture budget before loading the other camps.
                 for _, thumb in ipairs(thumbs) do
@@ -1291,8 +1360,8 @@ end
 
 local STYLE = {
     { 'ImGuiCol_WindowBg', TH.back }, { 'ImGuiCol_Border', TH.paneEdge }, { 'ImGuiCol_Text', TH.title },
-    { 'ImGuiCol_TitleBg', '#120A1C' }, { 'ImGuiCol_TitleBgActive', '#1A0F28' }, { 'ImGuiCol_TitleBgCollapsed', '#120A1C' },
-    { 'ImGuiCol_ScrollbarBg', 'rgba(5,3,10,0.6)' }, { 'ImGuiCol_ScrollbarGrab', '#3A2350' }, { 'ImGuiCol_ScrollbarGrabHovered', '#5A4626' },
+    { 'ImGuiCol_TitleBg', '#09172B' }, { 'ImGuiCol_TitleBgActive', '#112C40' }, { 'ImGuiCol_TitleBgCollapsed', '#071322' },
+    { 'ImGuiCol_ScrollbarBg', 'rgba(4,13,27,0.72)' }, { 'ImGuiCol_ScrollbarGrab', '#355C70' }, { 'ImGuiCol_ScrollbarGrabHovered', '#668998' },
     { 'ImGuiCol_ScrollbarGrabActive', '#8A6A2E' }, { 'ImGuiCol_ResizeGrip', 'rgba(138,106,46,0.35)' },
     { 'ImGuiCol_ResizeGripHovered', '#8A6A2E' }, { 'ImGuiCol_ResizeGripActive', '#E8C878' },
 };

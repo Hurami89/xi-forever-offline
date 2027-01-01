@@ -126,16 +126,37 @@ end
 -----------------------------------------------------------------------------
 
 -- x, y (ground), height, direction in radians; nil when not in the world.
-function P.player()
+function P.player(expectedZone)
     local ok, x, y, h, yaw = pcall(function ()
-        local mm    = AshitaCore:GetMemoryManager()
-        local index = mm:GetParty():GetMemberTargetIndex(0)
+        -- The map draws every frame, between the zone tracker's polls. A stale
+        -- party index may still be present after the client started zoning.
+        local mm = AshitaCore:GetMemoryManager()
+        local player = mm:GetPlayer()
+        local zoning = player:GetIsZoning()
+        if (zoning ~= false and zoning ~= 0) or player:GetLoginStatus() ~= 2 then
+            return nil
+        end
 
-        if index == nil or index == 0 then
+        local party = mm:GetParty()
+        if expectedZone and party:GetMemberZone(0) ~= expectedZone then
+            return nil
+        end
+
+        -- While the entity table is rebuilt, slot zero can still hold a sentinel
+        -- or the index of an entity that no longer belongs to the player.
+        local index = party:GetMemberTargetIndex(0)
+        if type(index) ~= 'number' or index < 1 or index >= 0x900 or index % 1 ~= 0 then
+            return nil
+        end
+        local id = party:GetMemberServerId(0)
+        if type(id) ~= 'number' or id <= 0 then
             return nil
         end
 
         local e = mm:GetEntity()
+        if not e or e:GetServerId(index) ~= id then
+            return nil
+        end
         return e:GetLocalPositionX(index), e:GetLocalPositionY(index), e:GetLocalPositionZ(index), e:GetLocalPositionYaw(index)
     end)
 

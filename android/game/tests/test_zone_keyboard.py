@@ -22,7 +22,16 @@ def program(root):
         assert "\tvolume_follow();\n#ifdef FFXI_MOBILE\n\txifo_keyboard_follow();" in actual
     else:
         body = "static void xifo_keyboard_follow(void) {}\n" + body
+    record = actual[actual.index("void modern_pad_record(int i)"):actual.index("int modern_pad_recording(void)")]
     return "#define FFXI_MOBILE 1\n#define FFXI_WRAP_CONFIG_SET 1\n" + code + r"""
+enum { PAD_ROW = 1000, PAD_NROWS = 2, PADMAP_BUTTONS = 40 };
+static int GAMEPAD_ROWS[] = { PAD_ROW+25, PAD_ROW+7 };
+static int rec_key(int *r) { return *r; }
+static int g_pad_listen, connected;
+static void padmap_listen(int i) {}
+static int padmap_open(void) { return connected; }
+static const char *padmap_device(void) { return connected ? "pad" : NULL; }
+""" + record + r"""
 enum { CONFIG_SET=1, CONFIG_GET=2, VOLUME_IDS=9 };
 static int g_volume_setting, g_volume_changed, g_volume[2];
 typedef struct { uint32_t id, value, eax; } Guest;
@@ -60,6 +69,26 @@ int main(int argc, char **argv) {
     reg_set_string(PAD_KEY, "padsin000", PAD_DEFAULT);
     load(g_overlay);
     soft_keyboard_off();
+    if (mode == 't') {
+        int before[PAD_FUNCS], after[PAD_FUNCS];
+        pad_read(before);
+        modern_pad_record(1);
+        if (pad_get(25)) return 71;
+        modern_pad_record(0);
+        pad_read(after);
+        if (!pad_get(25) || !xifo_requested()) return 72;
+        for (int i=0; i<PAD_FUNCS; i++)
+            if (i!=25 && before[i]!=after[i]) return 73;
+        int old = pad_get(25);
+        connected = 1;
+        modern_pad_record(0);
+        if (g_pad_listen != 25 || pad_get(25) != old) return 74;
+        connected = 0; ready = 32; zone = 1; player = 10;
+        poll_zone();
+        if (writes != 1 || !setting) return 75;
+        for (int n=0; n<PAD_NBUTTONS && pad_get(25); ++n) modern_pad_record(0);
+        return pad_get(25) || xifo_requested() ? 76 : 0;
+    }
     if (mode != 'n' && mode != 'l' && mode != 'r') pad_set(25, 10);
     if (mode == 'p') return 0; /* saved in lobby, quit before zone */
     if (mode == 'l') {
@@ -134,11 +163,12 @@ def main(root):
         subprocess.run(cmd, cwd=d, check=True)
         for case in ("new", "unbind", "conflict", "1", "2", "off", "zone", "different setting",
                      "another character", "button cleared", "failed write", "pending", "login", "restart",
-                     "enabled before binding", "intentional off after binding", "switched character after binding"):
+                     "enabled before binding", "intentional off after binding", "switched character after binding",
+                     "touch only"):
             if not case.startswith(("login", "restart")):
                 (folder / "zone.reg").unlink(missing_ok=True)
             subprocess.run([str(exe), case], cwd=d, check=True)
-        print("17 zone keyboard launches passed.")
+        print("18 zone keyboard launches passed.")
 
 
 if __name__ == "__main__":

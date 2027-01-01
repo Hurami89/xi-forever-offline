@@ -238,8 +238,31 @@ def collect_start(first, targets):
             if digest(candidate) != expected:
                 raise Failure(f"Could not verify zone {FIRST_AREA} while preparing the PC copy.")
             replacements.append((candidate, target))
-        for candidate, target in replacements:
-            os.replace(candidate, target)
+        # A Windows file lock can block the second rename even though staging
+        # succeeded. Keep a rollback copy of each earlier target until the
+        # last rename has succeeded, so a retry sees a consistent pair.
+        installed = []
+        try:
+            for index, (candidate, target) in enumerate(replacements):
+                backup = None
+                if index + 1 < len(replacements) and os.path.lexists(target):
+                    backup = candidate.with_name("previous.xz3")
+                    shutil.copy2(target, backup)
+                    if digest(backup) != digest(target):
+                        raise Failure(f"Could not preserve the previous copy of zone {FIRST_AREA}.")
+                staged = candidate.stat()
+                os.replace(candidate, target)
+                installed.append((target, staged, backup))
+        except (OSError, Failure):
+            for target, staged, backup in reversed(installed):
+                # Never undo another process's repair.
+                if not os.path.samestat(staged, target.lstat()) or digest(target) != expected:
+                    continue
+                if backup is None:
+                    target.unlink()
+                else:
+                    os.replace(backup, target)
+            raise
 
 
 def collect(tool, a):

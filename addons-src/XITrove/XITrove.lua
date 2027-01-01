@@ -136,11 +136,14 @@ end
 local function engaged()
     local party = memory():GetParty()
     local index = party and party:GetMemberTargetIndex(0) or 0
-    if index == 0 then
+    -- A party row can still have its name while the client rebuilds its
+    -- entity table. Never hand a stale or sentinel index to native code.
+    if type(index) ~= 'number' or index < 1 or index >= 0x900 or index % 1 ~= 0 then
         return false
     end
 
-    return memory():GetEntity():GetStatus(index) == 1
+    local entities = memory():GetEntity()
+    return entities ~= nil and entities:GetStatus(index) == 1
 end
 
 local function hex(bytes)
@@ -990,7 +993,8 @@ ashita.events.register('d3d_present', 'xitrove_present', guarded('present', func
 
     X.client.tick()
     -- Presence and the open window also read the party and bag containers.
-    if X.client.S.paused then
+    local state = X.client.S
+    if state.paused or state.char == nil or now() < state.resumeAt then
         return
     end
     follow_presence(now())

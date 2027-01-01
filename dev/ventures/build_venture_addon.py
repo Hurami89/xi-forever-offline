@@ -14,6 +14,8 @@ What it does to the app's files (the game draws them through Direct3D 8 with smo
 Needs Pillow, numpy and scipy. art.lua lists what exists and where each frame is; the add-on reads nothing else.
 """
 import argparse
+import json
+import math
 import os
 import re
 import shutil
@@ -25,7 +27,7 @@ from scipy import ndimage
 
 KIT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 OUT = os.path.join(KIT, "addons-src", "venture")
-JOBS = ["WAR", "MNK", "WHM", "BLM", "RDM", "THF", "PLD", "DRK", "BST", "BRD", "RNG", "SAM", "NIN", "DRG", "SMN", "BLU", "COR", "PUP"]
+JOBS = ["WAR", "MNK", "WHM", "BLM", "RDM", "THF", "PLD", "DRK", "BST", "BRD", "RNG", "SAM", "NIN", "DRG", "SMN", "BLU", "COR", "PUP", "DNC", "SCH", "GEO", "RUN"]
 
 # the app's grid (src/ventures/art.ts, gen_art.ts): the sizes below are in the files' own pixels
 ZOOM = 4                         # the app's pixel art is drawn at 4 x
@@ -119,11 +121,37 @@ def lua_list(names):
     return "{ " + ", ".join("['%s'] = true" % n for n in sorted(names)) + " }"
 
 
+def foe_layout(app, keys, original=False):
+    """Read the same logical-pixel foot anchors used by the companion app."""
+    path = os.path.join(app, "src", "ventures", "foeMetrics.json")
+    if not os.path.exists(path):
+        return []  # Older app checkout. stage.lua retains a centered fallback.
+    with open(path, encoding="utf-8") as f:
+        entries = json.load(f)
+    rows = []
+    for key in sorted(keys):
+        entry = entries.get(key)
+        if entry and original:
+            entry = entry.get("original")
+        if not entry:
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9_]+", key):
+            raise ValueError(key)
+        fields = []
+        for prop in ("x", "y", "w", "h"):
+            n = entry[prop]
+            if not isinstance(n, (float, int)) or not math.isfinite(n) or n <= 0:
+                raise ValueError((key, prop, n))
+            fields.append(f"{prop}={n}")
+        rows.append("        [\x27" + key + "\x27] = { " + ", ".join(fields) + " },")
+    return rows
+
+
 def main():
     ap = argparse.ArgumentParser(description="Art for the in-game Ventures window, from the XIFO app's.")
     ap.add_argument("--app", default=os.path.join(KIT, "..", "xifo-app"), help="the xifo-app folder")
     ap.add_argument("--out", default=OUT)
-    ap.add_argument("--only", default="", help="a few of: bg,fg,m,mt,p,gm,snd (all when empty)")
+    ap.add_argument("--only", default="", help="a few of: bg,fg,m,mt,detail,p,gm,snd (all when empty)")
     ap.add_argument("--check", action="store_true", help="say what is there and how big, change nothing")
     args = ap.parse_args()
     src = os.path.join(os.path.abspath(args.app), "assets")
@@ -161,6 +189,12 @@ def main():
     if want("mt"):
         for name in named:
             sizes["mobt"] = strip(os.path.join(art, "mt", name + ".png"), os.path.join(out, "mt", name + ".png"), MOBT, 4, 2)
+    if want("detail"):
+        # Preserve the original sheets. The detailed copies use the same UVs.
+        for kind, keys, frame, gutter in (("m", mobs, MOB, 0), ("mt", named, MOBT, 2)):
+            for name in keys:
+                rel = os.path.join(kind, "detail", name + ".png")
+                strip(os.path.join(art, rel), os.path.join(out, rel), frame, 4, gutter)
     if want("p"):
         for name in party:
             sizes["party"] = strip(os.path.join(art, "p", name + ".png"), os.path.join(out, "p", name + ".png"), PARTY, 10, 2)
@@ -198,6 +232,12 @@ def main():
         f"    named = {lua_list(named)},",
         f"    party_count = {len(party)},",
         f"    jobs = {lua_list(jobs)},",
+        "    foes = {",
+        *foe_layout(args.app, mobs + named),
+        "    },",
+        "    originalFoes = {",
+        *foe_layout(args.app, mobs + named, original=True),
+        "    },",
         "}",
         "",
     ]

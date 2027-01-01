@@ -188,6 +188,31 @@ class StartTests(unittest.TestCase):
         self.assertEqual(core.loader_log_since(now + 60, self.dir), ("", ""))
         self.assertEqual(core.loader_log_since(now, os.path.join(self.dir, "missing")), ("", ""))
 
+    def test_large_loader_log_retains_start_and_final_error_without_inferring_a_sandbox_problem(self):
+        logs = os.path.join(self.dir, "xiloader", "logs")
+        os.makedirs(logs)
+        path = os.path.join(logs, "xiloader-latest.log")
+        with open(path, "wb") as handle:
+            handle.write(b"LandSandBoat Boot Loader\nProfile loaded.\n")
+            handle.write(b"X" * 200000 + b"\nerror in the omitted part\n" + b"X" * 200000 + b"\nlast line\n")
+        found, sample = core.loader_log_since(0, self.dir)
+        self.assertEqual(found, path)
+        self.assertLess(len(sample), 132000)
+        self.assertIn("LandSandBoat Boot Loader", sample)
+        self.assertIn("last line", sample)
+        self.assertFalse(core.game_gave_up(sample))
+        self.assertNotIn("itself closed before", " ".join(core.why_game_closed(4, sample)))
+
+    def test_disconnect_after_profile_load_does_not_change_sandbox(self):
+        for code in ("FFXI-3001", "FFXI-4001"):
+            text = "[loader] Profile loaded.\n[net] " + code.lower() + " --pass private\n"
+            self.assertFalse(core.game_gave_up(text))
+            reason = " ".join(core.why_game_closed(8, text))
+            self.assertIn(code, reason)
+            self.assertNotIn("private", reason)
+            self.assertNotIn("game files", reason)
+        self.assertTrue(core.game_gave_up("Profile loaded.\nFFXI-30011\n"))
+
     def test_directx_current_session(self):
         folder = os.path.join(self.dir, "logs")
         os.mkdir(folder)

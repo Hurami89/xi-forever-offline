@@ -138,13 +138,18 @@ end
 
 -- The player's own zone and place.
 function V.showPlayer()
+    if D.zone.inProgress() or D.zone.isZoning() then
+        S.follow = true
+        return
+    end
+
     local zone = D.zone.current()
 
     if zone == nil then
         return
     end
 
-    local x, y, h = D.maps.player()
+    local x, y, h = D.maps.player(zone)
     V.open(zone, x and D.maps.playerFloor(x, y, h))
     S.follow = true
 
@@ -167,7 +172,7 @@ local function followPlayer()
         return
     end
 
-    local x, y, h = D.maps.player()
+    local x, y, h = D.maps.player(zone)
     local floor = x and D.maps.playerFloor(x, y, h) or nil
 
     if zone ~= S.zone or (floor ~= nil and floor ~= S.floor and D.maps.has(zone, floor)) then
@@ -443,6 +448,14 @@ end
 -- '<tab>:<id>' of the list's selection. Returns the row of a destination that
 -- was clicked, or nil.
 function V.draw(list, selectedKey)
+    -- The old party slot can survive a leave packet. Do not follow the player,
+    -- query the native floor function or accept clicks until the new map settles.
+    if D.zone.inProgress() or D.zone.isZoning() then
+        S.press = nil
+        imgui.TextDisabled('Waiting for the zone change to finish...')
+        return nil
+    end
+
     local th = D.theme
 
     followPlayer()
@@ -589,7 +602,7 @@ function V.draw(list, selectedKey)
 
             -- The player, under the markers: a Home Point is often right where one stands.
             if D.zone.current() == S.zone then
-                local ux, uy, uh, yaw = D.maps.player()
+                local ux, uy, uh, yaw = D.maps.player(S.zone)
 
                 if ux ~= nil then
                     local floor = D.maps.playerFloor(ux, uy, uh)

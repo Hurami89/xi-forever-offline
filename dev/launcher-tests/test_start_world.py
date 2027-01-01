@@ -14,6 +14,7 @@ import unittest
 KIT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 sys.path.insert(0, KIT)
 import launcher_charcards as cc  # noqa: E402
+import launcher_core as core
 
 
 def char(charid, slot, playtime, **more):
@@ -87,6 +88,9 @@ def app_methods(*names):
 class WaitingWorld(unittest.TestCase):
     def setUp(self):
         space, self.cancelled = app_methods("run_world_only", "enter_world")
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        space.update(core=core, LOGS=folder.name)
         gui = types.ModuleType("launcher_charcards_gui")
         self.set_up, self.refreshed = [], []
         gui.before_start = lambda app: self.set_up.append(app.autologin_slot)
@@ -97,6 +101,7 @@ class WaitingWorld(unittest.TestCase):
         test = self
 
         class App:
+            procs = {}
             cfg, running, world_waiting, world_game, stopping = {"game_user": "me"}, True, False, False, False
             said, games, fail = [], 0, False
             q = types.SimpleNamespace(put=lambda item: None)
@@ -151,6 +156,13 @@ class WaitingWorld(unittest.TestCase):
         self.until(lambda: self.app.games == 1 and self.app.world_waiting)
         self.assertIn("still up", self.app.said[-1])
         self.app.stopping = True
+
+    def test_an_exited_server_no_longer_leaves_a_world_waiting_for_play(self):
+        self.app.procs = {"xi_map": types.SimpleNamespace(poll=lambda: 2)}
+        with self.assertRaisesRegex(RuntimeError, "xi_map stopped unexpectedly"):
+            self.app.run_world_only()
+        self.assertFalse(self.app.world_waiting or self.app.world_only)
+        self.assertFalse(self.app.games)
 
 
 if __name__ == "__main__":

@@ -6,20 +6,27 @@ return function(gfx, ART, ASSETS)
 
     local SCENE_W, SCENE_H = 240, 126;
     S.W, S.H = SCENE_W, SCENE_H;
-    -- (2026-12-28) the optional jobs (19-22) have their names; there are pictures for the era's 18 jobs only, so a mate on
-    -- one is drawn as the era job nearest to it (LOOKS_AS) and acts as that job does
+    -- Keep the job itself through selection, sorting, battle and replay. A pre-update
+    -- texture index may lack a new sheet, in which case only the image falls back.
     local JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP',
         'DNC', 'SCH', 'GEO', 'RUN' };
     local LOOKS_AS = { DNC = 'THF', SCH = 'BLM', GEO = 'BLM', RUN = 'PLD' };
     local function drawnJob(id)
         local job = JOBS[id or 1] or 'WAR';
-        return LOOKS_AS[job] or job;
+        return job;
     end
     S.JOBS = JOBS;
     S.LOOKS_AS = LOOKS_AS;
+    local ACCENT = {
+        WAR = '#FFA58D', MNK = '#FFBB69', WHM = '#9DF3CE', BLM = '#C9A1FF', RDM = '#FF898E', THF = '#8EEA96',
+        PLD = '#FFE29D', DRK = '#DDA6FF', BST = '#D9DF80', BRD = '#FFE275', RNG = '#9EE6BD', SAM = '#FFACA0',
+        NIN = '#BEAFFF', DRG = '#82D3FF', SMN = '#97F4CF', BLU = '#7CDDFF', COR = '#FFC674', PUP = '#F5B1D6',
+        DNC = '#FF88BC', SCH = '#FFDA80', GEO = '#60F2C5', RUN = '#83DDFF',
+    };
+    S.ACCENT = ACCENT;
     local function set(list) local t = {}; for _, v in ipairs(list) do t[v] = true; end return t; end
     local CASTERS = set({ 'WHM', 'BLM', 'RDM', 'SMN', 'BRD', 'SCH', 'GEO' });
-    local THRUST = set({ 'MNK', 'DRG', 'PUP', 'BST' });
+    local THRUST = set({ 'MNK', 'DRG', 'PUP', 'BST', 'DNC' });
     local SHOOT = set({ 'RNG', 'COR' });
     -- feet positions (grid x centre, y), front of the party first
     local SPOTS = { { 128, 104 }, { 105, 118 }, { 84, 94 }, { 62, 113 }, { 43, 92 }, { 21, 115 } };
@@ -63,6 +70,10 @@ return function(gfx, ART, ASSETS)
     end
 
     local function hasSheet(job) return ART.jobs[job] == true; end
+    local function sheetJob(job)
+        if hasSheet(job) then return job; end
+        return LOOKS_AS[job] or 'WAR';
+    end
 
     -----------------------------------------------------------------------
     -- Vana'diel time, worked out the way the server does: 25 Vana'diel minutes to an Earth minute
@@ -176,7 +187,7 @@ return function(gfx, ART, ASSETS)
     function S.portrait(x, y, size, m)
         if gfx.dry then return; end
         local race = math.max(1, math.min(8, math.floor(m.race or 1)));
-        local job = drawnJob(m.job);
+        local job = sheetJob(drawnJob(m.job));
         local tex = gfx.tex(file('gm', job .. '_' .. race));
         if not tex then return; end
         local scale = size / 40 * GEN_SCALE * RACE_SIZE[race];
@@ -196,22 +207,59 @@ return function(gfx, ART, ASSETS)
     end
 
     -- Kaza's pixelled monster for this camp monster by name, else the drawn look
+    -- Both editions share UVs, but a revised silhouette can have different bounds.
+    -- Probe once per texture and use the matching portrait bounds.
+    local enemyPaths = {};
+    local function enemyPath(kind, key)
+        local original = file(kind, key);
+        if enemyPaths[original] then return enemyPaths[original], enemyPaths[original] == original; end
+        local detail = file(kind, 'detail\\' .. key);
+        local stream = io.open(detail, 'rb');
+        if stream then stream:close(); end
+        enemyPaths[original] = stream and detail or original;
+        return enemyPaths[original], enemyPaths[original] == original;
+    end
+
     local function mobArt(mob, scene)
         local own = tostring(mob.name or ''):gsub('[^A-Za-z0-9]', '_');
         if scene == 'ssg' and own == 'Robber_Crab' and ART.named.Robber_Crab_SSG then own = 'Robber_Crab_SSG'; end
         -- Wingrats are a flock of bats. Their namesake sheet shows a rabbit.
         if scene == 'garlaige' and own == 'Wingrats' then own = 'Citadel_Bats'; end
-        if ART.named[own] then
-            return file('mt', own), ART.mobt, MOBT_SCALE;
-        end
+        -- The origin is the center of the visible silhouette at its feet. Use
+        -- the same origin for every pose so the target doesn't skate on impact.
         local look = ART.mobs[mob.look or ''] and mob.look or 'slime';
-        return file('m', look), ART.mob, MOB_SCALE;
+        local named = ART.named[own];
+        local key = named and own or look;
+        local path, original = enemyPath(named and 'mt' or 'm', key);
+        local fit = ART.foes and ART.foes[key];
+        if original and ART.originalFoes then fit = ART.originalFoes[key] or fit; end
+        local layout = named and ART.mobt or ART.mob;
+        local scale = named and MOBT_SCALE or MOB_SCALE;
+        return path, layout, scale, fit;
+    end
+
+    -- Use the active stage asset, including the SSG crab variant. Limit the
+    -- portrait to the visible silhouette instead of scaling empty atlas space.
+    function S.foePortrait(x, y, size, mob, scene)
+        if gfx.dry or size < 4 then return; end
+        local path, layout, _, fit = mobArt(mob, scene);
+        local tex = gfx.tex(path);
+        if not tex then return; end
+        local grid = layout.grid;
+        local w, h = fit and fit.w or grid, fit and fit.h or grid;
+        local scale = (size - 4) / math.max(1, w, h);
+        local left = x + size / 2 - (fit and fit.x or grid / 2) * scale;
+        local top = y + (size + h * scale) / 2 - (fit and fit.y or grid) * scale;
+        gfx.clip(x + 1, y + 1, x + size - 1, y + size - 1);
+        gfx.sprite(tex, layout, 0, left, top, left + grid * scale, top + grid * scale);
+        gfx.clip(nil);
+        return true;
     end
 
     -----------------------------------------------------------------------
     -- Animation cues. Preserve the plan's zero-based mate index through both sorts.
     -----------------------------------------------------------------------
-    local RANK = { PLD = 0, NIN = 0, WAR = 0, RNG = 2, COR = 2, BLM = 3, SMN = 3, BRD = 3, RDM = 3, WHM = 3 };
+    local RANK = { PLD = 0, NIN = 0, WAR = 0, RUN = 0, RNG = 2, COR = 2, BLM = 3, SMN = 3, BRD = 3, RDM = 3, WHM = 3, GEO = 3, SCH = 3 };
     local FLYING = set({ 'bee', 'bird', 'fly', 'pugil', 'bat', 'bomb', 'puk', 'ghost', 'weapon', 'eye', 'manta' });
     local SPELL = { '#FF8E42', '#99EBFF', '#DBAAFF' };
     local COLORS = { heal = '#95FFCA', song = '#FFE57A', shot = '#FFBE5C', jump = '#8EEFFF' };
@@ -228,6 +276,9 @@ return function(gfx, ART, ASSETS)
     -- item_weapon.skill, falling back to the job for guests and unequipped mates.
     local function actionFor(m, turn, solo)
         local j, w = m.job, m.weapon or 0;
+        if j == 'DNC' then return 'double'; end
+        if j == 'RUN' then return 'slash'; end
+        if j == 'GEO' or j == 'SCH' then return 'magic'; end
         if j == 'WHM' and not solo and turn % 3 ~= 2 then return 'heal'; end
         if j == 'BRD' and not solo and turn % 2 == 0 then return 'song'; end
         if j == 'BLM' or j == 'SMN' or j == 'WHM' or j == 'BRD'
@@ -315,15 +366,15 @@ return function(gfx, ART, ASSETS)
             m.action, m.dt = a, dt;
             m.support, m.shot = a == 'heal' or a == 'song', a == 'arrow' or a == 'shot';
             m.cast = a == 'magic' or m.support;
-            m.color = COLORS[a] or '#FFDF8C';
-            if a == 'magic' then
+            m.color = COLORS[a] or ACCENT[m.job] or '#FFDF8C';
+            if a == 'magic' and m.job ~= 'SCH' and m.job ~= 'GEO' then
                 m.color = m.job == 'WHM' and '#FFF3B4' or (m.job == 'BLU' and '#83EAFF' or SPELL[math.abs(turn) % 3 + 1]);
             end
             m.x, m.y = position(m.slot, n, phase, road);
             m.depth, m.ground = m.y, m.y;
             if not m.cast and not m.shot and dt > -0.59 and dt < 0.66 then
                 local reach = smooth((dt + 0.56) / 0.5) * (1 - smooth((dt - 0.14) / 0.52));
-                local lift = math.sin(math.pi * clamp((dt + 0.59) / 0.62)) * (a == 'jump' and 36 or 2);
+                local lift = math.sin(math.pi * clamp((dt + 0.59) / 0.62)) * (a == 'jump' and 36 or (m.job == 'DNC' and 7 or 2));
                 m.x = m.x + (EX - (a == 'pierce' and 34 or 29) - m.x) * reach;
                 m.ground = m.y + (EY - m.y) * reach;
                 m.y, m.depth = m.ground - lift, 130;
@@ -396,6 +447,23 @@ return function(gfx, ART, ASSETS)
     local function charge(d, m)
         local progress = clamp((m.dt + 0.95) / 0.73);
         ring(d, m.x, m.y, 15, 4, m.color, 0.9, progress * 2, 18);
+        if m.job == 'GEO' then
+            -- A luopan rises out of a counter-rotating circle as the bell charges.
+            local x, y = m.x + 13, m.y - 5 - progress * 13;
+            ring(d, m.x, m.y, 10, 2.5, '#F8E57B', 0.75, -progress * 2, 10);
+            ring(d, x, y, 5, 4, '#9FFED9', 0.94, progress * 4, 11);
+            star(d, x, y, 5, '#FFE4A7', 1);
+        elseif m.job == 'SCH' then
+            -- Two staggered fan leaves turn up into a column of light.
+            for k = -1, 1, 2 do
+                local x, y = m.x + 8, m.y - 21 - progress * 8;
+                for j = 0, 3 do
+                    dot(d, x + k * (j + 1.5), y - j * 0.5, 1, 4 + j * 0.4,
+                        j == 3 and '#FFAD59' or '#FFF8CE', 0.92);
+                end
+                star(d, x + k * 6, y - 5, 4.5, m.color, progress);
+            end
+        end
         for k = 0, 6 do
             local a = TAU * k / 7 + progress * 4;
             local r = 15 * (1 - progress);
@@ -404,9 +472,9 @@ return function(gfx, ART, ASSETS)
         end
         star(d, m.x + 8, m.y - 21, 3 + 9 * progress, m.color, progress);
     end
-    local function strike(d, m, front, enemyY)
+    local function strike(d, m, front, targetX, targetY, feet)
         local dt, color, a = m.dt, m.color, m.action;
-        local x, y = EX - 10, enemyY - 21;
+        local x, y = targetX, targetY;
         if m.support then x, y = front.x, front.y - 19; end
         if dt < 0 then
             if m.cast or m.shot then
@@ -423,11 +491,27 @@ return function(gfx, ART, ASSETS)
             end
             return;
         end
-        if a == 'double' and dt >= 0.2 then dt, x = dt - 0.2, x + 6; end
+        if a == 'double' and dt >= 0.2 then
+            dt, x = dt - 0.2, x + 6;
+            if m.job == 'DNC' then color = '#FFCF9F'; end
+        end
         local f = dt / (m.cast and 0.55 or 0.32);
         if f >= 1 then return; end
         if m.cast then
             ring(d, x, y, 5 + f * 17, 5 + f * 17, color, 1 - f, f * 2, 15);
+            if m.job == 'GEO' then
+                ring(d, x, feet, 9 + 17 * f, 3 + 4 * f, '#95FFE3', 1 - f, -f * 3, 18);
+                for k = -2, 2 do
+                    local h = (24 - 5 * math.abs(k)) * math.sin(f * math.pi);
+                    dot(d, x + k * 7, feet - h / 2, 2, h, color, (1 - f) * 0.72);
+                end
+            elseif m.job == 'SCH' then
+                for k = -1, 1 do
+                    local height = 36 - math.abs(k) * 13;
+                    dot(d, x + k * 8, y - 5 * f, 1.5, height, color, 1 - f);
+                    star(d, x + k * 8, y + height * (0.5 - f), 7, '#FFF8CE', 1 - f);
+                end
+            end
             if m.support then
                 for k = -1, 1 do star(d, x + k * 8, y - f * 22 + k * 4, 7, color, 1 - f); end
             end
@@ -437,7 +521,15 @@ return function(gfx, ART, ASSETS)
                 local dx = k * (a == 'pierce' and 3 or (a == 'jump' and 0.7 or 1.8));
                 local dy = a == 'pierce' and 0 or k * (a == 'jump' and 3.2 or -2.1);
                 if a == 'double' and m.dt >= 0.2 then dy = -dy; end
-                dot(d, x + dx + f * 5, y + dy, 3.2, 3, color, (1 - f) * (1 - math.abs(k) / 7));
+                local glow = (1 - f) * (1 - math.abs(k) / 7);
+                if m.job == 'DNC' then
+                    dx = dx - 0.27 * k * k;
+                    dot(d, x + dx + f * 5 - 3, y + dy, 2.5, 2.5, '#FF568F', glow * 0.68);
+                elseif m.job == 'RUN' then
+                    dx, dy = dx * 1.35, dy * 1.35;
+                    dot(d, x + dx + 4, y + dy, 3.2, 3.4, '#FF7062', glow);
+                end
+                dot(d, x + dx + f * 5, y + dy, 3.2, 3, color, glow);
             end
         end
         star(d, x, y, 19 - 13 * f, '#FFFFFF', 1 - f);
@@ -467,18 +559,19 @@ return function(gfx, ART, ASSETS)
 
 
     -----------------------------------------------------------------------
-    -- Vana'diel clock, location and target. Reserve the level's width before
-    -- fitting a long name, and suppress the HP estimate in the camp picker.
+    -- Vana'diel clock, location and target. The timeline measures an encounter
+    -- by duration. The picker has no scheduled encounter and gets no meter.
     -----------------------------------------------------------------------
     local DAYS = { 'Firesday', 'Earthsday', 'Watersday', 'Windsday', 'Iceday', 'Lightningday', 'Lightsday', 'Darksday' };
     local GEMS = { '#FF7A5A', '#E8C34A', '#6AAEFF', '#6FD87A', '#A8ECFF', '#C88AFF', '#FFFFFF', '#9A9AB8' };
-    local GLASS = { '#233B84', '#0C1845', '#050D2C' };
-    local HEALTH = { '#FFF0D4', '#FF9476', '#E34D48', '#9F2228' };
-    local function panel(x, y, w, h)
+    local GLASS = { '#203C53', '#0F233C', '#061528' };
+    local METER = { '#FFF2D5', '#FFA486', '#E56758' };
+    local function panel(x, y, w, h, accent)
         gfx.rect(x + 1, y + 2, x + w + 1, y + h + 2, gfx.col('rgba(4,8,26,0.64)'));
         gfx.vgrad(x, y, x + w, y + h, GLASS, 0.94, 9);
-        gfx.frame(x, y, x + w, y + h, gfx.col('#C8D3EB'), 1);
-        gfx.frame(x + 1, y + 1, x + w - 1, y + h - 1, gfx.col('#596798'), 1);
+        gfx.frame(x, y, x + w, y + h, gfx.col(accent or '#D8B97B'), 1);
+        gfx.frame(x + 1, y + 1, x + w - 1, y + h - 1, gfx.col('#152537'), 1);
+        gfx.rect(x + 1, y + 1, x + math.max(2, w * 0.16), y + 3, gfx.col(accent or '#F5D699'));
     end
     local function title(x, y, str, size, color)
         gfx.shadowed(x, y, gfx.col(color), gfx.col('#071022'), str, size, true);
@@ -511,21 +604,41 @@ return function(gfx, ART, ASSETS)
         if not mob then return; end
         local level = st.fighting and st.fighting.lv;
         local lv = level and ('Lv.' .. level) or '';
+        local range;
+        if o.preview and mob.lo and mob.hi then
+            range = 'Lv.' .. tostring(mob.lo) .. (mob.lo == mob.hi and '' or ('-' .. tostring(mob.hi)));
+        end
         local reserve = level and (gfx.width(lv, font, true) + 5 * p) or 0;
         local name = gfx.fit(tostring(mob.name or 'Target'), font, 121 * p - pad * 2 - reserve, true);
         w = math.max(80 * p, gfx.width(name, font, true) + reserve + pad * 2);
+        if range then w = math.max(w, math.min(121 * p, gfx.width('Camp preview   ' .. range, tiny, true) + pad * 2)); end
         x = d.x + 235 * p - w;
-        local bar = math.max(5, 3.2 * p);
+        local bar = math.max(4, 2.7 * p);
         local row = font * 1.3;
-        panel(x, y, w, 2 * pad + row + (o.preview and line or bar));
-        title(x + pad, y + pad, name, font, '#FFFFFF');
+        panel(x, y, w, 2 * pad + row + line, '#FFA58D');
+        title(x + pad, y + pad, name, font, '#FFF4DF');
         if level then title(x + w - pad - reserve + 5 * p, y + pad, lv, font, '#FFECAD'); end
         local y0 = y + pad + row;
         if o.preview then
-            title(x + pad, y0, 'Camp preview', tiny, '#C2E3FF');
+            local caption = 'Camp preview';
+            if range then
+                local rw = gfx.width(range, tiny, true);
+                title(x + w - pad - rw, y0, range, tiny, '#FFECAD');
+                caption = gfx.fit(caption, tiny, w - 2 * pad - rw - 3 * p, true);
+            end
+            title(x + pad, y0, caption, tiny, '#C2E3FF');
         else
-            gfx.rect(x + pad - 1, y0 - 1, x + w - pad + 1, y0 + bar + 1, gfx.col('#030618'));
-            gfx.vgrad(x + pad, y0, x + pad + (w - 2 * pad) * st.hp, y0 + bar, HEALTH, nil, 4);
+            title(x + pad, y0, 'Fight', tiny, '#FFD2B3');
+            local left = x + pad + gfx.width('Fight', tiny, true) + 4 * p;
+            local width = x + w - pad - left;
+            y0 = y0 + (line - bar) / 2;
+            gfx.rect(left - 1, y0 - 1, left + width + 1, y0 + bar + 1, gfx.col('#030918'));
+            local progress = clamp(1 - (st.hp or 1));
+            if progress > 0 then gfx.vgrad(left, y0, left + width * progress, y0 + bar, METER, nil, 3); end
+            for i = 1, 3 do
+                local tick = left + width * i / 4;
+                gfx.rect(tick, y0, tick + 1, y0 + bar, gfx.col('#35566C'));
+            end
         end
     end
     local function notice(o, st, camp, recent, age)
@@ -596,11 +709,11 @@ return function(gfx, ART, ASSETS)
         end
 
         -- one frame of a sheet whose frames are `grid` pixels square, feet at x, y
-        local function sheet(path, L, frame, x, y, scale, alpha, flip)
+        local function sheet(path, L, frame, x, y, scale, alpha, flip, fit)
             if alpha ~= nil and alpha <= 0 then return; end
             local w, h = L.grid * scale * P, L.grid * scale * P;
-            local left = math.floor((x - (L.grid * scale) / 2) * P + 0.5);
-            local top = math.floor((y - L.grid * scale) * P + 0.5);
+            local left = math.floor((x - (fit and fit.x or L.grid / 2) * scale) * P + 0.5);
+            local top = math.floor((y - (fit and fit.y or L.grid) * scale) * P + 0.5);
             gfx.sprite(gfx.tex(path), L, frame, ox + left, oy + top, ox + left + w, oy + top + h,
                 (alpha ~= nil and alpha < 1) and gfx.col('#FFFFFF', alpha) or nil, flip);
         end
@@ -608,7 +721,7 @@ return function(gfx, ART, ASSETS)
         -- a squad mate from its job's sheet: the file of its race look, sized by its race
         local function mate(m, frame, x, y, flip)
             local race = math.max(1, math.min(8, math.floor(m.race or 1)));
-            local job = hasSheet(m.job) and m.job or 'WAR';
+            local job = sheetJob(m.job);
             local g = GEN_OF[frame] or GEN_OF[0];
             local sx = GEN_SCALE * RACE_SIZE[race] * P;          -- screen pixels for one of the frame's pixels
             local sy = sx * g[2];
@@ -621,28 +734,43 @@ return function(gfx, ART, ASSETS)
         if TINT[tod] then gfx.vgrad(X, Y, X + W, Y + H, TINT[tod], nil, 20); end
         air(d, sceneName, inside, tod == 'night', time);
 
-        local enemyY = EY;
+        local enemyY, targetX, targetY = EY, EX - 10, EY - 21;
         if fallen then
-            local path, layout, scale = mobArt(fallen, sceneName);
+            local path, layout, scale, fit = mobArt(fallen, sceneName);
             local fade = 1 - smooth(age / 1.05);
-            sheet(path, layout, age < 0.25 and 3 or 0, EX + 4 * smooth(age), EY + 7 * smooth(age), scale, fade);
-            if recent.link then sheet(path, layout, 3, 218, 99, scale, fade * 0.75); end
+            local airStart = FLYING[fallen.look] and 6 or 0;
+            sheet(path, layout, age < 0.25 and 3 or 0, EX + 4 * smooth(age), EY - airStart + (7 + airStart) * smooth(age), scale, fade, nil, fit);
+            if recent.link then sheet(path, layout, 3, 218, 99, scale, fade * 0.75, nil, fit); end
         elseif mob then
-            local path, layout, scale = mobArt(mob, sceneName);
+            local path, layout, scale, fit = mobArt(mob, sceneName);
             local rush = smooth((counter + 0.4) / 0.38) * (1 - smooth((counter - 0.06) / 0.42));
-            local fly = FLYING[mob.look] and 6 + 2 * math.sin(time * 3.1) or 0;
+            local flying = FLYING[mob.look];
+            local fly = flying and 6 + 2 * math.sin(time * 3.1) or 0;
             local x = EX - 26 * rush + (hit and 2 or 0);
             enemyY = EY - fly - 3 * math.sin(rush * math.pi);
-            dot(d, x, EY, 34, 6, 'rgba(18,12,34,0.31)', nil, true);
-            ring(d, x, EY, 21, 4, '#FFE3AE', 0.74, time * 0.4, 24);
+            local height = fit and fit.h * scale or 42;
+            local radius = fit and math.max(12, math.min(26, fit.w * scale * 0.52)) or 21;
+            targetX, targetY = x - radius * 0.48, enemyY - height * 0.51;
+            local warning = counter > -0.53 and counter < 0.18;
+            local accent = warning and '#FF8062' or '#FFE3AE';
+            dot(d, x, EY, radius * (flying and 1.36 or 1.72), 6, 'rgba(18,12,34,0.39)', nil, true);
+            ring(d, x, EY, radius, 4, accent, 0.85, time * 0.4, 24);
+            if warning then
+                local f = smooth((counter + 0.53) / 0.48);
+                ring(d, x, EY, radius + (1 - f) * 10, 5 + (1 - f) * 3, '#FFAE76', 1 - f * 0.6, -time, 15);
+                for k = 0, 2 do
+                    dot(d, x + radius + 4 + k * 2, enemyY - 10 - k * 6, 3 + 12 * rush, 1.55, accent, 0.35 + 0.5 * rush);
+                end
+            end
             local frame = hit and 3 or (rush > 0.52 and 2 or math.floor(time * 2.6) % 2);
-            sheet(path, layout, frame, x, enemyY, scale, smooth((age - 1.85) / 0.38));
+            sheet(path, layout, frame, x, enemyY, scale, smooth((age - 1.85) / 0.38), nil, fit);
             if not o.still then
-                local tx, ty = X + x * P, Y + (enemyY - 52 + math.sin(time * 4)) * P;
+                local marker = math.max(34, enemyY - height - 10 + math.sin(time * 4));
+                local tx, ty = X + x * P, Y + marker * P;
                 if gfx.triangle(tx - 5 * P, ty, tx + 5 * P, ty, tx, ty + 6 * P, gfx.col('#61330D')) then
-                    gfx.triangle(tx - 4 * P, ty, tx + 4 * P, ty, tx, ty + 4.8 * P, gfx.col('#FFF095'));
+                    gfx.triangle(tx - 4 * P, ty, tx + 4 * P, ty, tx, ty + 4.8 * P, gfx.col(accent));
                 else
-                    for i = 0, 3 do dot(d, x, enemyY - 52 + i, 8 - 2 * i, 1, '#FFF095'); end
+                    for i = 0, 3 do dot(d, x, marker + i, 8 - 2 * i, 1, accent); end
                 end
             end
         end
@@ -671,7 +799,7 @@ return function(gfx, ART, ASSETS)
         local lead;
         for _, m in ipairs(team) do
             if m.dt > -0.53 and m.dt < 0.4 then lead = m; end
-            if m.dt >= -0.36 and m.dt <= 0.55 then strike(d, m, front, enemyY); end
+            if m.dt >= -0.36 and m.dt <= 0.55 then strike(d, m, front, targetX, targetY, EY); end
             if recent and recent.up then
                 for _, gain in ipairs(recent.up) do
                     if gain[1] == m.index then
@@ -699,11 +827,19 @@ return function(gfx, ART, ASSETS)
                 local source = o.mates and o.mates[n] or (o.party and o.party[n - #(o.mates or {})]);
                 if source and source.name then
                     local font = math.max(5.8 * P, o.minFont or 0);
-                    local name = gfx.fit(source.name, font, 63 * P, true);
-                    local width = gfx.width(name, font, true);
-                    local x = math.min(W - width - 2 * P, math.max(2 * P, lead.x * P - width / 2));
-                    local y = (lead.y - 32 * (RACE_SIZE[lead.race] or 1) - 2) * P - font;
-                    floating(X + x, Y + math.max(30 * P, y), name, font, '#B9F5FF');
+                    local job = ACCENT[lead.job] and lead.job or '';
+                    local accent = ACCENT[job] or '#B9F5FF';
+                    local tag = job ~= '' and (gfx.width(job, font, true) + 4 * P) or 0;
+                    local name = gfx.fit(source.name, font, 73 * P - tag, true);
+                    local width = tag + gfx.width(name, font, true) + 5 * P;
+                    -- Keep the tag clear of other party members' faces and weapons.
+                    local x, y = 5 * P, 33 * P;
+                    gfx.rect(X + x, Y + y - P, X + x + width, Y + y + font + P, gfx.col('#08192D', 0.93), P);
+                    if tag > 0 then
+                        gfx.rect(X + x, Y + y - P, X + x + tag, Y + y + font + P, gfx.col(accent), P);
+                        gfx.text(X + x + 2 * P, Y + y, gfx.col('#081526'), job, font, true);
+                    end
+                    gfx.text(X + x + tag + 2 * P, Y + y, gfx.col('#FFF6DB'), name, font, true);
                 end
             end
             if recent and recent.x and age < 2.8 then
@@ -713,7 +849,7 @@ return function(gfx, ART, ASSETS)
             hud(d, o, st, mins, mob);
             toast(d, o, notice(o, st, camp, recent, age));
         end
-        gfx.frame(X, Y, X + W, Y + H, gfx.col('#A8B4CF'), 1);
+        gfx.frame(X, Y, X + W, Y + H, gfx.col('#D8B77F'), 1);
         gfx.clip(nil);
         return W, H;
     end

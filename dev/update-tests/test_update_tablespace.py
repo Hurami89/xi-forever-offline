@@ -53,6 +53,61 @@ class Tablespace(unittest.TestCase):
         self.assertIsNone(up.broken_game_table(ERR.replace("abilities_charges", "not_ours"), self.server))
         self.assertIsNone(up.broken_game_table("Access denied for user 'root'", self.server))
 
+    # what Mokatu Galaxius saw: the update stopped every time on the PS2 door's table
+    LOST = ("mariadb-dump.exe: Couldn't execute 'show create table `accounts_pol`': Table 'xiforever.accounts_pol' "
+            "doesn't exist in engine (1932)")
+
+    def test_a_table_the_engine_lost_is_named(self):
+        self.assertEqual(up.broken_game_table(self.LOST.replace("accounts_pol", "abilities_charges"), self.server),
+                         "abilities_charges")
+        self.assertIsNone(up.broken_game_table(self.LOST.replace("accounts_pol", "chars"), self.server, home=True))
+
+    def test_ps2_door_tables_only_at_home(self):
+        for table in up.PS2_DOOR_TABLES:
+            open(os.path.join(self.server, "sql", table + ".sql"), "w").close()
+            for err in (self.LOST.replace("accounts_pol", table), ERR.replace("abilities_charges", table)):
+                self.assertIsNone(up.broken_game_table(err, self.server))
+                self.assertEqual(up.broken_game_table(err, self.server, home=True), table)
+
+    def save(self):
+        open(os.path.join(self.server, "sql", "accounts_pol.sql"), "w").close()
+        data = os.path.join(self.tmp.name, "data")
+        os.makedirs(os.path.join(data, "xidb"))
+        left = os.path.join(data, "xidb", "accounts_pol.ibd")
+        open(left, "w").close()
+        calls, said = [], []
+
+        def run(cmd, **kw):
+            calls.append(" ".join(cmd) + " " + str(kw.get("input") or ""))
+            result = Result(0)
+            if "@@datadir" in calls[-1]:
+                result.stdout = data + "\n"
+            return result
+
+        cfg = {"server_dir": self.server, "mariadb_dir": self.tmp.name, "db_user": "u", "db_pass": "p", "db_name": "xidb"}
+        orig = launcher_trove.dump_database
+        dumps = []
+        launcher_trove.dump_database = failing_dump(dumps, 1, self.LOST)
+        try:
+            up._save_database_first(self.tmp.name, cfg, self.server, {"tag_name": "v9"}, said.append, run)
+        finally:
+            launcher_trove.dump_database = orig
+        return calls, left, dumps
+
+    def test_the_update_goes_on_and_the_old_file_is_kept_aside(self):
+        calls, left, dumps = self.save()
+        self.assertTrue(any("DROP TABLE IF EXISTS `accounts_pol`" in c for c in calls))
+        self.assertEqual(len(dumps), 2)
+        self.assertFalse(os.path.exists(left))
+        self.assertEqual(len(os.listdir(os.path.join(self.tmp.name, "backups", "damaged-tables"))), 1)
+
+    def test_an_always_on_world_keeps_its_ps2_tables(self):
+        open(os.path.join(self.tmp.name, "world.json"), "w").close()
+        with self.assertRaises(RuntimeError) as caught:
+            self.save()
+        self.assertIn("Could not save the database", str(caught.exception))
+        self.assertTrue(os.path.exists(os.path.join(self.tmp.name, "data", "xidb", "accounts_pol.ibd")))
+
     def test_update_drops_and_retries_the_dump(self):
         calls = []
 

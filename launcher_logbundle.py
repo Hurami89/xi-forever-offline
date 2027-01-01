@@ -67,10 +67,10 @@ def tail(path, limit):
     size = os.path.getsize(path)
     with open(path, "rb") as f:
         if size <= limit:
-            return f.read(), False
+            return f.read(size), False
         f.seek(size - limit - 1)
         aligned = f.read(1) == b"\n"
-        data = f.read()
+        data = f.read(limit)
     if aligned:
         return data, True
     # Do not emit the middle of a line. Its beginning can include the flag
@@ -236,7 +236,14 @@ def make_bundle(kit, server_dir, logs_dir=None, out_dir=None, now=None, ashita_d
             except OSError as e:
                 log_notes.append(f"logs/{rel}: could not be read ({e.__class__.__name__})")
                 continue
-            if os.path.basename(rel).lower() in ("vanacore.log", "launcher.log"):
+            # Only the current run's named files. Never infer a failed login
+            # from an old backup, or quote text from a player's logs in about.txt.
+            if rel.lower() in ("vana-client.log", "ashita.log", "ashita-gm.log", "xiloader-last.log"):
+                client_notes += _disconnect_note(data, os.path.splitext(rel.lower())[0])
+            if rel.lower() == "xi_map.log":
+                server_notes += _map_timeout_note(data)
+            if os.path.basename(rel).lower() in ("vanacore.log", "launcher.log", "vana-client.log",
+                                                 "ashita.log", "ashita-gm.log", "xiloader-last.log"):
                 data = blank_login(data)
             if not add(archive, "logs/" + rel, data):
                 continue
@@ -295,15 +302,33 @@ def _ashita_settings(cfg):
     return notes
 
 
+def _marker_time(data, offset):
+    """Only a clock at the start of this line, including the two server log formats."""
+    start = data.rfind(b"\n", 0, offset) + 1
+    clock = re.match(rb"^[ \t]*\[?(?:(?:\d{4}[-/]\d\d[-/]\d\d|\d\d/\d\d/\d\d)[ T])?"
+                     rb"((?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)\b", data[start:min(offset, start + 64)])
+    return " at " + clock[1].decode("ascii") if clock else ""
+
+
 def _disconnect_note(data, client):
-    """Retain the first explicit 4001 marker before zip pressure cuts the latest session log."""
-    match = re.search(rb"\bFFXI-4001\b", data, re.I)
-    if not match:
+    """Keep each distinct error type before the zip budget shortens the log."""
+    notes = []
+    for code in ("3001", "4001"):
+        match = re.search(rb"\bFFXI-" + code.encode("ascii") + rb"\b", data, re.I)
+        if match:
+            notes.append(f"{client} log sample: first FFXI-{code} marker{_marker_time(data, match.start())}.")
+    return notes
+
+
+def _map_timeout_note(data):
+    """Report only the last explicit timeout in xi_map's current output, without player details."""
+    latest = None
+    for match in re.finditer(rb"\[map-timeout\] age=(\d{1,9})s limit=(\d{1,5})s\b", data):
+        latest = match
+    if latest is None:
         return []
-    line = data[data.rfind(b"\n", 0, match.start()) + 1:match.start()]
-    clock = re.match(rb"^\s*\[?(?:\d{4}-\d\d-\d\d[ T])?((?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)\b", line)
-    when = " at " + clock[1].decode("ascii") if clock else ""
-    return [f"{client} log sample: first FFXI-4001 marker{when}."]
+    return [f"xi_map.log sample: latest map timeout{_marker_time(data, latest.start())}, "
+            f"age {int(latest[1])}s, limit {int(latest[2])}s."]
 
 
 def setup_lines(kit, cfg):
