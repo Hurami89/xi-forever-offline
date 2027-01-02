@@ -2458,8 +2458,8 @@ do
     W.command('/menu squad'); feed(W, { cap = 'reapply1,cipher' }); W.frame()
     W.click('Gear##gear2'); sheet(W, 2, { 'cipher|0|-|0', 'cipherlock|Zeid|finish the quest Blade of Darkness' }); W.frame()
     W.click('Look (lockstyle)##gvlook2')
-    check(W.combos['##cipher2'] == 'None (own look)' and W.text('No Cipher look for a mate of this race is unlocked yet.') ~= nil and W.text('1 more to find') ~= nil,
-          'nothing unlocked for its race: None, and it says so')
+    check(W.combos['##cipher2'] == 'None (own look)' and W.text('No Cipher look is unlocked yet.') ~= nil and W.text('1 more to find') ~= nil,
+          'nothing unlocked: None, and it says so')
     check(W.text('server is older') ~= nil, 'a server that cannot draw it yet: said in the view')
     W.close()
     W = world({ cfg = 'theme=squad\nbutton_wide=true\n' })
@@ -2473,6 +2473,42 @@ do
     W.click('Gear##gear1'); feedSheet(W, 1); W.frame()
     W.click('Look (lockstyle)##gvlook1')
     check(W.combos['##cipher1'] == nil and W.button('Lock current look##lsset1') ~= nil and not has(table.concat(W.prints, ' '), 'hit a problem'), 'a sheet without Cipher lines: no Cipher choice, and no problem')
+    W.close()
+
+    -- (1.95, 2027-01-01) V2 squadmates: a choice shows at once, and a Cipher in your bags has a Give button
+    local LIVE = { 'cipher|0|-|1', 'cipherlive|1', 'cipheropt|3004|Ayame', 'cipherlock|Lion|defeat Simurgh in Rolanberry Fields (15%)', 'cipherbag|10113|Lion',
+                   'cipherlock|Zeid|finish the quest Blade of Darkness', 'cipherbag|10112|Zeid' }
+    W = world({ cfg = 'theme=squad\nbutton_wide=true\n' })
+    W.command('/menu squad'); feed(W, { cap = 'reapply1,cipher' }); W.frame()
+    W.click('Gear##gear1'); sheet(W, 1, LIVE); W.frame()
+    check(W.button('Give##ciphergive10113') == nil, 'Equipment: no Give for a Cipher (it is a look)')
+    W.click('Look (lockstyle)##gvlook1')
+    check(W.button('Give##ciphergive10113') ~= nil and W.button('Give##ciphergive10112') ~= nil and W.text('Cipher: Lion (in your bags)') ~= nil and #W.over == 0,
+          'Look: each Cipher in your bags the squad does not have yet, with Give')
+    from = #W.sent + 1
+    W.openCombo, W.pick = '##cipher1', 'Ayame'; W.frame(); W.openCombo, W.pick = nil, nil
+    for _ = 1, 3 do W.frame(2.5) end
+    check(W.said('/say !squad cipher 1 3004', from) == 1 and W.combos['##cipher1'] == 'Ayame' and W.text('Gear changed:') == nil and W.button('Apply##gearapply1') == nil,
+          'a choice shows at once: no "when called again", no Apply')
+    for _, line in ipairs({ 'Mate1 now looks like Ayame.', 'Mate1 now looks like Ayame. It shows when the ride is over.', 'Mate1 will look like Ayame when you call them.',
+                            'Mate1 shows its own look again.' }) do
+        e = { message = line, blocked = false }
+        W.handlers.text_in(e)
+        check(e.blocked == true, 'the server\'s answer stays out of the chat log: ' .. line)
+    end
+    e = { message = 'Mate1 now looks like it wears Bronze Cap (head). It changes in a moment.', blocked = false }
+    W.handlers.text_in(e)
+    check(e.blocked == false, 'a lockstyle answer is not taken for one of them')
+    from = #W.sent + 1
+    W.click('Give##ciphergive10113')
+    for _ = 1, 3 do W.frame(2.5) end
+    check(W.said('/say !squad give 10113', from) == 1 and W.said('/say !squad give 10112', from) == 0, 'Give sends !squad give <item id>, once, for that Cipher')
+    check(W.button('Give##ciphergive10113') == nil and W.button('Give##ciphergive10112') ~= nil, 'its row goes at once, the other stays')
+    for _ = 1, 8 do W.frame(2.5) end
+    e = { message = 'Mate1 now looks like Ayame.', blocked = false }
+    W.handlers.text_in(e)
+    check(e.blocked == false, 'typed in chat later, the answer is shown as usual')
+    check(W.colors == 0 and W.vars == 0 and W.begins == W.ends, 'the row pops what it pushes')
     W.close()
 end
 

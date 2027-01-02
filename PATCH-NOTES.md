@@ -87,6 +87,8 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • Mates check their Idle gear before ending a rest, so a lower MP or HP limit in Resting gear no longer makes them stand up too early.
 • A food order checks Inventory again even if the number of empty slots stayed the same. Free meals no longer count or take food kept in storage.
 • With alliance orders, “all cure me” and “all cure Name” keep the selected target. “Cure all” still asks for group healing.
+• Cipher looks are back: any squad mate can look like Lion, Zeid, Shantotto or another story character. Pick one under Squads > Gear > Look, or type !squad cipher. The mate changes at once, and its name, gear and stats stay its own. On a chocobo it shows its own body.
+• Found a Cipher? Press Give beside it under Squads > Gear > Look, or type !squad give and its name. One unlocks the look for your whole squad. Looks you unlocked before are still there.
 • By job now keeps Geomancers and Scholars from swinging in melee range. Stock Geomancer places Geo-Precision on a melee ally and Geo-Frailty on the enemy. Check the target on saved custom rules. Thanks Wildthing.
 • All gear now includes 201 missing rewards from Sagheera, including artifact +1 and relic +1 pieces. Job, level and expansion requirements still apply. Thanks Wildthing.
 • Gear you trade to a squad mate shows up in the Gear view right away, and Reload always asks for the newest list.

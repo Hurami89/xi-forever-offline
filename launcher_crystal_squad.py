@@ -414,7 +414,7 @@ class CrystalSquadPage(co.CrystalOptionsPage):
             buttons = [("Apply", tab.apply_cipher, True)]
             if more is not None and text_of(more):
                 buttons.append((text_of(more), tab.show_cipher_locked, state_of(more)))
-            self.combo_row("Cipher look", tab.cipher_box, "A story character's look, of the mate's own race and gender.", buttons)
+            self.combo_row("Cipher look", tab.cipher_box, "A story character's look. Any mate can wear any look you unlocked.", buttons)
         self.combo_row("Main job", tab.mjob_box, "Only the jobs this character has unlocked.")
         self.combo_row("Sub job", tab.sjob_box, "", [("Apply jobs", tab.apply_jobs, True)])
         self.note("Sub jobs unlock at main level 18. The sub level is half the main level, but never higher than the sub "

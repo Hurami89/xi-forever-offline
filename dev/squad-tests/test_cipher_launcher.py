@@ -127,7 +127,10 @@ class AnyRace(unittest.TestCase):
         self.assertEqual(cipher.choices(self.db, 1, BOB, self.looks)["current"]["name"], "Lion")
         with self.assertRaises(ValueError):                                 # a locked one is still refused
             cipher.set_look(self.db, 1, BOB, 3010, self.looks)
-        self.assertIn("Looks still to find:", cipher.locked_text(cipher.choices(self.db, 1, BOB, self.looks)))
+        text = cipher.locked_text(cipher.choices(self.db, 1, BOB, self.looks))
+        self.assertIn("Looks still to find:", text)
+        self.assertIn("!squad give", text)                                  # (2027-01-01) V2: a Cipher cannot be traded to a mate
+        self.assertNotIn("trading", text)
 
 
 class WhatAMateCanWear(unittest.TestCase):

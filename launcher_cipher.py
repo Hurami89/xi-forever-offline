@@ -9,8 +9,9 @@ list, works out from the database what a mate can wear, and saves the choice.
 - A story look is unlocked when its bit is set in the character variable [Cipher]Story. The server sets it at log in
   and when the character changes areas, so a look earned a moment ago can be missing here until then.
 - The look a mate wears: character variable SQUAD_CIPHER_<mate id> = the model, 0 = its own look. The launcher writes a
-  0 and never deletes the row: the server reads the variable from the database again when the mate is called, and that
-  read only renews rows that exist.
+  0 and never deletes the row: the server reads the variables from the database again every half minute while you play
+  (since 2027-01-01 a mate that is out changes by itself; before, when it was called), and that read only renews rows
+  that exist.
 """
 import os
 import re
@@ -102,4 +103,5 @@ def locked_text(info):
     race = sq.RACES[info["race"] - 1] if 1 <= info["race"] <= len(sq.RACES) else "this"
     lines = [f"{look['name']}: {look['how']}." for look in info["locked"]]
     return ((f"Looks still to find:\n\n" if ANY_RACE else f"Looks a {race} mate can still find:\n\n") + "\n".join(lines)
-            + "\n\nA Cipher is unlocked by trading it to any squad mate in game. The others come with the story.")
+            + "\n\nGive a Cipher to your squad in game: Squads menu, Gear, Look, Give, or type !squad give and its name. "
+              "The others come with the story.")

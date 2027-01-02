@@ -847,8 +847,8 @@ class SquadTab(tk.Frame):
         # (2026-12-02) on every install: a Randomized mate says its look was rolled (empty otherwise on the dev PC)
         self.look_note = tk.Label(page, text="", bg=BG, fg=DIM, justify="left")
         self.look_note.pack(anchor="w", padx=10)
-        # (2026-12-03) a Cipher look: the mate drawn as a story character of its own race and gender (launcher_cipher.py;
-        # the rules and the list are the server's squad_ciphers.lua). A server without that file: no row.
+        # (2026-12-03) a Cipher look: the mate drawn as a story character (launcher_cipher.py; the rules and the list are
+        # the server's squad_ciphers.lua). A server without that file: no row.
         self.cipher_looks, self.cipher_info = [], None
         try:
             self.cipher_looks = cipher.read_looks(self.cfg.get("server_dir", "")) if cipher else []
@@ -1625,8 +1625,9 @@ class SquadTab(tk.Frame):
             look = info["wearable"][i - 1] if (info and i > 0) else None
             cipher.set_look(self.conn, self.charid(), self.mate, look["model"] if look else 0, self.cipher_looks)
             self.show_cipher()
-            self.say(f"{self.mate['name']} looks like {look['name']} from the next call on." if look else
-                     f"{self.mate['name']} shows its own look from the next call on.")
+            # (2027-01-01) a V2 mate that is out changes by itself: the server reads the choice again every half minute
+            self.say(f"{self.mate['name']} looks like {look['name']} now. In the game it shows within half a minute." if look else
+                     f"{self.mate['name']} shows its own look again. In the game it changes within half a minute.")
         if self.mate and self.cipher_looks:
             self.guard(go)
 
