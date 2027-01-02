@@ -330,6 +330,7 @@
 !/addons-src/craftzilla/
 !/addons-src/chocobo/
 !/addons-src/worldmonitor/
+!/addons-src/vrmenu/
 # (2026-12-10) Discord Rich Presence (Zadagast)
 !/addons-src/discordpresence/
 # (2026-12-14, Zadagast) DLSS 5's look in one window in the game (/dlss5)
@@ -454,3 +455,18 @@ drawdistance.json
 
 # (2026-12-18) dev scans of the running game (a copy of the game program, never for the repo)
 /dev/markpatch/out/
+
+!/launcher_steam_frame.py
+!/dev/steam-frame/
+/dev/steam-frame/**
+!/dev/steam-frame/Dockerfile.arm64
+!/dev/steam-frame/build_arm64.sh
+!/dev/steam-frame/build_xi_on_anything_arm64.sh
+!/dev/steam-frame/build_mariadb_arm64.sh
+!/dev/steam-frame/deploy_to_frame.sh
+!/dev/steam-frame/README.md
+!/dev/steam-frame/PERFORMANCE.md
+!/dev/steam-frame/test_steam_frame.py
+!/dev/steam-frame/vr-keyboard/
+!/dev/steam-frame/vr-keyboard/xifo_vr_keyboard.c
+!/dev/steam-frame/vr-keyboard/build_vr_keyboard.sh

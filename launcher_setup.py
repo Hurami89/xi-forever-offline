@@ -119,13 +119,21 @@ def password_problem(password):
 
 
 # ----- portable MariaDB -----
-def mariadb_package_wanted(name, linux=None):
-    """Windows: the -winx64.zip. Linux: the x86_64 binary tarball (MariaDB's own build for any distro)."""
+def _linux_mariadb_arch(arch=None):
+    import platform
+    if arch:
+        return "aarch64" if arch.lower() in ("arm64", "aarch64") else "x86_64"
+    return "aarch64" if (IS_LINUX and platform.machine().lower() in ("arm64", "aarch64")) else "x86_64"
+
+
+def mariadb_package_wanted(name, linux=None, arch=None):
+    """Windows: the -winx64.zip. Linux: the x86_64 or aarch64 binary tarball (MariaDB's own build for any distro)."""
     linux = (not IS_WINDOWS) if linux is None else linux
     if "debug" in name:
         return False
     if linux:
-        return bool(re.search(r"-linux-(systemd-)?x86_64\.tar\.gz$", name))
+        wanted = _linux_mariadb_arch(arch)
+        return bool(re.search(rf"-linux-(systemd-)?{wanted}\.tar\.gz$", name))
     return name.endswith("-winx64.zip")
 
 
@@ -193,7 +201,8 @@ def local_mariadb_package(folder, linux=None):
 def mariadb_archive_url(found, linux=None):
     """The same package on archive.mariadb.org (MariaDB's own server, every release), for when a mirror won't answer."""
     linux = (not IS_WINDOWS) if linux is None else linux
-    sub = ("bintar-linux-systemd-x86_64" if "systemd" in found["name"] else "bintar-linux-x86_64") if linux \
+    arch = "aarch64" if "aarch64" in found["name"] else "x86_64"
+    sub = (f"bintar-linux-systemd-{arch}" if "systemd" in found["name"] else f"bintar-linux-{arch}") if linux \
         else "winx64-packages"
     return f"https://archive.mariadb.org/mariadb-{found['version']}/{sub}/{found['name']}"
 
@@ -225,7 +234,8 @@ def download_mariadb_package(folder, found, tp, fetch, log):
 
 def mariadb_by_hand(folder, problem):
     """What to do when MariaDB can't be downloaded from here (a firewall, a VPN, a mirror that won't answer)."""
-    kind = "-winx64.zip" if IS_WINDOWS else "-linux-systemd-x86_64.tar.gz"
+    arch = _linux_mariadb_arch()
+    kind = "-winx64.zip" if IS_WINDOWS else f"-linux-systemd-{arch}.tar.gz"
     return (f"MariaDB could not be downloaded ({problem}). Download it in your browser instead: {MARIADB_PAGE} , "
             f"version {MARIADB_SERIES}.x, the file ending in {kind} . Put that file (don't unpack it) in {folder} , "
             "then run the setup again: it uses the file from there.")
@@ -1497,26 +1507,35 @@ def run_setup(kit, choices, tp, log=print, fetch=None, run=subprocess.run, popen
             drop_cfg.append("pol_dir")
 
     log("2/9 The game server...")
+    sf = None
+    if IS_LINUX:
+        import launcher_steam_frame as sf
     if not valid_server(server):
-        try:
-            tp.install(items["server"], kit, ashita, fetch=fetch, log=log, server=server)
-            if IS_MAC:
-                launcher_macos.verify_server(server)
-                from launcher_update import installed_version
-                tag = installed_version(kit)
-                if tag and installed_version(server) != tag:
-                    raise RuntimeError("The downloaded server version does not match the Mac launcher.")
-        except Exception as problem:
-            if IS_MAC:
-                raise RuntimeError(f"Mac server download failed ({problem}). For a preview, choose the unpacked "
-                                   "server for this kit version in the Server field.") from problem
-            if not IS_WINDOWS and "no file matching" in str(problem):
-                # (Sunie, 2026-11-18) the Linux server is built on GitHub after each release and arrives about 40 minutes
-                # later; until then the release has only the Windows files
-                raise RuntimeError("The Linux server for the newest version is still being built (it arrives about 40 "
-                                   "minutes after a release). Wait a little and press Install again.")
-            raise RuntimeError(f"The server files could not be downloaded ({problem}). Check the internet connection, "
-                               "or choose a folder with a built server.")
+        local_srv = sf.local_server_package(kit) if sf is not None else None
+        if local_srv:
+            log(f"Using the local Linux server package: {os.path.basename(local_srv)}")
+            os.makedirs(server, exist_ok=True)
+            unpack_single_folder_tar(local_srv, server)
+        else:
+            try:
+                tp.install(items["server"], kit, ashita, fetch=fetch, log=log, server=server)
+                if IS_MAC:
+                    launcher_macos.verify_server(server)
+                    from launcher_update import installed_version
+                    tag = installed_version(kit)
+                    if tag and installed_version(server) != tag:
+                        raise RuntimeError("The downloaded server version does not match the Mac launcher.")
+            except Exception as problem:
+                if IS_MAC:
+                    raise RuntimeError(f"Mac server download failed ({problem}). For a preview, choose the unpacked "
+                                       "server for this kit version in the Server field.") from problem
+                if not IS_WINDOWS and "no file matching" in str(problem):
+                    # (Sunie, 2026-11-18) the Linux server is built on GitHub after each release and arrives about 40 minutes
+                    # later; until then the release has only the Windows files
+                    raise RuntimeError("The Linux server for the newest version is still being built (it arrives about 40 "
+                                       "minutes after a release). Wait a little and press Install again.")
+                raise RuntimeError(f"The server files could not be downloaded ({problem}). Check the internet connection, "
+                                   "or choose a folder with a built server.")
     for iid in ("vcredist", "vcredist86"):       # (Windows only) 64-bit: server and database; 32-bit: xiloader, Ashita
         if iid in items and not tp.status(items[iid], kit, ashita)[0]:
             tp.install(items[iid], kit, ashita, fetch=fetch, log=log, run=run)
@@ -1525,10 +1544,17 @@ def run_setup(kit, choices, tp, log=print, fetch=None, run=subprocess.run, popen
         if not tp.status(items[iid], kit, ashita)[0]:
             tp.install(items[iid], kit, ashita, fetch=fetch, log=log)
     if IS_LINUX:
-        log("   Proton (runs the game on Linux, about 550 MB)...")
-        for iid in ("umu", "proton"):
-            if iid in items and not tp.status(items[iid], kit, ashita)[0]:
-                tp.install(items[iid], kit, ashita, fetch=fetch, log=log)
+        if sf.is_steam_frame():
+            found_proton = sf.find_system_proton()
+            if found_proton:
+                log(f"   Steam Frame: using built-in Proton ({os.path.basename(found_proton)}).")
+            else:
+                log("   Steam Frame: built-in Proton was not found yet (install Proton in Steam before PLAY).")
+        else:
+            log("   Proton (runs the game on Linux, about 550 MB)...")
+            for iid in ("umu", "proton"):
+                if iid in items and not tp.status(items[iid], kit, ashita)[0]:
+                    tp.install(items[iid], kit, ashita, fetch=fetch, log=log)
     log("3/9 Add-ons...")
     wanted = [choices["interface"]] if choices.get("interface") in ("xiui", "xiuiplus") else []
     for iid in wanted + list(choices.get("extras", [])):
@@ -1652,6 +1678,8 @@ def run_setup(kit, choices, tp, log=print, fetch=None, run=subprocess.run, popen
     log(write_script(ashita, choices.get("interface"), addons, plugins))
 
     log("9/9 Your settings...")
+    if sf is not None and sf.is_steam_frame():
+        extra_cfg.update({"steam_frame": True, "steam_frame_client": sf.NATIVE_CLIENT_VALUE})
     rates = core.apply_world(dict(core.RATE_DEFAULTS), choices["world"], choices["population"])
     if not os.path.exists(core.rates_path(kit)):
         core.save_rates(kit, rates)
@@ -1667,7 +1695,7 @@ def run_setup(kit, choices, tp, log=print, fetch=None, run=subprocess.run, popen
             "db_name": DB_NAME, "db_user": DB_USER, "db_pass": keys["xi"], "db_port": keys["port"],
             "game_user": choices["login"], "game_pass": choices["password"],
             "mariadb_dir": mdb, "mariadb_service": "", "world": choices["world"], **extra_cfg})
-    if not IS_WINDOWS and not (IS_MAC and launcher_macos.native_host()):
+    if not IS_WINDOWS and not (IS_MAC and launcher_macos.native_host()) and not (sf is not None and sf.is_steam_frame() and sf.native_vr_installed(kit)):
         import launcher_linux as ll
         try:
             ll.prepare_prefix(kit, cfg, log=log)

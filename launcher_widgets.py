@@ -26,6 +26,17 @@ def is_on(value):
     return bool(value)
 
 
+def game_idle_ui(widget):
+    """True while the game is running and the launcher should avoid X11/GPU redraws."""
+    try:
+        top = widget.winfo_toplevel()
+        if getattr(top, "game_idle_ui", False):
+            return True
+    except Exception:
+        pass
+    return bool(getattr(getattr(widget, "app", None), "game_idle_ui", False))
+
+
 def number_text(value, integer=False):
     """12.0 -> '12', 0.125 -> '0.125', 2.50 -> '2.5'."""
     if integer:
@@ -486,13 +497,19 @@ class _WaveLoader(tk.Canvas):
             self.itemconfigure(shine, fill=self._mix(fill, PARCH, 0.6 + 0.4 * glint))
 
     def _tick(self, ms):
-        self.phase += 0.18
         if getattr(self, "ready", False):
-            for shape, shine in self.items:
-                self.itemconfigure(shape, fill="#46dc6e", outline="#9ff0b4")
-                self.itemconfigure(shine, fill="#d8ffe4")
-        else:
-            self._paint()
+            if not getattr(self, "_painted_ready", False):
+                for shape, shine in self.items:
+                    self.itemconfigure(shape, fill="#46dc6e", outline="#9ff0b4")
+                    self.itemconfigure(shine, fill="#d8ffe4")
+                self._painted_ready = True
+            self.job = self.after(1000 if game_idle_ui(self) else ms, self._tick, ms)
+            return
+        if game_idle_ui(self):
+            self.job = self.after(1000, self._tick, ms)
+            return
+        self.phase += 0.18
+        self._paint()
         self.job = self.after(ms, self._tick, ms)
 
     def success(self):
@@ -500,6 +517,7 @@ class _WaveLoader(tk.Canvas):
 
     def start(self, ms=40):
         if self.job is None:
+            self._painted_ready = False
             if not self.items:
                 self._layout()
             self._tick(max(30, int(ms) * 3))
@@ -510,6 +528,7 @@ class _WaveLoader(tk.Canvas):
             self.job = None
         self.phase = 0.0
         self.ready = False
+        self._painted_ready = False
         if self.items:
             for shape, shine in self.items:
                 self.itemconfigure(shape, fill=GOLD_DIM, outline=BORDER)
@@ -553,6 +572,8 @@ class WorldCrystal(tk.Canvas):
             self._cancel()
             self.pack_forget()
             return
+        if reading[1] == 100:
+            self._cancel()
         if not self.winfo_manager():
             self.pack(side="right", before=before)
         self._draw()
@@ -565,6 +586,9 @@ class WorldCrystal(tk.Canvas):
 
     def _step(self):
         self.job = None
+        if game_idle_ui(self):
+            self.job = self.after(1000, self._step)
+            return
         if self.winfo_ismapped() and self.readout:
             self.phase = (self.phase + 1) % 48
             self._draw()
@@ -921,6 +945,9 @@ class SceneLoader(tk.Label):
     def _schedule(self):
         if not self.active or self.job is not None or not self.winfo_ismapped():
             return
+        if game_idle_ui(self):
+            self.job = self.after(1000, self._schedule)
+            return
         if self.journey is not None:
             if self.done and self.index >= self.ARRIVAL_END:
                 return
@@ -1057,6 +1084,16 @@ class CrystalLoader(tk.Canvas):
             self.coords(item, x, self.base_y - round(math.sin(self.phase - i * 0.7) * 2) if self.job else self.base_y)
 
     def _tick(self, ms):
+        if game_idle_ui(self):
+            if not getattr(self, "_painted_idle", False):
+                if self.ready_at is not None and self.green is not None:
+                    for item in self.items:
+                        self.itemconfigure(item, image=self.green[self.LEVELS - 1])
+                        self.coords(item, self.coords(item)[0], self.base_y)
+                self._painted_idle = True
+            self.job = self.after(1000, self._tick, ms)
+            return
+        self._painted_idle = False
         self.phase += 0.16
         self._paint()
         self.job = self.after(ms, self._tick, ms)
@@ -1071,6 +1108,7 @@ class CrystalLoader(tk.Canvas):
     def start(self, ms=40):
         if self.job is None:
             self.ready_at = None
+            self._painted_idle = False
             if not self.items:
                 self._layout()
             self.job = True
@@ -1082,6 +1120,7 @@ class CrystalLoader(tk.Canvas):
         self.job = None
         self.phase = 0.0
         self.ready_at = None
+        self._painted_idle = False
         if self.items:
             for i, item in enumerate(self.items):
                 self.itemconfigure(item, image=self._frames[i][0])

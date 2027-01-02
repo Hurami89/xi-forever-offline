@@ -87,12 +87,16 @@ def tracked():
 
 def linux_extras():
     """Linux: lib/mariadb-compat (old libraries for MariaDB's generic package, copied from Ubuntu 22.04 by the release
-    workflow; not in git). The launcher only uses the ones a player's Linux lacks."""
+    workflow; not in git) and optional lib/xifo-vr-keyboard (Steam Frame OpenVR virtual keyboard helper)."""
     compat = os.path.join(HERE, "lib", "mariadb-compat")
     names = sorted(os.listdir(compat)) if os.path.isdir(compat) else []
     if not names:
         print("WARNING: lib/mariadb-compat is empty: MariaDB may miss old libraries on newer Linux (Arch, SteamOS).")
-    return ["lib/mariadb-compat/" + name for name in names if os.path.isfile(os.path.join(compat, name))]
+    extras = ["lib/mariadb-compat/" + name for name in names if os.path.isfile(os.path.join(compat, name))]
+    kb_bin = os.path.join(HERE, "lib", "xifo-vr-keyboard")
+    if os.path.isfile(kb_bin):
+        extras.append("lib/xifo-vr-keyboard")
+    return extras
 
 
 
@@ -116,6 +120,18 @@ def write_file_sums(zip_path, out):
         json.dump({"zip": os.path.basename(zip_path), "files": sums}, handle, separators=(",", ":"), sort_keys=True)
     return path
 
+def default_linux_arch():
+    import platform
+    return "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+
+
+def linux_kit_names(version, arch="x64"):
+    """Return (tarball_name, sums_filename) for a Linux kit build."""
+    if arch == "arm64":
+        return f"xi-forever-offline-{version}-linux-arm64.tar.gz", "SHA256SUMS-linux-arm64.txt"
+    return f"xi-forever-offline-{version}-linux-x64.tar.gz", "SHA256SUMS-linux.txt"
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("version")
@@ -123,6 +139,7 @@ def main(argv):
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--platform", choices=("windows", "linux", "macos"),
                         default="windows" if os.name == "nt" else "macos" if sys.platform == "darwin" else "linux")
+    parser.add_argument("--arch", choices=("x64", "arm64"), default=default_linux_arch())
     parser.add_argument("--mac-reports", type=Path, help="Add the generated Ashita checks to a Mac update kit")
     args = parser.parse_args(argv)
     if args.mac_reports is not None and args.platform != "macos":
@@ -181,11 +198,12 @@ def write_unix(args, files, exe, commit):
     if mac:
         import launcher_macos
         name = launcher_macos.names(args.version)[0]
+        sums = launcher_macos.SUMS
         if any(f.split("/")[0].casefold() in ("apple tests", MAC_CHECKER.casefold()) for f in files):
             raise ValueError("Mac add-on reports and checker must come only from the release build.")
         reports = mac_test_files(args.mac_reports) if args.mac_reports is not None else {}
     else:
-        name = f"xi-forever-offline-{args.version}-linux-x64.tar.gz"
+        name, sums = linux_kit_names(args.version, args.arch)
     target = os.path.join(args.out, name)
 
     def clean(info):
@@ -217,10 +235,9 @@ def write_unix(args, files, exe, commit):
     with open(target, "rb") as handle:
         for block in iter(lambda: handle.read(1 << 20), b""):
             digest.update(block)
-    sums = launcher_macos.SUMS if mac else "SHA256SUMS-linux.txt"
     with open(os.path.join(args.out, sums), "w", encoding="utf-8", newline="\n") as handle:
         handle.write(f"{digest.hexdigest()}  {name}\n")
-        if not mac:
+        if not mac and args.arch == "x64":
             handle.write(f"{digest.hexdigest()}  {LINUX_ONE_CLICK}\n")
     print(f"Wrote {target} ({os.path.getsize(target) / 1e6:.0f} MB) and {sums}.")
     return 0
