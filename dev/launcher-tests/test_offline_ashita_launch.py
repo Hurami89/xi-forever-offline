@@ -45,6 +45,7 @@ class OfflineAshita(unittest.TestCase):
         self.app = SimpleNamespace(cfg={}, ashita=folder.name, graphics_tab=None, logfiles=[], say=self.said.append,
                                    check=lambda: None, apply_gamepad=lambda: None, apply_revamped=lambda: None,
                                    apply_game_lang=lambda _: None, check_pol=lambda: None, start_vanacore=lambda _: False,
+                                   log_setup=lambda _: None,             # (2027-01-02) PLAY lists the add-ons since 29 Dec
                                    stop_requested=False, running=True, loader_started=lambda: False)
         self.addCleanup(lambda: [f.close() for f in self.app.logfiles])
         loader = patch.object(core, "sync_loader", return_value=False)

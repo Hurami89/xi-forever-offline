@@ -2,7 +2,7 @@
 
 Newest first. The launcher shows this file on SYSTEM > Patch notes; the same notes go to #patch-notes on Discord.
 
-## Next update
+## v0.5.11 · 2 January 2027
 
 ### Launcher and app
 • Android retries the menu display if a screen resize happens before the game is ready. My World also handles a failed setup screen and late replies more safely.
@@ -37,6 +37,13 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • New launcher theme: ÆTHERIS | Hymns Before the Sky, a sanctuary between Sky and Sea with the hymn Breath | O-ma as its song. Pick it under OPTIONS > Theme. Art and music by J-NULL and NØX.
 • Did the game start very slowly and then close? The launcher now says so when your antivirus is the likely cause, and which folders to exclude. Thanks Dexee.
 • The launcher no longer carries an old, unused music player that some antivirus programs may flag. Thanks Meli.
+• A new Normal character no longer starts as Era, Iron, Steel, Silver or Randomized because you once began one with the same name. This holds in a world open to friends too. Thanks Dexee.
+• Create a Character says that choosing Era or Era+ is permanent, and log bundles now include your list of characters waiting to start.
+• PLAY says when PlayOnline's settings in Windows are broken, and SYSTEM > Logs now has a button that repairs them. The old values are kept in a file first. Thanks Dexee.
+• Older Windows worlds no longer warn about latin1 at every start. Your saved data is not touched. Thanks Dexee.
+• Restore a backup now also takes a backup from before a full reinstall, after a clear question. Thanks Meli.
+• The log bundle now lists your add-ons, plugins, HD packs, shaders and mods. Thanks Meli.
+• The mode shields add-on (hcicons) now stays off when you turn it off in OPTIONS > Addons. Thanks Meli.
 
 ### Add-ons
 • Port waits for valid map coordinates before checking the floor. The squad menu also waits after recent chat when Call or Call all falls back to a typed command.
@@ -49,6 +56,13 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 ### Era+
 • Era and Era+ characters lose experience from level 4 when they die, as in 2007. Before, a death cost nothing below level 31. A death can take you down a level, so mind your experience. Thanks Dexee.
 • Era+ characters have mounts now: earn them in the classic content and ride with /mount. !mounts lists the ones you still miss. Era stays with chocobos.
+
+### Optional jobs
+• With Geomancer and Rune Fencer on, the two jobs can wear ordinary gear: the game's equipment menu and the Squads gear lists now know which pieces they may wear. Before, only All Jobs gear went on. Thanks Wildthing, FalconX51 and Syfin.
+• Guslam hands over a Sowilo Claymore with Rune Fencer, as he does a Matre Bell with Geomancer. Already a Rune Fencer? It comes at your next login. Thanks Wildthing and Syfin.
+• Guslam starts your own job's hands task first, then a squad mate's, one at a time. Before, the same cutscene could play again and again without starting anything. Thanks Wildthing and Kreeps.
+• Scholar, Dancer, Geomancer and Rune Fencer show in the game's own merit menu while their switch is on. Thanks Wildthing, Junsei Koikaze and Albe.
+• Epeolatry, the Rune Fencer's relic weapon, is a tank's weapon now: Enmity +8, physical damage taken -10%, Parrying skill +10 and its own weapon skill, Dimidiation. Thanks Wildthing and Albe.
 
 ### Ventures
 • The monsters in the in-game Ventures window have new, more detailed artwork: 268 of them, with the Goblins in their proper masks and packs.
@@ -135,6 +149,17 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • Profile never shows one mate's gear under another, waits while you change areas, and has a Retry button when no answer came.
 • With scrolls needed for spells, a mate no longer learns spells for free when its settings could not be read for a moment.
 • Gambits: a rule for your own pet says what to equip: Pet Food for Reward, a jug for Call Beast, Automaton Oil for Repair.
+• Resting mates get up only for rules marked Wake to act, in a fight and between fights, do that one thing and sit down again. Between fights, once their MP is full, cures, Raises and buffs run without the mark. The stock Raise rules are marked; in a rule set you saved, tick Wake to act on your Raise rule. Thanks SprinklesAK.
+• Camp no longer holds a pull for the MP of a mate whose jobs don't use it, such as a Thief / Ninja with a little MP from gear. Thanks SprinklesAK and jaymzraulfin.
+• Best of Protect, Protectra, Shell and Shellra keep to the highest tier: between fights a weaker one is replaced, and a mate short on MP waits instead of casting a lower tier. Thanks Wildthing.
+• The false message "has no room for 1 piece of its outfit" is gone: a Rare piece in two sets counts once, and the message now names the mate and the missing pieces. Thanks Wildthing and Hasuko.
+• Thief mates with "Sneak + Trick Attack, then weapon skill" use both abilities before closing a skillchain when there is time. Thanks Wildthing and mark devlin.
+• !squad gearset all wear <name> puts a saved gear set on every mate that is out. It stays on through fights and new calls until you type !squad gearset all wear off. Thanks Wildthing and Hasuko.
+• Plan > Tactics: a row with Two-hour now, Attack my target or Stop shows the mate you chose instead of Everyone, and keeps that mate when you change the order. Thanks Wildthing and blitz.
+
+### Bot players
+• Bot players fight better: healers use Cure to fit, an add that will not sleep is fought after three casts, Rangers and Corsairs carry two stacks of ammunition and fight up close when it is gone, and bots on their own swing their weapons again with Alliances on. Thanks Meli.
+• Bot players shop more sensibly: they bid for the piece they want, pay a fair price for the next best one, and empty a full bag at the market. A party invite no longer cuts a quest hand-in short. Thanks Meli.
 
 ### More fixes
 • StinkShell shows each line once, also when two launchers are open.
@@ -177,6 +202,7 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • If the game closes with FFXI-3001 or 4001, the launcher says it was the connection and leaves your graphics settings alone.
 • Ventures: the Wingrats in Garlaige Citadel are bats again, not a rabbit.
 • GM command: !skip cop and !skip all finish Chains of Promathia for real. It shows as The Last Verse in your mission list, and Sagheera in Port Jeuno talks to you. Before, they started the story over; used one of them? Type it once more. Thanks I|IDragon.
+• Besieged: pets called in the middle of a battle and the mines have the battle's level now, not level 119. Thanks Ranyxia.
 
 ## v0.5.10 · 28 December 2026
 
@@ -330,10 +356,7 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • Tools: the XI Forever Character Editor installs its newest version, 2.0.12.
 • PLAY checks every custom item for missing data, not only some, and points you to Repair when one is broken.
 • An add-on texture pack no longer hides the name of the Spire item.
-• A new Normal character no longer starts as Era, Iron, Steel, Silver or Randomized because you once began one with the same name. This holds in a world open to friends too. Thanks Dexee.
-• Create a Character says that choosing Era or Era+ is permanent, and log bundles now include your list of characters waiting to start.
-• PLAY says when PlayOnline's settings in Windows are broken, and SYSTEM > Logs now has a button that repairs them. The old values are kept in a file first. Thanks Dexee.
-• Older Windows worlds no longer warn about latin1 at every start. Your saved data is not touched. Thanks Dexee.
+• A new Normal character no longer starts as Era because you once began an Era character with the same name.
 • A world with Pankration switched off keeps Zandjarl's rings you already own: PLAY puts their item data back when an update left it out.
 • XIFO Hub on Android: a fix for Windowed going back to another mode at the next start.
 • XITrove: Stop stays in view during a long sale, and the count shows how many pieces are listed.
