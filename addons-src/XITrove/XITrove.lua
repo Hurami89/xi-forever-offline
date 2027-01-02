@@ -176,6 +176,19 @@ local function valid_item_id(id)
     return type(id) == 'number' and id > 0 and id < 65535 and id % 1 == 0
 end
 
+-- is this slot of this bag in one of the 16 equipment slots? The client's own flag on the item can be missing (seen on
+-- equipped arrows), and the server refuses a worn item, which stops Store everything.
+local function is_worn(inv, c, slot)
+    for i = 0, 15 do
+        local e = inv:GetEquippedItem(i)
+        if e ~= nil and e.Index ~= 0 and math.floor(e.Index / 256) % 256 == c and e.Index % 256 == slot then
+            return true
+        end
+    end
+
+    return false
+end
+
 local inventory = {
     max = function(container)
         return bag_size(memory():GetInventory(), container_of(container))
@@ -209,7 +222,12 @@ local inventory = {
             extra = hex(string.sub(item.Extra, 1, 24))
         end
 
-        return { id = item.Id, count = item.Count, flags = item.Flags, extra = extra }
+        local flags = item.Flags
+        if flags == 0 and is_worn(inv, c, slot) then
+            flags = 5 -- equipped
+        end
+
+        return { id = item.Id, count = item.Count, flags = flags, extra = extra }
     end,
 }
 
