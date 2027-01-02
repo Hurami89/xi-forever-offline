@@ -48,7 +48,8 @@ for i, cat in ipairs(V.CATEGORIES) do
 end
 
 V.SORTS = {
-    { key = 'order', label = 'As stored' },
+    { key = 'newest', label = 'Newest' },
+    { key = 'order', label = 'Oldest' }, -- ("As stored" before: the key is kept, so a saved choice still works)
     { key = 'name', label = 'Name A-Z' },
     { key = 'name_desc', label = 'Name Z-A' },
     { key = 'qty', label = 'Quantity' },
@@ -319,6 +320,9 @@ local function by_order(a, b)
 end
 
 local COMPARE = {
+    newest = function(a, b) -- (a group stands where its newest stack does)
+        return (a.last or a.order or 0) > (b.last or b.order or 0)
+    end,
     order = function(a, b)
         return (a.order or 0) < (b.order or 0)
     end,
@@ -394,6 +398,7 @@ function V.build(stacks, opts)
             g.members[#g.members + 1] = s
             g.qty = g.qty + (tonumber(s.qty) or 0)
             g.order = math.min(g.order or s.order or 0, s.order or 0)
+            g.last = math.max(g.last or g.order, s.order or 0)
         else
             line = { kind = 'stack', stack = s, name = s.name, cat = s.cat, qty = tonumber(s.qty) or 0, order = s.order }
             lines[#lines + 1] = line

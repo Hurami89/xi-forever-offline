@@ -152,7 +152,7 @@ do
         keys[#keys + 1] = sort.key
     end
 
-    check(table.concat(keys, ',') == 'order,name,name_desc,qty,category', 'the orders offered: ' .. table.concat(keys, ','))
+    check(table.concat(keys, ',') == 'newest,order,name,name_desc,qty,category', 'the orders offered: ' .. table.concat(keys, ','))
 end
 
 local function sample()
@@ -166,6 +166,13 @@ local function sample()
         stack('g', 671, 'Silver Sheet', 6, 'material', true, 7),
         stack('h', 4381, 'Dhalmel Meat', 5, 'usable', true, 8),
     }
+end
+
+section('Newest: the last stored first; a group stands where its newest stack does')
+do
+    local entries = V.build(sample(), { sort = 'newest' })
+    check(names(entries) == '[Dhalmel Meat x29 /3] ; Silver Sheet x6 ; Silver Sheet x4 ; Bronze Sword x1 ; Fire Crystal x7 ; Bronze Sword x1',
+        'newest first: ' .. names(entries))
 end
 
 section('equal plain stacks are one line; everything with something of its own stays its own line')
