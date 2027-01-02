@@ -169,6 +169,16 @@ local function server_item(id)
     return ok and type(known) == 'table' and known or nil
 end
 
+-- what one of an item is worth at the auction house, or nil (the client asks the server for it)
+local function price_of(id)
+    if A.client == nil or A.client.server_price == nil then
+        return nil
+    end
+
+    local ok, each = pcall(A.client.server_price, id)
+    return ok and tonumber(each) or nil
+end
+
 local function name_of(id)
     local text = game_name(id)
     if text ~= nil then
@@ -887,7 +897,7 @@ local function list_options(side)
     local state = L[side]
     local job, level = my_job()
     return { search = state.search[1], category = pref(side .. '_cat', 'all'), sort = pref(side .. '_sort', 'order'),
-             group = true, expanded = state.expanded, job = pref(side .. '_job', 'any'), myJob = job, myLevel = level,
+             group = true, expanded = state.expanded, price = price_of, job = pref(side .. '_job', 'any'), myJob = job, myLevel = level,
              slot = pref(side .. '_slot', 'all') }
 end
 
@@ -981,6 +991,11 @@ local function list(id, side, entries, selectedKey, h)
                         label = stack.name .. (stack.marked and ' *' or '')
                         qty, dim, selected, note = tostring(stack.qty), stack.dim, stack.key == selectedKey, stack.tip
                         icon(stack.id, size)
+                    end
+
+                    if (e.value or -1) > 0 then -- (only while the list is ordered by value)
+                        local gil = string.format('%d', math.max(1, math.floor(e.value + 0.5))):reverse():gsub('(%d%d%d)', '%1,'):reverse():gsub('^,', '')
+                        note = 'Auction house: about ' .. gil .. ' gil each.' .. (note and ' ' .. note or '')
                     end
 
                     local unitKeys = pickOn and keys_of(e) or {}

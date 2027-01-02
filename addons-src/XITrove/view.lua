@@ -53,6 +53,7 @@ V.SORTS = {
     { key = 'name_desc', label = 'Name Z-A' },
     { key = 'qty', label = 'Quantity' },
     { key = 'category', label = 'Category' },
+    { key = 'value', label = 'Value' }, -- what one is worth at the auction house, highest first
 }
 
 local function has_flag(flags, bit)
@@ -319,6 +320,17 @@ local function by_order(a, b)
 end
 
 local COMPARE = {
+    value = function(a, b) -- (no price known: -1, so it comes last)
+        if a.value ~= b.value then
+            return a.value > b.value
+        end
+
+        if a.lname ~= b.lname then
+            return a.lname < b.lname
+        end
+
+        return (a.order or 0) < (b.order or 0)
+    end,
     order = function(a, b)
         return (a.order or 0) < (b.order or 0)
     end,
@@ -415,6 +427,9 @@ function V.build(stacks, opts)
     -- 3. the order
     for _, line in ipairs(lines) do
         line.lname = lower(line.name)
+        if opts.sort == 'value' then
+            line.value = opts.price and opts.price(line.id or (line.stack and line.stack.id)) or -1
+        end
     end
 
     table.sort(lines, COMPARE[opts.sort] or COMPARE.order)

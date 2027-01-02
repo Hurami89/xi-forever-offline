@@ -152,7 +152,29 @@ do
         keys[#keys + 1] = sort.key
     end
 
-    check(table.concat(keys, ',') == 'order,name,name_desc,qty,category', 'the orders offered: ' .. table.concat(keys, ','))
+    check(table.concat(keys, ',') == 'order,name,name_desc,qty,category,value', 'the orders offered: ' .. table.concat(keys, ','))
+end
+
+section('the order by value')
+do
+    local worth = { [1] = 50, [2] = 9000, [4] = 50 }
+    local stacks = {}
+    for i, name in ipairs({ 'Zinc', 'Gold', 'Never sold', 'Ash' }) do
+        stacks[i] = { key = 't' .. i, id = i, name = name, qty = 1, cat = 'material', order = i, plain = true }
+    end
+
+    local function names(price)
+        local out = {}
+        for _, e in ipairs((V.build(stacks, { sort = 'value', group = false, price = price }))) do
+            out[#out + 1] = e.stack.name
+        end
+
+        return table.concat(out, ',')
+    end
+
+    check(names(function(id) return worth[id] end) == 'Gold,Ash,Zinc,Never sold', 'highest first, the same price by name, no price last: '
+        .. names(function(id) return worth[id] end))
+    check(names(nil) == 'Ash,Gold,Never sold,Zinc', 'no prices at all: by name')
 end
 
 local function sample()
