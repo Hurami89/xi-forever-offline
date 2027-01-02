@@ -207,6 +207,8 @@
 # (2026-12-29) Geomancer and Rune Fencer on the game's own job lists while their switch is on (launcher_core.optional_item_jobs)
 !/optional_item_jobs.py
 !/optional_item_jobs.json
+# (2026-12-31) the four optional jobs in the game's own merit menu while their switch is on (launcher_core.optional_merit_menu)
+!/optional_merit_menu.py
 # (2026-11-29) Forever Whistle: the beta mount whistle's item entry (launcher_client step "Forever Whistle")
 !/forever_whistle.py
 # (2026-12-12) Pankration skill rings: their item entries (launcher_client step "Pankration skill rings")

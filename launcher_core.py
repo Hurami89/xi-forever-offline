@@ -2740,7 +2740,45 @@ def apply_rates(server_dir, rates):
             messages.append(note)
     except Exception as problem:
         messages.append(f"Optional jobs: the game's item files could not be changed ({problem})")
+    # (2026-12-31, Junsei Koikaze, Albe) and in the game's own merit menu, for each pair that is on (optional_merit_menu.py)
+    try:
+        note = optional_merit_menu(server_dir, rates)
+        if note:
+            messages.append(note)
+    except Exception as problem:
+        messages.append(f"Optional jobs: the game's merit menu could not be changed ({problem})")
     return messages
+
+
+def optional_merit_menu(server_dir, rates, kit=None):
+    """As optional_item_jobs: only for the kit's own world and game. Returns the step's line, or None."""
+    kit = kit or os.path.dirname(os.path.abspath(__file__))
+    try:
+        config = load_config(os.path.join(kit, "config.json"))
+        game, own = config.get("ffxi_client_dir", ""), config.get("server_dir", "")
+        if not game or not own or not os.path.samefile(own, server_dir):
+            return None
+    except (OSError, ValueError):
+        return None
+    switches = {}
+    for key in ("main.ENABLE_SCH_DNC", "main.ENABLE_GEO_RUN"):
+        try:
+            switches[key] = int(float(rates.get(key, 0) or 0)) != 0
+        except (TypeError, ValueError):
+            switches[key] = False
+    if kit not in sys.path:
+        sys.path.insert(0, kit)
+    note, failed = None, True
+    try:
+        note = __import__("optional_merit_menu").apply(game, kit, switches)
+        failed = False
+    finally:
+        if note or failed:
+            try:
+                __import__("launcher_setup").record_era_state(kit, game)   # (see optional_item_jobs)
+            except Exception:
+                pass
+    return note
 
 
 def optional_item_jobs(server_dir, rates, kit=None):
