@@ -65,6 +65,7 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • New controls under the song: Previous, Play or Pause, Next, Mute and volume. The player also has its own taskbar icon, designed by JØ and NØX.
 • New mini player beside the in-game icon, off until you choose it: More settings > In-game icon > Mini player on the icon.
 • New album: ÆTHERIS — Hymns Before the Sky by DISSØNANCE. Its first hymn, Breath | O-ma, is sung by NØX in a language they made up for it. Find it in Playlist Mode, on Radio and in the XIFO app. Thanks JØ and NØX.
+• New in Holiday Specials: Across the Distance — A Light for Tomorrow (NØX Version), NØX's New Year song with its spoken dedication. Find it in Playlist Mode; it plays on Radio when Holiday Specials is ticked. Thanks JØ and NØX.
 
 ### Crystal Boy
 • New game: Pom Pop! Moogle Mail. Help a moogle courier pop his way through sixty deliveries across twelve zones. It is the Courier Recollection, Bluffnix's reward for the Gobbiebag Part VI in Lower Jeuno.

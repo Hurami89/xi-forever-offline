@@ -81,7 +81,7 @@ test("Starlight: one record in Holiday Specials, and it replaces the launcher's 
   assert.equal(Object.values(sets).some(s => s.name === "Launcher Themes"), false);
   assert.equal(sets.A004.name, "GILDED EMPIRE");
   assert.equal(a.name, "Holiday Specials");
-  assert.equal(a.tracks.length, 1);
+  assert.equal(a.tracks.filter(t => t.title === "A Starlight to Remember").length, 1);      // (0.24.0) the album has a second song
   assert.equal(a.tracks[0].title, "A Starlight to Remember");
   assert.ok(catalog.replacements.some(r => r.launcher === "starlight_a_starlight_to_remember" && r.by === a.tracks[0].id));
 });

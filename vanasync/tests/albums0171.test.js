@@ -26,7 +26,7 @@ test("the albums are A001 to A006, each one the album J approved, with nothing l
     // (0.19.0, J's Title and Artist Consistency handoff) the names as J's approved list writes them
     ["A001", "RESONANCE OF VANA'DIEL", 12], ["A002", "Straight Outta Vana'diel", 10], ["A003", "CHAINS OF CREATION", 8],
     ["A004", "GILDED EMPIRE", 12], ["A005", "また、ヴァナ・ディールで。｜See You Again in Vana’diel", 8],
-    ["A006", "Holiday Specials", 1]]);
+    ["A006", "Holiday Specials", 2]]);      // (0.24.0) its second song: Across the Distance — A Light for Tomorrow (NØX Version)
   // (0.18.0) A007 is a new album, Vana After Hours: the next unused id, never the old Holiday Specials or Launcher Themes
   // (0.19.0) and A008, The Dunes, the next one after it
   assert.deepEqual(listed.slice(6), [["A007", "VANA AFTER HOURS", 14], ["A008", "The Dunes", 6],
@@ -41,9 +41,9 @@ test("the albums are A001 to A006, each one the album J approved, with nothing l
   assert.equal(byId.A004.tracks[11].title.startsWith("Beyond the Gold"), true);
   assert.deepEqual(LP.slice(0, 1).concat(LP.slice(6)), ["2a387f0e825feff9fa43374e7c6fa514",
     "c4d64554ffeec24a1e3c85af55a2532f", "433a89f3698067c89bf33972f50b4326"]);          // 01, 07, 08
-  assert.deepEqual(STARLIGHT, ["e50fabfc73c43daa5fd49030cb49f165"]);
+  assert.deepEqual(STARLIGHT, ["e50fabfc73c43daa5fd49030cb49f165", "849b388316038f2c2331f332345839ea"]);      // (0.24.0) and the New Year song
   // 84, Vana After Hours' 14, and 0.19.0's ten (The Dunes 6, Vol. VI 3, Vol. XX's bonus)
-  assert.equal(new Set(catalog.sets.flatMap(s => s.tracks.map(t => t.id))).size, 118);      // (0.22.0) the EP's five, (0.24.0) ÆTHERIS' first hymn
+  assert.equal(new Set(catalog.sets.flatMap(s => s.tracks.map(t => t.id))).size, 119);      // (0.22.0) the EP's five, (0.24.0) ÆTHERIS' first hymn and Holiday Specials' New Year song
 });
 
 test("each final id shows its own album's cover; Resonance has the new square one", () => {
@@ -92,7 +92,7 @@ test("an album that was unticked stays unticked, whichever id it has now", () =>
   // the other way round: only Launcher Themes ticked -> only Holiday Specials
   const only = settings({ radio: ["A004"], radioKnown: ["A004", "A005", "A006"] });
   assert.deepEqual(only.radio, ["A006"]);
-  assert.deepEqual(radioPool(only, library), STARLIGHT);
+  assert.deepEqual(sorted(radioPool(only, library)), sorted(STARLIGHT));
 });
 
 test("Playlist Mode: each old album id lands on the same album", () => {

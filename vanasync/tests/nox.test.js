@@ -100,7 +100,8 @@ test("A Starlight to Remember is in Holiday Specials, once, with the id it alway
   const holiday = catalog.sets.find(s => s.id === "A006");
   assert.equal(holiday.group, "album");
   assert.equal(holiday.name, "Holiday Specials");
-  assert.deepEqual(holiday.tracks.map(t => [t.no, t.title, t.artist]), [[1, "A Starlight to Remember", "DISSØNANCE"]]);
+  assert.deepEqual(holiday.tracks.map(t => [t.no, t.title, t.artist]), [[1, "A Starlight to Remember", "DISSØNANCE"],
+    [2, "Across the Distance — A Light for Tomorrow (NØX Version)", "NØX"]]);      // (0.24.0) the New Year song, a recording of its own
   // (0.17.1) the old Launcher Themes album is retired: no set of that name. (0.18.0) A007 is a new album, Vana After Hours
   assert.equal(catalog.sets.some(s => s.name === "Launcher Themes" || "splitFrom" in s), false);
   assert.deepEqual(catalog.sets.filter(s => s.id === "A007").map(s => s.name), ["VANA AFTER HOURS"]);

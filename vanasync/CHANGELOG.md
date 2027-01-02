@@ -6,6 +6,10 @@
   The album grows as further hymns are released. Its words are ÆTHERIS, J-NULL and NØX's own invented language.
 - **The hymn and the album have a picture each.**
 - **It is on Radio**, like the other listening albums. No game music changes.
+- **Holiday Specials has a second song:** Across the Distance — A Light for Tomorrow (NØX Version), J-NULL × NØX's New Year
+  2027 special, sung by NØX, with its spoken dedication to the end. It is a recording of its own: Across the Distance in
+  VANA AFTER HOURS stays as it is. A listening song only (Playlist Mode, and Radio when Holiday Specials is ticked); no
+  game event or date starts it. It shows the album's cover until its own picture arrives.
 
 ## 0.23.0 — Battle music at the right moment, a watched window, and one row of controls (2026-12-30)
 

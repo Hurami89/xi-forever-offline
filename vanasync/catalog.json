@@ -1089,7 +1089,7 @@
    "group": "album",
    "name": "Holiday Specials",
    "artist": "DISSØNANCE",
-   "about": "(0.17.0, J's Collection Artwork handoff, 23 Dec) seasonal launcher songs: Starlight Celebration now, other holidays later. A Starlight to Remember keeps its id, its file (battle-pack\\Launcher Themes - A Starlight to Remember.mp3) and its entry in replacements. The cover is A Starlight to Remember, Starlight Celebration Special. A new holiday song is added here. (0.17.1, J's Final Album Numbering handoff, 24 Dec) The album id is A006. The song's first home, Launcher Themes (the old A004), is retired: ordinary launcher songs are the Launcher Collection's (L001). A listener's Radio tick and Playlist Mode choice for the old Launcher Themes are moved to this album by the settings migration (app/core.js, CATALOG_VERSION).",
+   "about": "(0.17.0, J's Collection Artwork handoff, 23 Dec) seasonal launcher songs: Starlight Celebration now, other holidays later. A Starlight to Remember keeps its id, its file (battle-pack\\Launcher Themes - A Starlight to Remember.mp3) and its entry in replacements. The cover is A Starlight to Remember, Starlight Celebration Special. A new holiday song is added here. (0.17.1, J's Final Album Numbering handoff, 24 Dec) The album id is A006. The song's first home, Launcher Themes (the old A004), is retired: ordinary launcher songs are the Launcher Collection's (L001). A listener's Radio tick and Playlist Mode choice for the old Launcher Themes are moved to this album by the settings migration (app/core.js, CATALOG_VERSION). (0.24.0, J-NULL and NØX's New Year handoff, 1 Jan 2027) Song 2 is Across the Distance — A Light for Tomorrow (NØX Version): a new recording with an id of its own beside VANA AFTER HOURS' Across the Distance (A007 no. 1), which is untouched. File: battle-pack\\Holiday Specials 02 - Across the Distance - A Light for Tomorrow (NOX Version).mp3, the handoff's MP3 unchanged, with its spoken dedication to the end. A listening song only: no game event, no date, and the album's Radio tick stays the listener's own. It shows the album's cover until J sends its own square picture.",
    "tracks": [
     {
      "no": 1,
@@ -1101,6 +1101,19 @@
       "Starlight",
       "J-NULL × NOX",
       "J-NULL × NØX"
+     ]
+    },
+    {
+     "no": 2,
+     "id": "849b388316038f2c2331f332345839ea",
+     "title": "Across the Distance — A Light for Tomorrow (NØX Version)",
+     "artist": "NØX",
+     "aliases": [
+      "NOX",
+      "J-NULL × NØX",
+      "A Light for Tomorrow",
+      "Across the Distance (NOX Version)",
+      "New Year"
      ]
     }
    ]

@@ -136,7 +136,10 @@ class CatalogTest(unittest.TestCase):
         # (0.24.0) ÆTHERIS - Hymns Before the Sky (A011), its first hymn: an extra, no slot
         hymns = [e for e in extra if e.startswith("AETHERIS ")]
         self.assertEqual(hymns, ["AETHERIS 01 - Breath (O-ma).mp3"])
-        extra = [e for e in extra if e not in awoke + hymns]
+        # (0.24.0) Holiday Specials (A006), its second song: an extra, no slot
+        holiday = [e for e in extra if e.startswith("Holiday Specials ")]
+        self.assertEqual(holiday, ["Holiday Specials 02 - Across the Distance - A Light for Tomorrow (NOX Version).mp3"])
+        extra = [e for e in extra if e not in awoke + hymns + holiday]
         # (0.14.0, 0.14.1) Gilded Empire by CANDESCENCE, 01-06 of 12: extras, no slot
         gilded = [e for e in extra if e.startswith("GILDED EMPIRE ")]
         self.assertEqual(gilded, ["GILDED EMPIRE 01 - East of Everything.mp3", "GILDED EMPIRE 02 - Silk and Gold.mp3",

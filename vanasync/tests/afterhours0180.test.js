@@ -110,7 +110,7 @@ test("each song is one bundled file with the handoff's bytes, registered once, a
   // no second record of a song anywhere: every id once in the whole catalog, and these 14 only in this album
   const every = catalog.sets.flatMap(s => s.tracks.map(t => [t.id, s.id]));
   assert.equal(new Set(every.map(([id]) => id)).size, every.length);
-  assert.equal(every.length, 118);                    // (0.24.0: ÆTHERIS 1) (0.22.0: the EP 5) (0.21.0: Boss Chronicles 4) (0.19.0: 98 then, plus The Dunes 6, Vol. VI 3, Vol. XX's bonus 1)
+  assert.equal(every.length, 119);                    // (0.24.0: Holiday Specials' New Year song 1) (0.24.0: ÆTHERIS 1) (0.22.0: the EP 5) (0.21.0: Boss Chronicles 4) (0.19.0: 98 then, plus The Dunes 6, Vol. VI 3, Vol. XX's bonus 1)
   assert.deepEqual([...new Set(every.filter(([id]) => ids.includes(id)).map(([, set]) => set))], ["A007"]);
   // the bundled defaults are the ones they were
   const slots = Object.fromEntries(pack.extras.filter(e => e.slot).map(e => [e.slot, e.sha256.slice(0, 32)]));

@@ -162,7 +162,7 @@ test("Vol. VI — The Linkshell Calls: three new battle themes of their own, wit
   // no recording twice: ids are unique in the whole catalog, and these three are only here
   const every = catalog.sets.flatMap(s => s.tracks.map(t => t.id));
   assert.equal(new Set(every).size, every.length);
-  assert.equal(every.length, 118);      // (0.21.0) Boss Chronicles 4, (0.22.0) the EP 5, (0.24.0) ÆTHERIS 1
+  assert.equal(every.length, 119);      // (0.21.0) Boss Chronicles 4, (0.22.0) the EP 5, (0.24.0) ÆTHERIS 1 and Holiday Specials' New Year song 1
   // the bundled defaults are the ones they were: nothing of Vol. VI is a default
   assert.deepEqual([pack.solo, pack.party, pack.alliance].map(e => e.sha256.slice(0, 32)), [DEFAULTS.solo, DEFAULTS.party, DEFAULTS.alliance]);
   assert.deepEqual(Object.fromEntries(pack.extras.filter(e => e.slot).map(e => [e.slot, e.sha256.slice(0, 32)])),
@@ -424,7 +424,7 @@ test("consistency: every older track is where it was, under the id and number it
   const added = Object.keys(where).filter(id => ![...CHANGED, ...UNCHANGED].some(row => row[2] === id));
   assert.deepEqual(sorted(added), sorted([...dunesIds, ...vol6Ids, BONUS,
     ...sets.A009.tracks.map(t => t.id), ...sets.A010.tracks.map(t => t.id),
-    ...sets.A011.tracks.map(t => t.id)]));        // (0.21.0) Boss Chronicles Vol. 01, (0.22.0) the EP, (0.24.0) ÆTHERIS
+    ...sets.A011.tracks.map(t => t.id), "849b388316038f2c2331f332345839ea"]));        // (0.21.0) Boss Chronicles Vol. 01, (0.22.0) the EP, (0.24.0) ÆTHERIS and Holiday Specials' second song
   for (const s of catalog.sets) assert.deepEqual(s.tracks.map(t => t.no), sorted(s.tracks.map(t => t.no)).sort((a, b) => a - b), s.id);
   assert.equal(catalog.version, 4);                    // no id was reused or renumbered: the catalog's revision stays
   assert.equal(CATALOG_VERSION, 2);
