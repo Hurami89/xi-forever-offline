@@ -257,6 +257,27 @@ class StartTests(unittest.TestCase):
         self.assertFalse(core.ashita_start_error(self.dir, os.path.getmtime(cli), cli))
         self.assertFalse(core.ashita_start_error(self.dir, 0, os.path.join(self.dir, "missing.log")))
 
+    def test_slow_start_names_the_antivirus(self):
+        # (Dexee, note 17) every step of the game's own start waited
+        log = os.path.join(self.dir, "01_02_2027 20.00.00.txt")
+
+        def said(*rows):
+            with open(log, "w") as handle:
+                handle.write("".join(f"{at} | DEBUG | {what} | x\n" for at, what in rows))
+            return core.slow_start_hint(log)
+
+        slow = (("23:59:50.000", "Main"), ("23:59:59.000", "LoadLibraryA"), ("00:00:08.500", "Direct3DCreate8"),
+                ("00:00:16.000", "DirectInput8Create"))
+        self.assertIn("exclusions", said(*slow))
+        self.assertIn("26 seconds", said(*slow))
+        self.assertEqual("", said(("20:00:00.000", "Main"), ("20:00:00.100", "LoadLibraryA"), ("20:00:00.150", "Direct3DCreate8"),
+                                  ("20:00:00.200", "DirectInput8Create")))
+        # one long wait, or waits elsewhere (a player in a menu), say nothing about an antivirus
+        self.assertEqual("", said(("20:00:00.000", "Main"), ("20:00:40.000", "LoadLibraryA"), ("20:00:40.100", "Direct3DCreate8")))
+        self.assertEqual("", said(("20:00:00.000", "Main"), ("20:00:40.000", "Chat"), ("20:01:40.000", "Chat"), ("20:02:40.000", "Chat")))
+        self.assertEqual("", core.slow_start_hint(""))
+        self.assertEqual("", core.slow_start_hint(os.path.join(self.dir, "missing.txt")))
+
     def test_a_loader_ashita_ran_in_needs_no_runtime(self):
         said = " ".join(core.why_game_closed(2, "", ashita_ran=True))
         self.assertNotIn("vc_redist", said)

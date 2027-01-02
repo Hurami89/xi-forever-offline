@@ -98,6 +98,9 @@ All of the launcher's music was made for XI: Forever Offline by **JØ (jnull)**,
 - "Straight Outta Vana'diel" by **J-NULL × NØX**: track 01 of the VSR (VanaSync Radio) album, the song of the three VSR
   launcher themes offered while the vanasync add-on is on and in VanaSync (`assets/press/vsr_straight_outta_vanadiel.mp3`).
 - "Chocobo Drift" by **J-NULL × NØX**: track 02 of the VSR album, in VanaSync.
+- "Breath | O-ma — ÆTHERIS Hymn I" by **DISSØNANCE** (J-NULL & NØX, FØXI; sung by NØX): the song of the ÆTHERIS launcher
+  theme (`assets/press/aetheris_breath_o-ma.mp3`) and the first hymn of their album *ÆTHERIS — Hymns Before the Sky* in
+  VanaSync. The theme's banners and the covers are their own artwork.
 - "Chocobo Drift (Instrumental Remix)": J-NULL × NØX's own remix, the song of the VSR Remix launcher theme, for everyone
   (`assets/press/vsr_chocobo_drift_instrumental_remix.mp3`). The VSR banners are J-NULL's own artwork.
 
@@ -120,7 +123,8 @@ song that plays and who made it.
   Contribution #001* (with Nox): squad mate lines for the four voices, three squad scenes, bot player and linkshell lines
   and town lines for San d'Oria, Bastok, Windurst, Jeuno, Selbina and Mhaura.
 - **JØ** with **Nox**: *Writing Contribution #002, "The Grind"* (bot and squad dialogue).
-- **UnNamedKiller**: squadtrade (give gear and spell scrolls to the squad from any bag), the squadexp add-on, the Squads
+- **UnNamedKiller**: squadtrade (give gear and spell scrolls to the squad from any bag and the Trove), the Bazaar Board
+  (`addons-src/bazaarboard`, with the server's list for it), the squadexp add-on, the Squads
   menu's gear locks and weapon types, and squad gear fixes.
 - **K-Andy**: bot players' navigation (shared combat spots, staggered follow formation, smooth movement).
 - **Dallan**: the Chocobo Companion (the idea and the follow code, on Phoenix's Chocobo Raising).

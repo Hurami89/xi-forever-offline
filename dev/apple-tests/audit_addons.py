@@ -42,6 +42,7 @@ CHECKS = {
     "autobox": "Load a test rules sheet and reopen it.",
     "autologin": "Check the character slot using a test account.",
     "autora": "Open /autora and check the mode bar.",
+    "bazaarboard": "Open /bb in a local world. A Hub connection alone has no list.",
     "craftzilla": "Try /craftzilla find and compare the bag contents.",
     "crystalboy": "Check video, audio, input and save reload with a permitted cartridge.",
     "discordpresence": "Verify Discord IPC across the Wine boundary. iOS needs another integration.",

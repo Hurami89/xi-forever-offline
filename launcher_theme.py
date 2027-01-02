@@ -48,7 +48,6 @@ import ctypes
 import datetime
 import json
 import os
-import tempfile
 import shutil
 import subprocess
 import sys
@@ -803,45 +802,6 @@ class Player:
             self.stop()
         return False
 
-    # Windows Media Foundation through WPF's MediaPlayer, in a hidden PowerShell that lives as long as the song
-    MF_SCRIPT = (
-        "$ErrorActionPreference='Stop';"
-        "Add-Type -AssemblyName PresentationCore,System.Windows.Forms;"
-        "$p=New-Object System.Windows.Media.MediaPlayer;"
-        "$p.Volume=[double]$env:XIFO_SONG_VOLUME;"
-        "$p.Open([Uri]::new($env:XIFO_SONG));"
-        "$t=0;while(-not $p.NaturalDuration.HasTimeSpan -and $t -lt 100){[System.Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 100;$t++};"
-        "if(-not $p.NaturalDuration.HasTimeSpan){exit 3};"
-        "$p.Play();"
-        "$end=(Get-Date).AddSeconds($p.NaturalDuration.TimeSpan.TotalSeconds+1);"
-        "$vf=$env:XIFO_SONG_VOLFILE;"
-        # (2026-11-25, Hexblood) the slider moves this player too: the launcher writes the level to a small file
-        "while((Get-Date) -lt $end){[System.Windows.Forms.Application]::DoEvents();"
-        "if($vf -and (Test-Path $vf)){try{$c=(Get-Content $vf -Raw);if($c -and $c.Trim()){$v=[double]$c.Trim();if($v -ge 0 -and $v -le 1){$p.Volume=$v}}}catch{}};"
-        "Start-Sleep -Milliseconds 250}")
-
-    def _play_mf(self, path, volume):
-        """The fallback player: True when the song started (the process still runs after a short wait)."""
-        try:
-            self._volfile = os.path.join(tempfile.gettempdir(), "xifo-song-volume-%d.txt" % os.getpid())
-            self._write_volume(volume)
-            env = dict(os.environ, XIFO_SONG=os.path.abspath(path), XIFO_SONG_VOLFILE=self._volfile,
-                       XIFO_SONG_VOLUME=str(max(0.0, min(1.0, volume))))
-            proc = subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                                     "-WindowStyle", "Hidden", "-Command", self.MF_SCRIPT],
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env,
-                                    creationflags=0x08000000)          # CREATE_NO_WINDOW
-            try:
-                code = proc.wait(timeout=12)                         # still running after 12 s: it is playing
-            except subprocess.TimeoutExpired:
-                self.proc = proc
-                return True
-            err = (proc.stderr.read() or b"").decode("utf-8", "replace").strip().splitlines()
-            self.why = "Windows Media Foundation could not play it either" + (f" ({err[-1][:160]})" if err else f" (code {code})")
-        except Exception as e:
-            self.why = f"Windows Media Foundation: {type(e).__name__}: {e}"
-        return False
-
     def _set_level(self, level):
         """(2026-12-09, Leith Valkyrian, Dexee: the slider did nothing) MCI's "setaudio ... volume" works only for the MP3
         player (mpegvideo). Since v0.4.18 the songs play as .wav files (waveaudio), which ignores it, so for those the
@@ -855,22 +815,11 @@ class Player:
             ctypes.windll.winmm.waveOutSetVolume(0, 0xFFFFFFFF)     # a .wav song before may have turned it down
             self._mci(f"setaudio {self.ALIAS} volume to {int(level * 1000)}")
 
-    def _write_volume(self, level):
-        """The level for the Media Foundation player, which reads this file while it plays."""
-        try:
-            if getattr(self, "_volfile", None):
-                with open(self._volfile, "w", encoding="ascii") as handle:
-                    handle.write("%.3f" % max(0.0, min(1.0, level)))
-        except OSError:
-            pass
-
     def volume(self, level):
-        """Louder or quieter while it plays (Windows: either player; elsewhere the new level counts from the next time)."""
+        """Louder or quieter while it plays (Windows; elsewhere the new level counts from the next time)."""
         try:
             if os.name == "nt" and self.open:
                 self._set_level(level)
-            elif os.name == "nt" and self.proc is not None:
-                self._write_volume(level)          # (2026-11-25, Hexblood) the Media Foundation player follows the slider too
         except Exception:
             pass
 

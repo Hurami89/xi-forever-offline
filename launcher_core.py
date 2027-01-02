@@ -655,6 +655,44 @@ def ashita_session_error(ashita_dir, launched_at):
     return ""
 
 
+SLOW_STEPS = ("LoadLibraryA", "Direct3DCreate8", "DirectInput8Create")
+
+
+def slow_start_hint(session_log):
+    """(2026-12-31, Dexee) The game started, but each of its own steps waited: 31 seconds where a healthy PC needs 0.2,
+    spread over DLL loads, Direct3D and DirectInput alike. That is something checking every one of them, nearly always an
+    antivirus program. One long wait is not enough (a slow disk, a player in a menu): three, on two different steps.
+    session_log: Ashita's log of this start (ashita_session_log). '' when nothing stands out."""
+    if not session_log:
+        return ""
+    try:
+        with open(session_log, "rb") as handle:
+            head = handle.read(262144).decode("utf-8", "replace")
+    except OSError:
+        return ""
+    waits, steps, last = [], set(), None
+    for line in head.splitlines():
+        stamp = re.match(r"\s*\[?(\d{2}):(\d{2}):(\d{2})\.(\d{3})\b", line)
+        if not stamp:
+            continue
+        hours, minutes, seconds, thousandths = map(int, stamp.groups())
+        now = hours * 3600 + minutes * 60 + seconds + thousandths / 1000
+        step = next((name for name in SLOW_STEPS if name in line), None)
+        if last is not None and step:
+            wait = (now - last) % 86400              # (a start over midnight)
+            if 1 <= wait < 300:
+                waits.append(wait)
+                steps.add(step)
+        last = now
+    if len(waits) < 3 or len(steps) < 2 or sum(waits) < 10:
+        return ""
+    return (f"The game's own start was very slow: {int(sum(waits))} seconds of waiting, where it is normally under one. "
+            "That is nearly always security software checking each file the game opens, and it can end in a lost "
+            "connection (FFXI-3001) at character select. Add this folder and the Ashita folder to your antivirus' "
+            "exclusions (Windows Security > Virus & threat protection > Manage settings > Exclusions; other antivirus "
+            "programs have the same under their settings), then press PLAY again.")
+
+
 def why_game_closed(seconds, loader_log, windows=True, ashita_ran=False):
     """Lines for the launcher's log when the game closed soon after it started. Nothing on screen says why: the
     loader's window closes with it, and FINAL FANTASY XI itself gives up without a message. loader_log: xiloader's own
@@ -928,7 +966,7 @@ def list_plugins(ashita_dir):
 # ---------- what an addon or plugin is (for the Addons page) ----------
 OWN_ADDONS = {"gambits", "autobox", "followme", "servermenu", "squadpanel", "crystalboy", "tetramaster", "stinkshell", "autora", "vanasync",
               "gambitsrevamped", "squadsrevamped", "hcicons", "squadexp", "weather", "squadtrade", "squadpass", "craftzilla", "chocobo", "xitrove", "port",
-              "worldmonitor", "discordpresence", "dlss5"}
+              "worldmonitor", "discordpresence", "dlss5", "bazaarboard"}
 PLUGIN_NOTES = {"addons": "Runs Lua addons (keep this on).", "thirdparty": "Lets third-party plugins load.",
                 "screenshot": "Screenshots without the interface.", "minimap": "A minimap on screen.",
                 "hardwaremouse": "Hardware mouse cursor.", "toon": "Cel-shaded look.", "winefix": "Fixes for Wine (Linux).",
