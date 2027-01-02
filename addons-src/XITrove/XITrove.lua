@@ -393,7 +393,8 @@ end
 
 -- what is kept besides the window size: the theme ('' = none picked here: the character's shared choice, else the
 -- default) and each list's category and order
-local PREFS = { theme = '', inv_cat = 'all', inv_sort = 'order', trove_cat = 'all', trove_sort = 'order',
+-- (2027-01-01) zoom: the size of the window's text and controls, in percent
+local PREFS = { theme = '', zoom = '100', inv_cat = 'all', inv_sort = 'order', trove_cat = 'all', trove_sort = 'order',
                 craft_tab = 'all', craft_sort = 'name', -- (0.7.0) the Craft tab
                 -- (0.8.0) the Recipes view
                 rec_craft = 'all', rec_kind = 'syn', rec_mode = 'now', rec_sort = 'level', rec_put = 'true', rec_stop = 'false',
@@ -489,7 +490,11 @@ local function render()
     -- the colours and spacing are pushed for this window only and popped right after it, whatever happens inside
     apply_theme(now())
     X.icons.frame()
+    local zoom = math.max(70, math.min(200, tonumber(X.settings.zoom) or 100)) / 100
+    Theme.scale = zoom
     local token = Theme.push(imgui)
+    local zoomed = zoom ~= 1 and imgui.PushFont ~= nil and imgui.GetFont ~= nil and imgui.GetFontSize ~= nil
+        and pcall(function() imgui.PushFont(imgui.GetFont(), imgui.GetFontSize() * zoom) end)
     local began = false
     local ok, err = pcall(function()
         if imgui.SetNextWindowSizeConstraints then
@@ -525,7 +530,12 @@ local function render()
         pcall(imgui.End)
     end
 
+    if zoomed then
+        pcall(imgui.PopFont)
+    end
+
     Theme.pop(imgui, token)
+    Theme.scale = 1.0 -- (the small Trove button keeps its size)
     if not ok then
         report('window', err)
     end
