@@ -3088,8 +3088,10 @@ class UpdatesTab(tk.Frame):
     def build_linux(self):
         frame = tk.Frame(self, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
         frame.pack(fill="x", padx=14, pady=6)
+        import launcher_steam_frame as sf
         deck = linux.is_steam_deck()
-        tk.Label(frame, text="Steam Deck" if deck else "Linux", bg=PANEL, fg=FG, font=(UI_FONT, 12, "bold")).pack(anchor="w", padx=12, pady=(10, 2))
+        is_frame = sf.is_steam_frame()
+        tk.Label(frame, text="Steam Frame" if is_frame else ("Steam Deck" if deck else "Linux"), bg=PANEL, fg=FG, font=(UI_FONT, 12, "bold")).pack(anchor="w", padx=12, pady=(10, 2))
         tk.Label(frame, text=("Add XI: Forever Offline to your application menu, then to Steam (Steam's Add a Non-Steam Game list shows it), "
                               "so you can start it from Game Mode with the controller. The game runs through Proton, which the "
                               "launcher keeps inside its own folder."),
@@ -4272,6 +4274,7 @@ class App(tk.Tk):
         self.running, self.stop_requested = False, False
         self.world_confirmed = False
         self.world_only = self.world_waiting = self.world_game = False    # START WORLD (start_world_only)
+        self.game_idle_ui = False
         self.scripts = None
         self.ashita = self.cfg.get("ashita_dir")
         self.rates = self.load_rules()
@@ -5190,7 +5193,7 @@ class App(tk.Tk):
             self.banner_label.configure(image=self.heroes[self.hero_index])
 
     def next_picture(self, manual=False):
-        if len(self.pictures) > 1 and self.running and not self.showing_details:
+        if len(self.pictures) > 1 and self.running and not self.showing_details and not getattr(self, "game_idle_ui", False):
             self.picture_index = (self.picture_index + 1) % len(self.pictures)
             self.picture_label.configure(image=self.pictures[self.picture_index])
         elif (not manual and not self.running and not self.showing_details and len(self.heroes) > 1
@@ -5262,6 +5265,8 @@ class App(tk.Tk):
                     self.status.set(self.with_percent(val))
                     if str(val).startswith(("Game is running", "The world is running without the game")) and hasattr(self.progress, "success"):
                         self.progress.success()          # (2026-11-21) the loading crystals turn green
+                    if str(val).startswith("Game is running"):
+                        self.game_idle_ui = True
                     self.log.configure(state="normal")
                     self.log.insert("end", time.strftime("%H:%M:%S  ") + val + "\n")
                     self.log.see("end")
@@ -5278,6 +5283,7 @@ class App(tk.Tk):
                 elif kind == "ask_ports":                 # (2026-12-19) PLAY's port check waits for this answer
                     self.show_ports_window(*val)
                 elif kind == "done":
+                    self.game_idle_ui = False
                     if getattr(self, "launch_pct", None) is not None:
                         self.launch_pct.stop()
                     self.progress.stop()
@@ -5317,29 +5323,34 @@ class App(tk.Tk):
             return line
 
     def lights(self):
+        dot_colors = self.__dict__.setdefault("_dot_colors", {})
         up = 0
         for n, d in self.dots.items():
             p = self.procs.get(n)
             if p is None:
-                d.configure(fg=GREY)
+                color = GREY
             else:
                 alive = p.poll() is None
                 up += alive
-                d.configure(fg=GREEN if alive else RED)
+                color = GREEN if alive else RED
+            if dot_colors.get(n) != color:
+                dot_colors[n] = color
+                d.configure(fg=color)
         if up == len(self.dots) and self.world_confirmed:
-            self.summary.set("World awake")
-            self.summary_dot.configure(fg=GREEN)
+            text, scolor = "World awake", GREEN
         elif up:
-            self.summary.set("Crystallizing world...")
-            self.summary_dot.configure(fg="#e0a030")
+            text, scolor = "Crystallizing world...", "#e0a030"
         else:
-            self.summary.set("World asleep")
-            self.summary_dot.configure(fg=GREY)
+            text, scolor = "World asleep", GREY
+        if self.__dict__.get("_summary_state") != (text, scolor):
+            self._summary_state = (text, scolor)
+            self.summary.set(text)
+            self.summary_dot.configure(fg=scolor)
         self.stinkshell_tick()
         self.companion_tick()
         self.vanasync_tick()
         self.world_monitor_tick()
-        self.after(1000, self.lights)
+        self.after(2000 if getattr(self, "game_idle_ui", False) else 1000, self.lights)
 
     def companion_tick(self):
         """(2026-11-23, XISpeaks) Downloads with a "companion" program (thirdparty.json): it runs while the world is up and
@@ -5439,6 +5450,7 @@ class App(tk.Tk):
     def start(self):
         if self.running:
             return
+        self.game_idle_ui = False
         visit, self.visit = self.visit, None           # set by the CO-OP page's PLAY THERE
         if visit is None and self.coop_tab is not None:
             visit = self.coop_tab.ask_play_there()      # a character is visiting a friend's world: play there?
@@ -5522,6 +5534,7 @@ class App(tk.Tk):
         except Exception:
             pass
         self.running, self.stop_requested = True, False
+        self.game_idle_ui = False
         self.file_progress = None
         self.pending_visit = visit
         self.play_btn.configure(state="disabled")
@@ -6228,8 +6241,11 @@ class App(tk.Tk):
         if self.native_client or (IS_MAC and getattr(self, "world_only", False) and not getattr(self, "pending_visit", None)):
             self.check()  # No Windows game environment is needed.
         elif linux is not None and self.ashita:
-            self.say(f"Getting {WINE_NAME} ready...")
-            linux.prepare_prefix(HERE, cfg, log=self.say)
+            if hasattr(linux, "uses_native_vr_client") and linux.uses_native_vr_client(HERE, cfg):
+                self.check()
+            else:
+                self.say(f"Getting {WINE_NAME} ready...")
+                linux.prepare_prefix(HERE, cfg, log=self.say)
             try:
                 if self.scripts is not None and linux.ensure_wine_plugins(self.scripts):
                     self.say(f"Turned on Ashita's winefix plugin (smoother play under {WINE_NAME}).")
@@ -7133,8 +7149,10 @@ class App(tk.Tk):
             self.say(f"Could not read the game loader's log ({e}).")
 
     def launch_ashita_linux(self):
-        """Linux: Ashita (and through it xiloader and the game) through Proton. Waits until the game has closed."""
+        """Linux: Ashita (and through it xiloader and the game) through Proton, or native xi-on-anything VR."""
         cfg = self.cfg
+        native_vr = bool(linux is not None and hasattr(linux, "uses_native_vr_client")
+                         and linux.uses_native_vr_client(HERE, cfg))
         if self.graphics_tab is not None:
             try:
                 core.apply_graphics(self.boot_ini, self.graphics, self.cfg.get("ffxi_client_dir"))
@@ -7142,6 +7160,29 @@ class App(tk.Tk):
             except Exception as e:
                 self.say(f"Could not apply the graphics settings ({e}) - starting with the boot file as it is.")
         self.apply_gamepad()
+        if native_vr:
+            self.say("Starting the game natively (xi-on-anything VR)...")
+            alog = open(os.path.join(LOGS, "ashita.log"), "wb")
+            self.logfiles.append(alog)
+            boot = getattr(self, "launch_boot", None) or cfg.get("ashita_boot", core.DEFAULT_BOOT)
+            self.launch_boot = None
+            self.game_proc = linux.start_game(HERE, cfg, self.ashita, boot, alog)
+            start = time.time()
+            while time.time() - start < 2.0:
+                self.check()
+                if self.game_proc is not None and self.game_proc.poll() is not None:
+                    raise RuntimeError(
+                        "The game closed before it started (xi-on-anything VR).\n\n"
+                        "xi-on-anything said:\n" + core.tail(os.path.join(LOGS, "ashita.log"))
+                    )
+                time.sleep(0.25)
+            self.say("Game is running in your friend's world." if getattr(self, "visit_mode", False)
+                     else "Game is running. Closing it will stop the servers.")
+            while linux.game_running(self.game_proc):
+                self.check()
+                time.sleep(2)
+            self.say("Game closed.")
+            return
         self.say(f"Starting the game through Ashita and {WINE_NAME}...")
         alog = open(os.path.join(LOGS, "ashita.log"), "wb")
         self.logfiles.append(alog)
@@ -8031,8 +8072,12 @@ class SetupWizard(tk.Tk):
         self.ashita = tk.StringVar(value=layout["ashita_dir"])
         self.server = tk.StringVar(value=layout["server_dir"])
         self.deck = linux is not None and linux.is_steam_deck()
+        self.frame = False
+        if linux is not None:
+            import launcher_steam_frame as sf
+            self.frame = sf.is_steam_frame()
         self.world = tk.StringVar(value="living")
-        self.population = tk.StringVar(value="small" if self.deck else "medium")
+        self.population = tk.StringVar(value="small" if (self.deck or self.frame) else "medium")
         self.interface = tk.StringVar(value="xiui")
         self.extras = {key: tk.BooleanVar(value=on) for key, _text, on in self.EXTRAS}
         self.era_dats = tk.BooleanVar(value=True)
@@ -8282,6 +8327,12 @@ class SetupWizard(tk.Tk):
                         self.q.put(("log", "Added XI: Forever Offline to the menu: add it to Steam on the launcher's SYSTEM > Linux page."))
                     except Exception as e:
                         self.q.put(("log", f"Could not set the Steam Deck defaults ({e})."))
+                elif self.frame:
+                    try:
+                        linux.install_desktop_entry(HERE)
+                        self.q.put(("log", "Steam Frame: added XI: Forever Offline to the menu (skipped 1280 x 800 Deck defaults)."))
+                    except Exception as e:
+                        self.q.put(("log", f"Could not add Steam Frame menu entry ({e})."))
                 self.q.put(("done", None))
             except Exception as e:
                 self.q.put(("fail", str(e)))

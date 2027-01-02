@@ -1496,6 +1496,9 @@ class CrystalPage(tk.Frame):
         except tk.TclError:
             self.stop_ticking()
             return
+        if w.game_idle_ui(self):
+            self.after(1000, self.tick)
+            return
         now = self.clock()
         try:
             self.frame(now)
@@ -1778,6 +1781,9 @@ class NavLight(tk.Canvas):
         import time
         try:
             if not self.on or not self.winfo_exists():
+                return
+            if w.game_idle_ui(self):
+                self.after(1000, self.tick)
                 return
             width = self.winfo_width()
             if width > 4 and self.winfo_ismapped():

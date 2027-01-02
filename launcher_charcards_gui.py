@@ -1055,6 +1055,9 @@ class CardScreen(tk.Toplevel):
         try:
             if not self.winfo_exists():
                 return
+            if getattr(self.app, "game_idle_ui", False):
+                self.frame_job = self.after(1000, self.tick)
+                return
             visible = self.winfo_ismapped()
             now = _time.perf_counter()
             if visible:

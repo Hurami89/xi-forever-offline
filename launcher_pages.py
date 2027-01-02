@@ -871,6 +871,16 @@ class PlayPage:
                 else:
                     app.stop_btn.pack_forget()
                     app.play_btn.pack(side="left", padx=(0, 18), before=self.dual_spot())
+            if getattr(app, "game_idle_ui", False):
+                if not getattr(self, "_idle_synced", False):
+                    try:
+                        self.show_progress(running, busy)
+                    except Exception:
+                        pass
+                    self._idle_synced = True
+                app.after(1000, self.tick)
+                return
+            self._idle_synced = False
             # START WORLD enables PLAY and STOP immediately. Leave space for
             # Valkurm's short finale before restoring the recent character.
             progress = app.progress
@@ -1167,7 +1177,11 @@ def system_chips(app):
     page("Patch notes")
     page("Characters")
     section("GM and testing", "gm")
-    section("Steam Deck" if G.linux is not None and G.linux.is_steam_deck() else "Linux", "linux")
+    is_frame = False
+    if G.linux is not None and not getattr(G.linux, "IS_MAC", False):
+        import launcher_steam_frame as sf
+        is_frame = sf.is_steam_frame()
+    section("Steam Frame" if is_frame else ("Steam Deck" if G.linux is not None and G.linux.is_steam_deck() else "Linux"), "linux")
     if player and team:
         section("Team", "team")
     page("Era")

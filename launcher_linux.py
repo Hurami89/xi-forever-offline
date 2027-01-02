@@ -45,6 +45,9 @@ def _read(path):
 
 def is_steam_deck(os_release=None, board=None, env=None):
     """True on a Steam Deck (SteamOS, or another system on Deck hardware: boards Jupiter = LCD, Galileo = OLED)."""
+    import launcher_steam_frame as sf
+    if sf.is_steam_frame(os_release=os_release, board=board, env=env):
+        return False
     env = os.environ if env is None else env
     if env.get("SteamDeck") == "1":
         return True
@@ -198,7 +201,12 @@ def matches(image, comm, argv):
         return True
     if argv:
         first = re.split(r"[\\/]", argv[0])[-1].lower()
-        return first in wanted
+        if first in wanted:
+            return True
+        if first in ("wine", "wine64", "wine-preloader", "wine64-preloader", "wineloader", "wineloader64"):
+            for arg in argv[1:]:
+                if re.split(r"[\\/]", arg)[-1].lower() in wanted:
+                    return True
     return False
 
 
@@ -436,6 +444,9 @@ def game_env(kit, cfg, base=None):
     if IS_MAC:
         import launcher_macos
         return launcher_macos.wine_env(kit, env, VC_OVERRIDES)
+    import launcher_steam_frame as sf
+    if sf.is_steam_frame() or (cfg or {}).get("steam_frame"):
+        return sf.frame_proton_env(kit, cfg, base=base)
     proton = installed_proton(kit, cfg.get("proton_version"))
     if not proton:
         raise RuntimeError("Proton is not installed yet: run the setup again, or OPTIONS > Get more > GE-Proton.")
@@ -503,6 +514,9 @@ def run_windows(kit, cfg, args, cwd=None, log_file=None, wait=True, timeout=None
         import launcher_macos
         cmd = launcher_macos.command(args)
     else:
+        import launcher_steam_frame as sf
+        if sf.is_steam_frame() or (cfg or {}).get("steam_frame"):
+            return sf.run_windows(kit, cfg, args, cwd=cwd, log_file=log_file, wait=wait, timeout=timeout, popen=popen)
         cmd = umu_command(kit, args)
     proc = popen(cmd, cwd=cwd or kit, env=game_env(kit, cfg), stdin=subprocess.DEVNULL,
                  stdout=log_file or subprocess.DEVNULL, stderr=subprocess.STDOUT if log_file else subprocess.DEVNULL,
@@ -715,6 +729,10 @@ def prepare_prefix(kit, cfg, log=print, run=None, fetch=None):
     Ashita's registry data changed, so PLAY normally skips it. Then Microsoft's C++ runtime, once (ensure_vc_runtime).
     Returns True when something was done."""
     run = run or (lambda args, **kw: run_windows(kit, cfg, args, **kw))
+    if not IS_MAC:
+        import launcher_steam_frame as sf
+        if sf.is_steam_frame() or (cfg or {}).get("steam_frame"):
+            return sf.prepare_prefix(kit, cfg, log=log, run=run, fetch=fetch)
     want = wanted_state(kit, cfg)
     prepare_dlss5(kit, cfg, log=log, fetch=fetch)
     regedit = os.path.join(prefix_path(kit), "drive_c", "windows", "syswow64", "regedit.exe")
@@ -767,24 +785,41 @@ def prepare_prefix(kit, cfg, log=print, run=None, fetch=None):
 def start_game(kit, cfg, ashita_dir, boot, log_file, popen=subprocess.Popen):
     """Starts Ashita (Ashita-cli.exe <boot file>) through Proton. Returns umu's process: it stays until every program in
     the prefix has closed."""
+    if not IS_MAC:
+        import launcher_steam_frame as sf
+        if sf.is_steam_frame() or (cfg or {}).get("steam_frame"):
+            return sf.start_game(kit, cfg, ashita_dir, boot, log_file, popen=popen)
     cli = os.path.join(ashita_dir, "Ashita-cli.exe")
     if not os.path.isfile(cli):
         raise RuntimeError(f"Missing {cli}")
     return run_windows(kit, cfg, [cli, boot], cwd=ashita_dir, log_file=log_file, wait=False, popen=popen)
 
 
+def uses_native_vr_client(kit, cfg=None):
+    """True when Steam Frame should launch native ARM64 xi-on-anything instead of Proton."""
+    if IS_MAC:
+        return False
+    import launcher_steam_frame as sf
+    if sf.is_steam_frame() or (cfg or {}).get("steam_frame"):
+        return sf.use_native_vr_client(kit, cfg)
+    return False
+
+
 def game_running(proc=None):
-    """True while xiloader runs (seen from Linux as 'xiloader.exe'), or while umu's process is still up."""
-    if pids_named("xiloader"):
+    """True while xiloader or native host64 runs, or while the launcher child process is still up."""
+    if pids_named("xiloader") or pids_named("host64"):
         return True
     return proc is not None and proc.poll() is None
 
 
-def stop_game(kit):
+def stop_game(kit, cfg=None):
     """Ends every program in our prefix (wineserver -k through Proton's own wine)."""
     if IS_MAC:
         import launcher_macos
         return launcher_macos.stop_game(kit)
+    import launcher_steam_frame as sf
+    if sf.is_steam_frame() or (cfg or {}).get("steam_frame"):
+        return sf.stop_game(kit, cfg=cfg)
     for pid in pids_named("xiloader") + pids_named("Ashita-cli"):
         signal_pids([pid], signal.SIGTERM)
     proton = installed_proton(kit)

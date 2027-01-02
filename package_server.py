@@ -195,6 +195,18 @@ def write_file_sums(zip_path, out):
         json.dump({"zip": os.path.basename(zip_path), "files": sums}, handle, separators=(",", ":"), sort_keys=True)
     return path
 
+def default_linux_arch():
+    import platform
+    return "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+
+
+def linux_server_names(version, arch="x64"):
+    """Return (tarball_name, sums_filename) for a Linux server build."""
+    if arch == "arm64":
+        return f"xi-forever-offline-server-{version}-linux-arm64.tar.gz", "SHA256SUMS-linux-arm64.txt"
+    return f"xi-forever-offline-server-{version}-linux-x64.tar.gz", "SHA256SUMS-linux.txt"
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("version", help="the release tag, for example v0.1.0")
@@ -203,6 +215,7 @@ def main(argv):
     parser.add_argument("--list", action="store_true", help="only show what would be packaged")
     default = "windows" if os.name == "nt" else "macos" if sys.platform == "darwin" else "linux"
     parser.add_argument("--platform", choices=("windows", "linux", "macos"), default=default)
+    parser.add_argument("--arch", choices=("x64", "arm64"), default=default_linux_arch())
     parser.add_argument("--bundle-libs", action="store_true", help="(Linux always bundles the libraries; kept for old scripts)")
     args = parser.parse_args(argv)
     if args.platform == "macos" and not re.fullmatch(r"v[0-9]+(?:\.[0-9]+)+(?:[-+][A-Za-z0-9.-]+)?", args.version):
@@ -233,13 +246,18 @@ def main(argv):
     os.makedirs(args.out, exist_ok=True)
     folder = f"xi-forever-offline-server-{args.version}/"
     version_text = f"XI: Forever Offline server {args.version}\ncommit {commit}\n"
-    if args.platform in ("linux", "macos"):
-        suffix = "macos-arm64" if args.platform == "macos" else "linux-x64"
-        name = f"xi-forever-offline-server-{args.version}-{suffix}.tar.gz"
+    if args.platform == "macos":
+        name = f"xi-forever-offline-server-{args.version}-macos-arm64.tar.gz"
+        sums = SUMS["macos"]
+        target = os.path.join(args.out, name)
+        write_tar(target, files, folder, version_text)
+    elif args.platform == "linux":
+        name, sums = linux_server_names(args.version, args.arch)
         target = os.path.join(args.out, name)
         write_tar(target, files, folder, version_text)
     else:
         name = f"xi-forever-offline-server-{args.version}-win64.zip"
+        sums = SUMS["windows"]
         target = os.path.join(args.out, name)
         with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
             for index, (path, rel) in enumerate(files, 1):
@@ -251,7 +269,6 @@ def main(argv):
     with open(target, "rb") as handle:
         for block in iter(lambda: handle.read(1 << 20), b""):
             digest.update(block)
-    sums = SUMS[args.platform]
     with open(os.path.join(args.out, sums), "w", encoding="utf-8", newline="\n") as handle:
         handle.write(f"{digest.hexdigest()}  {name}\n")
     if target.lower().endswith(".zip"):
