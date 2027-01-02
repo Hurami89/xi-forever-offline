@@ -208,6 +208,24 @@ S("main.NINJUTSU_POWER", "rules", "Damage", RATE, "You deal: ninjutsu",
   tip="Damage of ninjutsu (Katon, Hyoton and the like) cast by you, your squad and trusts. 1x = the era.")
 S("main.BLUE_POWER", "rules", "Damage", RATE, "You deal: blue magic",
   tip="Damage of blue magic. 1x = the era.")
+# (2027-01-02) Era settings: magic as the era had it, all on by default. Each is one switch the server reads when the
+# world starts (main.ERA_ELEMENTAL_MAGIC_DAMAGE, main.ERA_MOB_MAGIC_EVASION, main.ERA_DAY_WEATHER_CAP); off = the server
+# as it is without them.
+S("main.ERA_ELEMENTAL_MAGIC_DAMAGE", "rules", "Era settings", FLAG, "Era Elemental Magic Damage",
+  tip="Elemental nukes of tiers I-IV, the -ga spells and Ancient Magic, cast by players, bots and squadmates, use the "
+      "pre-2013 damage formula, with spell values taken from era tests. In most fights tiers III and IV deal about "
+      "10-25% less, tiers I and II about 35% less and Ancient Magic about 5-25% less. A target with more INT than the "
+      "caster now lowers the damage. Other nukes are unchanged. Off: the modern retail formula (out of era).")
+S("main.ERA_MOB_MAGIC_EVASION", "rules", "Era settings", FLAG, "Era Mob Magic Evasion",
+  tip="Mobs use the mob skill curve (rank C) for magic evasion instead of the player skill table, so mobs of level 61 "
+      "and above resist spells, songs and other magical effects more often. A magic accuracy penalty is applied "
+      "against higher level mobs, as it is for physical accuracy. This is closer to era test data, but no "
+      "definitive era source has been found and it is likely only partly accurate. Off: modern retail behaviour "
+      "(out of era).")
+S("main.ERA_DAY_WEATHER_CAP", "rules", "Era settings", FLAG, "Era Day and Weather Cap",
+  tip="The combined day and weather bonus is capped at +35% instead of +40%. One era in-game measurement gave +35%, "
+      "and several era sources say +30%. Only reduces the double weather + day bonus. Off: the modern retail cap "
+      "(out of era).")
 S("main.ENABLE_COP", "rules", "Expansions", FLAG, "Chains of Promathia")
 S("main.ENABLE_TOAU", "rules", "Expansions", FLAG, "Treasures of Aht Urhgan")
 S("main.BESIEGED", "rules", "Expansions", FLAG, "Besieged",
@@ -643,7 +661,7 @@ S("main.SPARKS_RATE", "era", "Out-of-era content", RATE, "RoE sparks", dev=True,
 # which sections sit in which column of a page, left to right
 LAYOUT = {
     "world": (("Town crowds", "Field parties"), ("Bot players", "Auction house", "Conquest"), ("AI chat", "Seasonal events")),
-    "rules": (("Experience and fame", "Notorious monsters", "Battle", "Damage"), ("Loot and gil", "Travel", "Squad", "Squad perks", "Expansions", "Optional jobs"),
+    "rules": (("Experience and fame", "Notorious monsters", "Battle", "Damage", "Era settings"), ("Loot and gil", "Travel", "Squad", "Squad perks", "Expansions", "Optional jobs"),
               ("Skills and crafting", "Comforts", "Tetra Master", "Party buffs")),
     "squad": (("Squad rules",),),
     "era": (("Era",), ("Later expansions",), ("Out-of-era content",)),
