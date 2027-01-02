@@ -53,6 +53,7 @@ V.SORTS = {
     { key = 'name_desc', label = 'Name Z-A' },
     { key = 'qty', label = 'Quantity' },
     { key = 'category', label = 'Category' },
+    { key = 'level', label = 'Level' },
 }
 
 local function has_flag(flags, bit)
@@ -359,6 +360,17 @@ local COMPARE = {
 
         return (a.order or 0) < (b.order or 0)
     end,
+    level = function(a, b) -- (equipment, highest first; what is no equipment has -1 and comes last)
+        if a.level ~= b.level then
+            return a.level > b.level
+        end
+
+        if a.lname ~= b.lname then
+            return a.lname < b.lname
+        end
+
+        return (a.order or 0) < (b.order or 0)
+    end,
 }
 
 function V.build(stacks, opts)
@@ -415,6 +427,8 @@ function V.build(stacks, opts)
     -- 3. the order
     for _, line in ipairs(lines) do
         line.lname = lower(line.name)
+        local gear = (line.stack or line.members[1]).gear
+        line.level = gear ~= nil and (tonumber(gear.level) or 0) or -1
     end
 
     table.sort(lines, COMPARE[opts.sort] or COMPARE.order)

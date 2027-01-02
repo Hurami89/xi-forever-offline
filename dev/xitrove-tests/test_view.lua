@@ -152,7 +152,7 @@ do
         keys[#keys + 1] = sort.key
     end
 
-    check(table.concat(keys, ',') == 'order,name,name_desc,qty,category', 'the orders offered: ' .. table.concat(keys, ','))
+    check(table.concat(keys, ',') == 'order,name,name_desc,qty,category,level', 'the orders offered: ' .. table.concat(keys, ','))
 end
 
 local function sample()
@@ -166,6 +166,18 @@ local function sample()
         stack('g', 671, 'Silver Sheet', 6, 'material', true, 7),
         stack('h', 4381, 'Dhalmel Meat', 5, 'usable', true, 8),
     }
+end
+
+section('Level: equipment by its level, highest first, then everything else by name')
+do
+    local stacks = { stack('a', 1, 'Potion', 1, 'usable', true, 1), stack('b', 2, 'Cap', 1, 'armor', true, 2), stack('c', 3, 'Sword', 1, 'weapon', true, 3),
+                     stack('d', 4, 'Belt', 1, 'armor', true, 4), stack('e', 3, 'Sword', 1, 'weapon', true, 5), stack('f', 5, 'Ash Log', 1, 'material', true, 6) }
+    for i, level in pairs({ [2] = 7, [3] = 50, [4] = 7, [5] = 50 }) do
+        stacks[i].gear = { jobs = 2, level = level, slots = 1 }
+    end
+
+    local entries = V.build(stacks, { sort = 'level' })
+    check(names(entries) == '[Sword x2 /2] ; Belt x1 ; Cap x1 ; Ash Log x1 ; Potion x1', 'by level: ' .. names(entries))
 end
 
 section('equal plain stacks are one line; everything with something of its own stays its own line')
