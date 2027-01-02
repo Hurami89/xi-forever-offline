@@ -732,6 +732,9 @@ local function inForceRow()
             elseif c.kind == 'lift' then
                 K.tooltip(string.format('Attacking in spite of a hold: %s. They hold again when the attack order ends.\nClick: they hold again now, the attack goes on.',
                     who == nil and 'everyone told to hold' or O.chipWho(c)));
+            elseif c.kind == 'attack' and c.both then
+                -- (1.95, 2026-12-30, Discord Jaymz) the attack order and the primary target on one monster: one chip
+                K.tooltip(string.format('/p %s\nIt is the primary target too: everyone fights it first, and it is never put to sleep.\nClick to cancel both.', made));
             else
                 K.tooltip(string.format('/p %s\nClick to cancel it.', made));
             end

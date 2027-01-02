@@ -78,7 +78,7 @@ GONE_ROW = r"^(\S+ )*sleep adds( off)?$"
 # (code review 2026-12-15) one row per who and kind in the Defaults (alliance_calls.lua C.rowKey, the same words): the kind
 # a call word starts (None: a call with no such rule: once, a kill order, a tactic, a monster to keep asleep). (second review
 # 2026-12-15) "spread" and "stack" are a kind of their own, and "bring" another: they do not replace follow, to and layout
-ROW_WORDS = {"hold": "hold", "go": "hold", "support": "support", "mb": "mb", "to": "place", "layout": "place", "spread": "spread",
+ROW_WORDS = {"hold": "hold", "go": "hold", "support": "support", "mb": "mb", "holdhate": "holdhate", "dodgespells": "dodgespells", "to": "place", "layout": "place", "spread": "spread",
              "stack": "spread", "bring": "bring", "follow": "place", "stay": "place", "away": "away", "side": "side", "front": "side",
              "kite": "kite", "assist": "assist", "tankswap": None, "tank": None, "swap": None, "kill": None, "tactic": None,
              "tactics": None, "reset": None, "back": None, "release": None, "readycheck": None}
@@ -90,7 +90,7 @@ ROW_HOLDS = {"melee": "melee", "magic": "magic"}
 ROW_STOP_HOLDS = {"melee": "melee", "magic": "magic", "casting": "magic", "nukes": "magic", "nuking": "magic", "damage": "", "dmg": "",
                   "dps": ""}
 ROW_SKIP = {"please", "pls", "plz", "and", "all", "everyone", "everybody"}
-ROLE_ORDER = ["tanks", "healers", "melee", "mages", "ranged", "stunners", "sleepers", "kiters", "pullers", "raisers", "2hr"]
+ROLE_ORDER = ["tanks", "healers", "melee", "mages", "ranged", "stunners", "sleepers", "kiters", "pullers", "raisers", "2hr", "dispellers"]  # (2026-12-30: dispellers, the server's alliance.lua)
 # (alliances fix 6) the roles shown: the pullers role is kept and loaded (old plans, share codes), nothing acts on it yet
 SHOWN_ROLES = [role for role in ROLE_ORDER if role != "pullers"]
 JOBS = ["WAR", "MNK", "WHM", "BLM", "RDM", "THF", "PLD", "DRK", "BST", "BRD", "RNG", "SAM", "NIN", "DRG", "SMN", "BLU", "COR",

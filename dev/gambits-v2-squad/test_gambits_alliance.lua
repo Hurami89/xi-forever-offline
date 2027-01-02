@@ -108,35 +108,26 @@ for _, bad in ipairs({
     check(M.decode_rule(bad) == nil, 'the editor keeps a line it cannot read exactly as "?": ' .. bad)
 end
 
--- (v0.4.27) upstream's gear set (field 17) beside the wide fields, and alone in its 17-field form
+-- (0.4.76) a line from before may name a gear set (field 17) and one for the start (18): read, and both sides leave the names out
 do
-    local both = '1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,MP_recovery,,,,,,,,,,A,'
-    local row = M.decode_rule(both)
-    check(row ~= nil and row.gs == 'MP recovery' and row.scope == 'A' and M.encode_rule(row) == both, 'a gear set and a scope: 28 fields, both kept - ' .. tostring(row and M.encode_rule(row)))
-    local alone = M.decode_rule('1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,MP_recovery')
-    check(alone ~= nil and alone.gs == 'MP recovery' and M.encode_rule(alone) == '1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,MP_recovery', 'a gear set alone: upstream\'s 17 fields')
-end
-
--- (v0.4.29) the 27 fields of the alliance test builds before upstream's start set (field 18): read, with no start set, and
--- written in the 28 fields, by both sides
-do
-    local old = '1,TANK,HPP_LT,60,MPP_GTE.S,20,f,CURE,,,,NOT_STATUS,SLEEP_I,HPP_GTE,5,wtx,MP_recovery,ENEMY_WATCH,STUN,,,,,,,A,air'
-    local row = M.decode_rule(old)
-    check(row ~= nil and row.gs == 'MP recovery' and row.gss == nil and row.cond5 == 'ENEMY_WATCH' and row.scope == 'A' and row.tacticsIn == 'air'
-          and M.encode_rule(row) == '1,TANK,HPP_LT,60,MPP_GTE.S,20,f,CURE,,,,NOT_STATUS,SLEEP_I,HPP_GTE,5,wtx,MP_recovery,,ENEMY_WATCH,STUN,,,,,,,A,air',
-          'the editor reads an old 27-field line and writes 28 - ' .. tostring(row and M.encode_rule(row)))
-    local rule = G.decodeRule(old, 1)
-    check(rule ~= nil and G.encodeRule(rule, 1) == M.encode_rule(row or {}), 'so does the server - ' .. tostring(rule and G.encodeRule(rule, 1)))
-    -- a start set beside the wide fields: field 18
-    local start = '1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,Cure,Fast_Cast,,,,,,,,,1,'
-    local both = M.decode_rule(start)
-    check(both ~= nil and both.gs == 'Cure' and both.gss == 'Fast Cast' and both.scope == '1' and M.encode_rule(both) == start,
-          'a gear set, a start set and a reach: 28 fields, all kept - ' .. tostring(both and M.encode_rule(both)))
-    local srv = G.decodeRule(start, 1)
-    check(srv ~= nil and G.encodeRule(srv, 1) == start, 'and the server reads and writes it the same - ' .. tostring(srv and G.encodeRule(srv, 1)))
-    local alone = M.decode_rule('1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,,Fast_Cast')
-    check(alone ~= nil and alone.gss == 'Fast Cast' and not M.needs_wide(alone) and M.encode_rule(alone) == '1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,,Fast_Cast',
-          'a start set alone: upstream\'s 18 fields')
+    for _, case in ipairs({
+        { '1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,MP_recovery,,,,,,,,,,A,', '1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,,,,,,,,,,,A,', 'a gear set and a scope' },
+        { '1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,MP_recovery', '1,PARTY,HPP_LT,50,,,f,CURE,', 'a gear set alone' },
+        { '1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,,Fast_Cast', '1,PARTY,HPP_LT,50,,,f,CURE,', 'a start set alone' },
+        { '1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,Cure,Fast_Cast,,,,,,,,,1,', '1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,,,,,,,,,,,1,', 'both and a reach' },
+        -- (v0.4.29) the 27 fields of the alliance test builds before the start set: read, and written in 28
+        { '1,TANK,HPP_LT,60,MPP_GTE.S,20,f,CURE,,,,NOT_STATUS,SLEEP_I,HPP_GTE,5,wtx,MP_recovery,ENEMY_WATCH,STUN,,,,,,,A,air',
+          '1,TANK,HPP_LT,60,MPP_GTE.S,20,f,CURE,,,,NOT_STATUS,SLEEP_I,HPP_GTE,5,wtx,,,ENEMY_WATCH,STUN,,,,,,,A,air', 'an old 27-field line' },
+    }) do
+        local row = M.decode_rule(case[1])
+        check(row ~= nil and row.gs == nil and row.gss == nil and M.encode_rule(row) == case[2], case[3] .. ', the editor: ' .. tostring(row and M.encode_rule(row)))
+        local rule = G.decodeRule(case[1], 1)
+        check(rule ~= nil and rule.gs == nil and rule.gss == nil and G.encodeRule(rule, 1) == case[2], case[3] .. ', the server: ' .. tostring(rule and G.encodeRule(rule, 1)))
+        check(M.names_gear(nil, { case[1] }) == true and M.names_gear(nil, { case[2] }) == false, case[3] .. ': known as a line that names gear')
+    end
+    local wide = M.decode_rule('1,TANK,HPP_LT,60,MPP_GTE.S,20,f,CURE,,,,NOT_STATUS,SLEEP_I,HPP_GTE,5,wtx,MP_recovery,ENEMY_WATCH,STUN,,,,,,,A,air')
+    check(wide ~= nil and wide.cond5 == 'ENEMY_WATCH' and wide.scope == 'A' and wide.tacticsIn == 'air', 'and the rest of it is as it was')
+    check(M.names_gear(nil, { '1,TANK,HPP_LT,60,,,f,CURE,,,,,,,,w,,ENEMY_WATCH,STUN,,,,,,,A,air' }) == false, 'condition 5 of a 27-field line is no gear set')
 end
 
 -- ---------------------------------------------------------------- 3. the chips: off -> in -> not -> off
@@ -246,13 +237,16 @@ check(SC.decode((wideCode:gsub('^GSC', 'GSD'))) ~= nil, 'GSD (format 13) is read
 check(SC.decode((wideCode:gsub('^GSC', 'GSE'))) ~= nil, 'GSE (format 14) is read')
 check(SC.decode((wideCode:gsub('^GSC', 'GSF'))) ~= nil, 'GSF (format 15) is read')
 check(SC.decode((wideCode:gsub('^GSC', 'GSG'))) ~= nil, 'GSG (format 16) is read')
-local _, future = SC.decode((wideCode:gsub('^GSC', 'GSH')))
-check(tostring(future):find('update Gambits', 1, true) ~= nil, 'a future GSH code asks for an update')
-check(SC.VERSION == 16 and SC.wire(16) == 'G' and SC.wire(15) == 'F' and SC.wire(14) == 'E' and SC.wire(9) == '9' and SC.wire(10) == 'A' and SC.wire(11) == 'B' and SC.wire(12) == 'C' and SC.wire(13) == 'D', 'formats past 9 are one letter (upstream: 10 = A, 11 = B)')
+-- (2026-12-30, Gambits 0.4.73) GSH (format 17) is this Gambits' own: 4 bits a condition subject, so a GSC code renamed to GSH
+-- is not one. GSI (format 18) adds the Summoner settings a set carries, GSJ (19, 2026-12-31) the job conditions. GSK is the next
+local _, future = SC.decode((wideCode:gsub('^GSC', 'GSK')))
+check(tostring(future):find('update Gambits', 1, true) ~= nil, 'a future GSK code asks for an update')
+check(SC.VERSION == 19 and SC.wire(19) == 'J' and SC.wire(18) == 'I' and SC.wire(17) == 'H' and SC.wire(16) == 'G' and SC.wire(15) == 'F' and SC.wire(14) == 'E' and SC.wire(9) == '9' and SC.wire(10) == 'A' and SC.wire(11) == 'B' and SC.wire(12) == 'C' and SC.wire(13) == 'D', 'formats past 9 are one letter (upstream: 10 = A, 11 = B)')
 check(tostring(select(2, SC.decode('GS01' .. wideCode:sub(4)))):find('before v0.4.27', 1, true) ~= nil, 'a GS01 code of the test build before v0.4.27 is named as such')
 -- (v0.4.27) a set with gear sets and the wide fields: format 12, both come back
 do
     local gsRow = M.decode_rule('1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,MP_recovery,,,,,,,,,A,')
+    gsRow.gs = 'MP recovery' -- (the editor leaves it out since 0.4.76; the codes of before hold one)
     local gsCode, whyGs = SC.encode({ job = 'WHM', name = 'Geared', rules = { gsRow }, gear = { fight = 'Melee' } })
     local gsBack = SC.decode(gsCode or '')
     check(gsCode ~= nil and gsCode:sub(1, 3) == 'GSC' and gsBack ~= nil and gsBack.rules[1].gs == 'MP recovery' and gsBack.rules[1].scope == 'A'

@@ -788,7 +788,7 @@ function M.campSettings(camp, someonePulls)
     if someonePulls and (camp.puller or 0) ~= 0 and caps.pullopener then
         local cur = tostring(camp.opener or 0);
         M.label('Opener');
-        local pickO = plan.combo('campopener', cur, X.OPENERS, 84, { labels = X.OPENER_LABEL, help = X.OPENER_HELP });
+        local pickO = plan.combo('campopener', cur, X.openerList and X.openerList(camp) or X.OPENERS, 84, { labels = X.OPENER_LABEL, help = X.OPENER_HELP });   -- (1.95: with Pet for a pet job)
         if pickO and pickO ~= cur then campSay('camp opener ' .. X.OPENER_WORD[pickO]); camp.opener = tonumber(pickO); end
         K.tooltip('How the puller opens on the monster it goes for. Saved for this squadmate.');
         if (camp.opener or 0) == 2 and caps.pullspell then

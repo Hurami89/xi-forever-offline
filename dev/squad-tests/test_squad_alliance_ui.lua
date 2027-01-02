@@ -156,7 +156,8 @@ do
         table.sort(out)
         return table.concat(out, ',')
     end
-    check(#release == 19, string.format('the settings have 19 keys (17 in v0.4.30, then launcher_icons and escape_closes): %d', #release))
+    -- (servermenu 1.95, 2026-12-30) launcher_rows: the launcher's right-click choice Two rows / One row
+    check(#release == 20, string.format('the settings have 20 keys (17 in v0.4.30, then launcher_icons, escape_closes and launcher_rows): %d', #release))
     local RELEASE_HELP = '/menu  open or close  |  /menu squad|dualbox  |  /menu gambits (dualbox)  |  /menu button  |  /menu resetbutton  |  /menu scale <0.75-3>  |  /menu opacity <10-100>  |  /menu theme classic|squad|crimson  |  /sq  |  /sq gear [slot]'
     local function help(W)
         local lines, real = {}, print

@@ -70,7 +70,8 @@ end
 check(C.decode(code:sub(1, -4)) == nil, 'a cut code')
 -- (v0.4.27: one letter past 9, A = 10 gear sets; v0.4.29: B = 11 the start set, C = 12 and D = 13 the alliance formats; E = 14, F = 15 Keep buffs up and Weaken enemy; GSG is the next format)
 -- (2026-12-27, Gambits 0.4.71: G = 16 Rune to fit and the luopan / rune conditions; GSH is the next format)
-check(select(2, C.decode('GSH' .. code:sub(4))):find('newer Gambits', 1, true), 'GSH (the next format) asks for an update')
+-- (2026-12-30, Gambits 0.4.73: H = 17 Best Threnody, the party roles as subjects, the skillchain partner "you"; I = 18 the Summoner settings a set carries; 2026-12-31: J = 19 the job conditions; GSK is the next format)
+check(select(2, C.decode('GSK' .. code:sub(4))):find('newer Gambits', 1, true), 'GSK (the next format) asks for an update')
 check(C.encode({ job = 'WAR', name = 'x', rules = { row({ target = 'SELF', cond = 'ALWAYS', of1 = 'NOBODY', kind = 'ranged' }) } }) == nil, 'an unknown subject')
 
 if OLD then

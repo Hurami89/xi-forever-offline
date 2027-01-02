@@ -186,6 +186,13 @@ check(R.kindText('stop') == 'They stop and take no monster by themselves, until 
     end
     check(#missing == 0 and #plan.data.orders.list >= 29, 'every kind and every value of the catalogue has a tooltip: ' .. table.concat(missing, ', '))
     check(has(R.valueTip(R.entry('hold'), 'magic'), 'Cures, buffs, songs'), '"hold magic" says what it stops and what goes on')
+    -- (1.95, 2026-12-31) Run from area spells: Auto and a distance, said in words (the entry comes from the server's list)
+    do
+        local e = { id = 'dodgespells', label = 'Run from area spells', call = 'dodgespells {v}', values = 'auto,15,20,25,30,off' }
+        check(R.valueLabel(e, 'auto') == 'Auto' and R.valueLabel(e, '25') == '25 yalms' and R.valueLabel(e, 'off') == 'off', 'Run from area spells: Auto, 25 yalms, off')
+        check(has(R.valueTip(e, 'auto'), 'Meteor: 31 yalms') and has(R.valueTip(e, '25'), 'Meteor is not interrupted') and has(R.valueTip(e, '30'), '30 yalms') and
+            not has(R.valueTip(e, '30'), 'not interrupted') and has(R.valueTip(e, 'off'), 'stand where they are'), 'its tips: what Auto means, and that 25 or less does not stop Meteor')
+    end
     W.close()
 end
 

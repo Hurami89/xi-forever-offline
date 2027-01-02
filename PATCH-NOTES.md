@@ -107,6 +107,22 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • A puller that gets stuck on its way back no longer sends the whole camp after a monster far away.
 • Gambits: "Use in turn" on an enemy item, such as Terroanima, now keeps its wait for the whole party or alliance.
 • Corsairs: Quick Draw is a menu, so pick a shot by name, such as Fire Shot. The Gambits lists only offer the shots now. A saved rule with Quick Draw is skipped until you change it.
+• Plan > Support: choose when healers cure the tank, by the tank's jobs and the healer's job, and whether it gets Regen. It follows the tank the monster is really on, so an off tank that takes over gets the cures. Thanks blitz.
+• The same page has two songs for each Bard and two rolls for each Corsair of a party. They stay when you replace the mate, and two Bards in one party can change songs with Swap. For now a song or roll goes to the whole party; use a normal rule with a role as its target to split them.
+• New in Gambits for this: the target Active tank, the condition Plan, and the actions Songs from the plan and Rolls from the plan. Without such a rule nothing changes.
+• Gambits conditions can ask for a main job or a support job, one or several.
+• Squad mages choose the sleeping spot that catches the most adds with Sleepga and Horde Lullaby, and leave the fight alone.
+• A squad Geomancer's luopan reaches the party as far as her other area spells.
+• Gambits: the editor no longer hides conditions and actions when the server answers slowly right after login, and Refresh asks for everything again.
+• Camp: a Summoner, Beastmaster or Puppetmaster can pull with the pet, and the tank can turn the monster away from the party. Both are choices. Pulling with the pet is a first version and may still miss a pull, so tell us how it goes.
+• Mates can run from big area moves and spells such as Meteor, at the distance you choose, and Stand back goes up to 25 and 30 yalms.
+• Gear swaps have a place of their own: Squads > Gear > When to wear. Gear is no longer chosen in Gambits, so sets you had on rules, In a fight, Out of a fight or Resting are not worn any more. Your gear sets are still there: pick them once in the new list.
+• When to wear: one set for each of In a fight, Out of a fight and Resting, a Precast and a Midcast set for spells and ranged attacks, and a set for abilities, weapon skills and Blood Pacts. Choose all spells, a kind of magic or a single spell. Sets that fit are worn on top of each other, the most exact one last.
+• When to wear, Extra rules: a set only when something is true, such as Hit rate below, Magic hit rate below, Enemy above its level by, An enemy is attacking it, Its pet is out, Support job is, MP below, It is night or Target is an NM. Two conditions can be combined.
+• When to wear: rows count for every mate of that job, or only for the one you pick.
+• Gear sets: 32 for each job, up from 16. Whole squad: wear puts the set with that name on everyone until you press normal gear, handy for level sync and capped fights.
+• Gambits: copy one rule and paste it in another set or job, Best Threnody, a skillchain partner you choose, and conditions about a role or a named member.
+• Food can be set for each job, and a new job starts with the default Range, Attack, Position and Rest.
 • A Thief that has the monster's attention uses Trick Attack to hand it to your party's tank.
 • Rune Fencers on the Stock Alliance set leave Provoke and Flash alone while the main tank has the monster.
 • /sq gear opens the Gear view right after you log in, and Profile asks again when the first answer got lost.

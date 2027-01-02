@@ -309,6 +309,7 @@ local function rebuild(slot)
     for _, name in ipairs(live.order) do
         local value = (live.values[name] or ''):gsub('/', '|');
         if name == 'exp' then feed('exp|' .. value);
+        elseif name == 'lp' then feed('lp|' .. value);   -- (servermenu 1.95) a New mate's limit points and merit points
         elseif VITAL[name] then feed('vital|' .. name .. '|' .. value);
         elseif STAT[name] then feed('stat|' .. name .. '|' .. value);
         elseif name:sub(1, 6) == 'haste ' then feed('haste|' .. name:sub(7) .. '|' .. value);

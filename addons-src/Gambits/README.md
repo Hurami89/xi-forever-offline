@@ -131,6 +131,9 @@ Settings live in `config/addons/GambitsV2/` (per character). An unsaved draft is
 - **Weapon skills** are rules like any other since 0.4.22 (action **Weapon skill**: Best, or one by name; "Add weapon
   skill rules" puts the job's usual ones in). The old Weapon Skills section with its timing settings is gone; what is
   left of it is the **Weapon skill gear set**. The **Save** button stays visible below the rules.
+- **Gear (0.4.76):** gear is no longer chosen here. Squads > Gear > When to wear says which gear set a mate wears, in which
+  mode and for which spell, ability or weapon skill. A share code or a saved Rule Set from before is still read; the gear
+  sets it names are left out, and the editor says so.
 - **Cure to fit (0.4.28):** an action that casts the highest Cure that does not heal (much) more than the target is
   missing, worked out from the mate's own healing power when the rule runs (gear, buffs and Level Sync are followed by
   themselves). A wound smaller than Cure I: no cast. "Best spell of a family: Cure" is still there for the biggest Cure.

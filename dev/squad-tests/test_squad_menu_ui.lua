@@ -2083,6 +2083,47 @@ do
     for _, o in ipairs(W.over) do if o:find('camp') then over[#over + 1] = o end end
     check(#over == 0, 'every camp control is inside the window (' .. table.concat(over, '; ') .. ')')
     W.close()
+
+    -- (1.95, 2026-12-30) Camp: "Tank turns it away" comes only with campface
+    W = campWorld({ 'squadpanel:campprio|0|0' })
+    check(W.button('##campface') == nil, 'an older server (no campface): no "Tank turns it away" switch')
+    W.close()
+    W = campWorld({ 'squadpanel:campprio|0|0', 'squadpanel:campface|0' })
+    check(W.button('Tank turns it away##campface') ~= nil, 'campface: the switch is shown')
+    from = #W.sent + 1
+    W.click('Tank turns it away##campface')
+    check(W.said('!squad camp face on', from) == 1, 'off, clicked: !squad camp face on')
+    W.line('squadpanel:campface|1'); W.frame()
+    from = #W.sent + 1
+    W.click('Tank turns it away##campface')
+    check(W.said('!squad camp face off', from) == 1, 'the server\'s own line (on) is taken outside a panel answer: the next click sends off')
+    over = {}
+    for _, o in ipairs(W.over) do if o:find('campface') then over[#over + 1] = o end end
+    check(#over == 0, 'the switch is inside the window (' .. table.concat(over, '; ') .. ')')
+    W.close()
+    W = campWorld({ 'squadpanel:campface|1' })
+    check(W.button('Tank turns it away##campface') ~= nil and W.button('##campprio') == nil, 'campface without campprio: the switch alone')
+    W.close()
+end
+
+do
+    -- (1.95, 2026-12-30) Run from AoE: its button only with the server's word dodge1 and its dodge line
+    local W = world({ cfg = 'theme=squad\nbutton_wide=true\n' })
+    W.command('/menu squad'); feed(W); W.frame(); W.frame()
+    check(W.button('##dodge') == nil, 'an older server (no dodge1): no Run from AoE button')
+    W.close()
+    W = world({ cfg = 'theme=squad\nbutton_wide=true\n' })
+    W.command('/menu squad'); feed(W, { extra = { 'squadpanel:cap4|dodge1', 'squadpanel:dodge|0' } }); W.frame(); W.frame()
+    check(W.button('Run from AoE: off##dodge') ~= nil, 'dodge1 and dodge|0: the button, off')
+    local from = #W.sent + 1
+    W.click('Run from AoE: off##dodge')
+    check(W.said('!squad dodge on', from) == 1, 'clicked: !squad dodge on')
+    W.frame()
+    check(W.button('Run from AoE: on##dodge') ~= nil, 'and lit at once')
+    local over = {}
+    for _, o in ipairs(W.over) do if o:find('dodge') then over[#over + 1] = o end end
+    check(#over == 0, 'the button is inside the window (' .. table.concat(over, '; ') .. ')')
+    W.close()
 end
 
 do
@@ -2738,6 +2779,52 @@ do
     O.command('/menu squad'); feedCamp(O, nil)
     O.line('squadpanel:pullopen|2'); O.frame(); O.frame(1.2)
     check(O.combos['##campreadyhp'] == nil and O.combos['##camppullspell'] == nil, 'an older server: no Ready HP, no spell list')
+    O.close()
+end
+
+section('20b. (1.95) Camp: the Opener Pet, only for a puller whose job has a pet (cap pullpet, the pullpet line)')
+do
+    local function feedCamp(W, capWords, pet)
+        feed(W, { cap = false })
+        W.line('squadpanel:camp|1|2|0|3'); W.line('squadpanel:campst|1|0|idle|3|0|0')
+        -- (the server says pullpet on a cap4 line of its own: its cap line is full)
+        W.line('squadpanel:cap|' .. (capWords:gsub(',pullpet', '')))
+        if capWords:find(',pullpet', 1, true) then W.line('squadpanel:cap4|pullpet') end
+        W.line('squadpanel:end')
+        W.line('squadpanel:pullopen|0')
+        if pet ~= nil then W.line('squadpanel:pullpet|' .. pet) end
+        W.frame(); W.frame(1.2)
+    end
+    local function pickPet(W)
+        local n = #W.sent + 1
+        W.openCombo, W.pick = '##campopener', 'Pet'; W.frame(); W.openCombo, W.pick = nil, nil
+        for _ = 1, 3 do W.frame(2.5) end
+        return W.said('!squad camp opener pet', n)
+    end
+    local W = world()
+    W.command('/menu squad'); feedCamp(W, 'reapply1,campmove,pullopener,pullpet', 1)
+    check(W.combos['##campopener'] == 'Auto', 'the Opener is on Auto')
+    check(pickPet(W) == 1, 'a Beastmaster, Summoner or Puppetmaster puller: Pet is in the list and sends !squad camp opener pet')
+    W.line('squadpanel:pullopen|4'); W.frame()
+    check(W.combos['##campopener'] == 'Pet' and W.combos['##camppullspell'] == nil, 'the server\'s answer is shown; no spell list with it')
+    local n = #W.sent + 1
+    W.openCombo, W.pick = '##campopener', 'Auto'; W.frame(); W.openCombo, W.pick = nil, nil
+    for _ = 1, 3 do W.frame(2.5) end
+    check(W.said('!squad camp opener auto', n) == 1, 'and Auto is chosen as before')
+    W.close()
+    local N = world()
+    N.command('/menu squad'); feedCamp(N, 'reapply1,campmove,pullopener,pullpet', 0)
+    check(pickPet(N) == 0, 'a puller without a pet job: Pet is not offered')
+    local m = #N.sent + 1
+    N.openCombo, N.pick = '##campopener', 'Provoke'; N.frame(); N.openCombo, N.pick = nil, nil
+    for _ = 1, 3 do N.frame(2.5) end
+    check(N.said('!squad camp opener provoke', m) == 1, 'the four choices of before are there')
+    N.line('squadpanel:pullopen|4'); N.frame()
+    check(N.combos['##campopener'] == 'Pet', 'a choice left on Pet from another job is still named (the server opens as on Auto)')
+    N.close()
+    local O = world()
+    O.command('/menu squad'); feedCamp(O, 'reapply1,campmove,pullopener', nil)
+    check(pickPet(O) == 0 and O.combos['##campopener'] == 'Auto', 'an older server (no cap pullpet): the list as before')
     O.close()
 end
 

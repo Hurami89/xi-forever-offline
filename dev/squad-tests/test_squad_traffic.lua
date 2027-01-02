@@ -131,7 +131,7 @@ end
 
 local function session(opts)
     if opts and opts.file then
-        for _, m in ipairs({ 'xifo_ui', 'panel_feed', 'gear_draft', 'squadkeep', 'squadally', 'squadplan' }) do package.loaded[m] = nil end
+        for _, m in ipairs({ 'xifo_ui', 'panel_feed', 'gear_draft', 'gear_when', 'squadkeep', 'squadally', 'squadplan' }) do package.loaded[m] = nil end
     end
     local W = LIB.world({ cfg = opts and opts.cfg, file = opts and opts.file })
     local mm = AshitaCore.GetMemoryManager

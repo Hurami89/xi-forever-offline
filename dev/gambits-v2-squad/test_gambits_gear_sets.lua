@@ -1,4 +1,5 @@
--- Gambits 0.4.42, gear swaps for squads (server cap gearset1): the rule line's 17th field and the share code's format 10
+-- Gambits 0.4.76 (2027-01-02): gear is no longer chosen in Gambits. Share codes that name gear sets (formats 10 and 11) still read,
+-- and the editor and the server leave the names out. Before, 0.4.42: the rule line's 17th field and the share code's format 10
 -- ("A"). Stand-in tests, no game, no Ashita: share_code.lua by itself, and the editor's own encode_rule / decode_rule read
 -- out of squad_editor.lua.
 --   luajit test_gambits_gear_sets.lua <kit>/addons-src/Gambits [<server>/modules/custom/lua]
@@ -69,49 +70,22 @@ check(backB ~= nil and SC.encode(backB) == codeB, 'the code of what was read is 
 check(SC.encode({ job = 'WHM', name = 'x', rules = { { on = true, target = 'PARTY', cond = 'HPP_LT', arg = '50', kind = 'family', name = 'CURE', gss = 'a+b' } } }) == nil,
     'a start set name a code cannot carry is refused')
 
-section('the editor\'s rule line')
+section('the editor no longer has any gear')
 local src = readAll(ADDON .. '/squad_editor.lua')
-check(src:find("if #f < 8 or (#f > 11 and #f ~= 16 and #f ~= 17 and #f ~= 18 and #f ~= 27 and #f ~= 28) then", 1, true) ~= nil, 'decode_rule takes 17 and 18 fields (alliances: 28, and 27 of the test builds)')
-check(src:find("fields[17] = (string.gsub(tostring(r.gs), ' ', '_'))", 1, true) ~= nil, 'encode_rule writes the 17th')
-check(src:find("or r.early == true or r.gs ~= nil or r.gss ~= nil then", 1, true) ~= nil, 'a rule with a gear set is always the long form')
-check(src:find("fields[18] = (string.gsub(tostring(r.gss), ' ', '_'))", 1, true) ~= nil and src:find("M.gear_combo('##gsq-rulegearstart', d.job, r.gss)", 1, true) ~= nil, 'the start set is written as the 18th field and drawn')
-check(src:find("M.draw_rule_gear(r, S.draft, labelW)", 1, true) ~= nil and src:find("M.draw_set_gear(d, readonly)", 1, true) ~= nil, 'the two choices are drawn')
-check(src:find("'No gear set named ' .. name", 1, true) ~= nil, 'a name that is no set of yours is said on the rule')
-check(src:find("M.importGear = set.gear", 1, true) ~= nil and src:find("gear = gear })", 1, true) ~= nil, 'import and export carry the modes\' sets')
-
-section('the 0 TP warning goes by the server\'s answer (0.4.44)')
--- the function itself, read out of the editor and run with a stand-in M
-local from = src:find('function M.gear_weapon_warning(job, modes)', 1, true)
-local to = from and src:find('\nend\n', from, true)
-check(from ~= nil and to ~= nil, 'M.gear_weapon_warning is in the editor')
-if from and to then
-    local M = { gear_has_weapon = function(_, name) return name == 'Staff' or name == 'Club' end }
-    assert(loadstring('local M = ...; ' .. src:sub(from, to + 4)))(M)
-    local warn = M.gear_weapon_warning
-    check(warn('WHM', { idle = 'Staff', differ = '0' }) == nil, 'the server says no mate changes weapon: no warning, though the set holds a weapon')
-    local named = warn('WHM', { idle = 'Club', differ = '1', who = 'Mira' })
-    check(named ~= nil and named:find('^Mira holds other weapons') ~= nil and named:find('0 TP', 1, true) ~= nil, 'a mate that does is named: ' .. tostring(named))
-    local nobody = warn('WHM', { idle = 'Club', differ = '2' })
-    check(nobody ~= nil and nobody:find('^No mate runs this Rule Set yet') ~= nil, 'no mate runs it: said as an "if"')
-    check(warn('WHM', { idle = 'Cloak', differ = '2' }) == nil, 'no mate and no weapon in the sets: nothing')
-    check(warn('WHM', { idle = 'Club' }) ~= nil and warn('WHM', { idle = 'Cloak' }) == nil and warn('WHM', { idle = 'Club', fight = 'Club' }) == nil,
-        'a server that does not say: by the sets alone, as before')
-    check(src:find("differ = f[7], who = name(f[8]), at = now()", 1, true) ~= nil, 'the answer is read from the gmode line')
+check(src:find("if #f < 8 or (#f > 11 and #f ~= 16 and #f ~= 17 and #f ~= 18 and #f ~= 27 and #f ~= 28) then", 1, true) ~= nil, 'decode_rule still takes 17 and 18 fields (alliances: 28, and 27 of the test builds)')
+for _, gone in ipairs({ 'draw_rule_gear', 'draw_set_gear', 'gear_combo', 'gear_modes', 'gear_weapon_warning', 'gearWant', 'importGear', "'gsets'", "'gmode'", "'gmodeset'",
+    'gearset1', 'gearset2', 'pactgear1', 'the tab Gear sets' }) do
+    check(src:find(gone, 1, true) == nil, 'gone from the editor: ' .. gone)
 end
 
 if SERVER then
-    section('the server reads what the editor writes (gambits_squad.lua)')
+    section('the server takes an old line and leaves the names out (gambits_squad.lua)')
     xi = { msg = { channel = { SYSTEM_3 = 1 } } }
     local here = SERVER:gsub('[/\\]modules[/\\]custom[/\\]lua[/\\]?$', '')
     package.path = here .. '/?.lua;' .. package.path
     local G = dofile(SERVER .. '/gambits_squad.lua')
-    local line = '1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,MP_recovery'
-    local rule, rwhy = G.decodeRule(line, 1)
-    check(rule ~= nil and rule.gs == 'MP recovery', 'the 17-field line of the editor: ' .. tostring(rwhy))
-    check(rule ~= nil and G.encodeRule(rule, 1) == line, 'and the server sends the same line back')
-    local line18 = '1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,Cure,Fast_Cast'
-    local rule18 = G.decodeRule(line18, 1)
-    check(rule18 ~= nil and rule18.gs == 'Cure' and rule18.gss == 'Fast Cast' and G.encodeRule(rule18, 1) == line18, 'the 18-field line: the set and its start set')
+    local rule, rwhy = G.decodeRule('1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,Cure,Fast_Cast', 1)
+    check(rule ~= nil and rule.gs == nil and rule.gss == nil and G.encodeRule(rule, 1) == '1,PARTY,HPP_LT,50,,,f,CURE,', 'the 18-field line: ' .. tostring(rwhy))
 end
 
 io.write(string.format('\n%d passed, %d failed\n', passed, failed))

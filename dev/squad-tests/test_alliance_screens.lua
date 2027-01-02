@@ -235,7 +235,7 @@ local function selfcheck(revert, opts)
     local dir = W.dir .. '/addons/servermenu/'
     os.execute(win and ('mkdir "' .. dir:gsub('/', '\\'):gsub('\\$', '') .. '" 2>nul') or ('mkdir -p "' .. dir .. '"'))
     for _, f in ipairs({ 'squadally.lua', 'imstrict.lua', 'squadcheck.lua', 'squadcheck_states.lua', 'squadplan.lua', 'squadplan_bar.lua',
-                         'squadplan_orders.lua', 'squadplan_members.lua', 'squadplan_roles.lua', 'squadplan_rows.lua', 'squadplan_parts.lua',
+                         'squadplan_orders.lua', 'squadplan_members.lua', 'squadplan_roles.lua', 'squadplan_support.lua', 'squadplan_rows.lua', 'squadplan_parts.lua',
                          'squadplan_squad.lua', 'squadplan_friends.lua', 'squadstyle.lua' }) do   -- (1.83a: squadstyle.lua)
         local h = assert(io.open(HERE .. '/../../addons-src/servermenu/' .. f, 'rb'))
         local text = h:read('*a'); h:close()

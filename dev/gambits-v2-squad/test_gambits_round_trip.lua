@@ -33,10 +33,8 @@ local SHAPES = {
     '1,SELF,MPP_LT,30,,,s,CURE,,10,123',                                    -- a level and an id
     '1,PARTY,HPP_LT,40,MPP_LT.S,20,f,CURE,3,,,HPP_LT.EO,50,,,wo',           -- the long form: subjects, "or", wake, out of combat
     '1,PARTY.T.H-M,HPP_LT,40,MPP_LT,20,f,CURE,,,,MPP_LT,10,HPP_LT,5,e',     -- roles in / out, four conditions, early
-    '1,PARTY,HPP_LT,40,,,f,CURE,,,,,,,,,Cure_set',                          -- the 17th field: the gear set
-    '1,PARTY,HPP_LT,40,,,f,CURE,,,,,,,,,,Start_set',                        -- the 18th: the start set alone
-    '1,PARTY,HPP_LT,40,,,f,CURE,2,,,,,,,w,Cure_set,Start_set',              -- both
-    '1,PARTY,HPP_LT,40,MPP_LT,20,f,CURE,,,,HPP_LT,30,MPP_LT,10,wt,Cure_set,,HPP_LT,10,MPP_LT.S,5,HPP_LT.O,2,MPP_LT,1,A,air.burn-cleave',
+    '1,PARTY,HPP_LT,40,,,f,CURE,2,,,,,,,w',                                 -- the long form: wake alone
+    '1,PARTY,HPP_LT,40,MPP_LT,20,f,CURE,,,,HPP_LT,30,MPP_LT,10,wt,,,HPP_LT,10,MPP_LT.S,5,HPP_LT.O,2,MPP_LT,1,A,air.burn-cleave',
     '1,PARTY,HPP_LT,40,,,f,CURE,,,,,,,,x,,,,,,,,,,,2,',                      -- wide: reach party 2, fires on its own
     '1,SELF,HPP_LT,40,,,j,PROVOKE,,,,,,,,t,,,,,,,,,,,,-burn',              -- wide: in turn, not while burn
 }
@@ -51,6 +49,15 @@ for _, text in ipairs(SHAPES) do
     if back ~= text then bad[#bad + 1] = text .. '  ->  ' .. back end
 end
 check(#bad == 0, #SHAPES .. ' shapes come back byte-identical: ' .. table.concat(bad, ' | '))
+-- (0.4.76) fields 17 and 18 once named gear sets: read, and left out
+for old, want in pairs({
+    ['1,PARTY,HPP_LT,40,,,f,CURE,,,,,,,,,Cure_set'] = '1,PARTY,HPP_LT,40,,,f,CURE,',
+    ['1,PARTY,HPP_LT,40,,,f,CURE,,,,,,,,,,Start_set'] = '1,PARTY,HPP_LT,40,,,f,CURE,',
+    ['1,PARTY,HPP_LT,40,,,f,CURE,2,,,,,,,w,Cure_set,Start_set'] = '1,PARTY,HPP_LT,40,,,f,CURE,2,,,,,,,w',
+}) do
+    local r = Ed.decode_rule(old)
+    check(r ~= nil and Ed.encode_rule(r) == want, 'a line with gear sets comes back without them: ' .. old)
+end
 
 -- the server's stored rules of a set, written out in a fixed order (what a save changed, if anything)
 local function dump(v, out)
@@ -85,7 +92,7 @@ settle()
 S.server.caps.ally1, S.server.caps.ally2 = true, true
 -- (the stand-in map server has none of the engine's bindings, so its module offers few words: the editor is told the ones a
 -- full map server says, so it sends every field; the module stores what it is given)
-for _, w in ipairs({ 'subj', 'logic1', 'ooc1', 'early1', 'gearset1', 'gearset2' }) do S.server.caps[w] = true end
+for _, w in ipairs({ 'subj', 'logic1', 'ooc1', 'early1' }) do S.server.caps[w] = true end
 S.server.version = math.max(S.server.version or 0, 99)
 local switch = xi.squad.alliancesOn
 xi.squad.alliancesOn = function() return true end
@@ -109,8 +116,8 @@ settle(120)
 local NUM = S.draft and S.draft.num or 0
 check(NUM > 0 and not S.draft.dirty, 'saved as a set of the player\'s own: ' .. tostring(NUM) .. ' ' .. tostring(S.message))
 local before = stored(NUM)
-check(before ~= '(none)' and before:find('Cure set', 1, true) ~= nil and before:find('cleave', 1, true) ~= nil,
-    'the server stored the set with its gear set and tactics')
+check(before ~= '(none)' and before:find('Cure set', 1, true) == nil and before:find('cleave', 1, true) ~= nil,
+    'the server stored the set with its tactics, without the gear sets the old lines name')
 
 for _, path in ipairs({ { 'the release\'s path', nil }, { 'the plans path (savenow1)', true } }) do
     S.server.caps.savenow1 = path[2]

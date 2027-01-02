@@ -48,7 +48,7 @@ end
 
 -- one world: the menu of one folder, the same lines
 local function world(dir, ally)
-    for _, m in ipairs({ 'xifo_ui', 'panel_feed', 'gear_draft', 'squadkeep', 'squadally', 'squadplan' }) do package.loaded[m] = nil end
+    for _, m in ipairs({ 'xifo_ui', 'panel_feed', 'gear_draft', 'gear_when', 'squadkeep', 'squadally', 'squadplan' }) do package.loaded[m] = nil end
     local W = LIB.world({ file = dir .. '/servermenu.lua', cfg = 'button_wide=true\ntheme=squad\n' })
     W.command('/menu squad'); W.frame()
     if panelFile then

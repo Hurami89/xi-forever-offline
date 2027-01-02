@@ -39,6 +39,7 @@ function button(label, id, w, h)
     return pressed
 end
 assert(compile(section('function X.display()', '-- (1.83p) the plans window')))()
+assert(compile(section('function X.gearUnsaved()', 'function X.askGearWhen(')))()   -- (1.97) pieces and the When to wear lists
 local draw = assert(compile(section('local function renderSheet()', 'local function renderActions()') .. '\nreturn renderSheet'))()
 local command = assert(compile([[return function(first, sub, args, e)
 ]] .. section("    if first == '/sq' or first == '/squadpanel' then", "    if first ~= '/menu'") .. ' end'))()
