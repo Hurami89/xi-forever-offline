@@ -95,9 +95,9 @@ class ReadsTheServersList(unittest.TestCase):
         lines = [line for line in text.splitlines() if line.lstrip().startswith("{ key = ")]
         looks = cipher.read_looks(SERVER)
         self.assertEqual(len(looks), len(lines))                        # no line is left out by the launcher's pattern
-        self.assertEqual(len(looks), 47)
-        self.assertEqual(len({look["model"] for look in looks}), 47)
-        self.assertEqual(sum(1 for look in looks if look["item"]), 28)
+        self.assertEqual(len(looks), 48)
+        self.assertEqual(len({look["model"] for look in looks}), 48)
+        self.assertEqual(sum(1 for look in looks if look["item"]), 29)
         story_bits = sorted(look["bit"] for look in looks if not look["item"])
         self.assertEqual(story_bits, list(range(19)))                   # every story look has its own bit
         for look in looks:
