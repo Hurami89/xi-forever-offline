@@ -276,6 +276,21 @@ local function gear_of(id)
     return A.view.gear and A.view.gear(resource(id)) or nil
 end
 
+-- who can learn the spell of a scroll (nil for anything else): for the job filter
+local learned = {}
+local function learn_of(id)
+    if A.spell == nil or A.view.learn == nil then
+        return nil
+    end
+
+    if learned[id] == nil then
+        local ok, spell = pcall(A.spell, name_of(id))
+        learned[id] = category_of(id) == 'scroll' and ok and spell ~= nil and A.view.learn(spell) or false
+    end
+
+    return learned[id] or nil
+end
+
 -- the character's main job and its level, or nil while the game does not say
 local function my_job()
     if A.player_job == nil then
@@ -1141,7 +1156,7 @@ local function inventory_stacks()
             -- use. A stack whose own data the client does not give is never taken for plain.
             local plain = busy == nil and item.extra == NO_DATA
             stacks[#stacks + 1] = { key = 'i' .. slot, slot = slot, id = item.id, name = name_of(item.id), qty = tonumber(item.count) or 0,
-                                    cat = category_of(item.id), gear = gear_of(item.id), plain = plain, order = slot, dim = busy ~= nil,
+                                    cat = category_of(item.id), gear = gear_of(item.id), learn = learn_of(item.id), plain = plain, order = slot, dim = busy ~= nil,
                                     marked = item.extra ~= nil and item.extra ~= NO_DATA,
                                     tip = busy and ('This item is ' .. busy .. '.') or nil }
         end
@@ -1223,6 +1238,7 @@ local function trove_stacks(rows)
             key = 't' .. tostring(row.id), row = row, id = row.itemId, name = name, qty = tonumber(row.qty) or 0,
             cat = row.unknown and 'other' or category_of(row.itemId), order = row.id,
             gear = (not row.unknown) and gear_of(row.itemId) or nil,
+            learn = (not row.unknown) and learn_of(row.itemId) or nil,
             -- plain: the server marks nothing on this row (not signed, no own data, known, undamaged)
             plain = not (row.signed or row.extra or row.unknown or row.corrupt or row.fresh),
             marked = row.signed == true or row.extra == true, dim = row.unknown or row.corrupt,

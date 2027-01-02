@@ -278,9 +278,28 @@ local function gear_filter(opts)
     return { job = job, level = level, bits = bits }
 end
 
+-- { levels = { [job] = level } } of a spell scroll, from the game's spell record; nil: no spell
+function V.learn(spell)
+    local levels, any = {}, false
+    local ok = pcall(function()
+        for job = 1, #V.JOBS do
+            local level = tonumber(spell.LevelRequired[job + 1])
+            if level ~= nil and level > 0 then
+                levels[job], any = level, true
+            end
+        end
+    end)
+    return ok and any and { levels = levels } or nil
+end
+
 local function fits(gear, want)
     if gear == nil then
         return false
+    end
+
+    if gear.levels ~= nil then -- a scroll: who can learn it; it goes in no equipment slot
+        local level = want.job ~= nil and gear.levels[want.job] or nil
+        return want.bits == nil and level ~= nil and (want.level == nil or level <= want.level)
     end
 
     if want.job ~= nil and not has_bit(gear.jobs, want.job) then
@@ -372,7 +391,7 @@ function V.build(stacks, opts)
     local shown = {}
     for _, s in ipairs(stacks or {}) do
         if (category == nil or s.cat == category) and (needle == '' or string.find(lower(s.name), needle, 1, true) ~= nil)
-            and (want == nil or fits(s.gear, want)) then
+            and (want == nil or fits(s.gear or s.learn, want)) then
             shown[#shown + 1] = s
         end
     end

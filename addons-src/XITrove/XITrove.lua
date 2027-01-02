@@ -841,6 +841,9 @@ local function start()
 
             return player:GetMainJob(), player:GetMainJobLevel()
         end,
+        spell = function(name)
+            return AshitaCore:GetResourceManager():GetSpellByName(name, 0)
+        end,
         prefs = X.settings, on_prefs = save_settings,
         -- (0.6.0) the window's "Own button" tick
         own_button = function() return X.own_button_on() end,
