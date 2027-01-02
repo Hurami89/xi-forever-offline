@@ -1,5 +1,5 @@
--- (2026-12-26) the editor's parts of the Gambits review: a kept unsaved draft survives a Save of another Rule Set, Duplicate and Export take
--- the gear sets of the modes along, a gear choice does not make the next Save "changed on the server", and a long effect list
+-- (2026-12-26) the editor's parts of the Gambits review: a kept unsaved draft survives a Save of another Rule Set, gear sets
+-- saved on a Rule Set before 0.4.76 stay on the server and are in no copy and no code, and a long effect list
 -- fits in a share code. SIMULATION: the real add-on and server modules on the stand-in game of test_gambitsv2_addon.lua.
 --   luajit test_gambits_review_fixes.lua <server>/modules/custom/lua <server>/scripts/globals/gambits.lua
 --                                        <server>/scripts/enum/job_ability.codegen.lua <kit>/addons-src/Gambits <work folder>
@@ -63,43 +63,60 @@ Ed.save()
 settle()
 check(S.restorable == nil and kept_on_disk() == nil, 'a Save of Set B itself clears them')
 
-section('gear for in a fight, out of a fight and resting')
--- (as the window does while the set is shown: the modes are read, and a choice goes out when nothing else is under way)
-run_until(function() return Ed.gear_modes(B) ~= nil and quiet() end, 60)
-check(S.gear.modes[B] ~= nil and S.gear.modes[B].fight == nil, 'the modes are read: none yet')
-run_until(function() return Ed.gear_mode_set(B, 'fight', 'TP') == true end, 60)
+section('gear saved on a Rule Set before 0.4.76')
+local SC = dofile(ADDON_DIR .. '/share_code.lua')
+do
+    local raw = Store.readRaw(Store.PATH, Store.fs)
+    Store.findByNum(raw, B).gear = { fight = 'TP' }
+    check(Store.write(raw, Store.PATH, Store.fs) and true, 'a set with gear from before')
+end
+do
+    local raw = Store.readRaw(Store.PATH)
+    local set = Store.findByNum(raw, B)
+    check(set.gear ~= nil and set.gear.fight == 'TP', 'it is in the file')
+end
+S.setCache = {}
+Ed.select_set(A)
 settle()
-check(Store.findByNum(Store.readRaw(Store.PATH), B).gear ~= nil, 'the choice is on the server - ' .. tostring(S.message))
+Ed.select_set(B)
+settle()
 S.draft.rules[1].arg, S.draft.dirty = '60', true
 Ed.save()
 settle()
-check(not S.draft.dirty, 'the next Save is taken - ' .. tostring(S.message))
-check(Store.findByNum(Store.readRaw(Store.PATH), B).gear.fight == 'TP', 'and keeps the gear')
-
-for _, known in ipairs({ true, false }) do
-    if not known then S.gear.modes[B] = nil end
-    Ed.open_set(B, true)
-    settle()
-    check(S.draft.num == 0 and S.draft.gearWant ~= nil and S.draft.gearWant.fight == 'TP',
-        'Duplicate takes the gear along, ' .. (known and 'known' or 'not known yet'))
-end
+check(not S.draft.dirty, 'a Save of its rules is taken - ' .. tostring(S.message))
+check((Store.findByNum(Store.readRaw(Store.PATH), B).gear or {}).fight == 'TP', 'and leaves the old gear in the file (an older version finds it again)')
+Ed.open_set(B, true)
+settle()
 S.draft.name, S.draft.dirty = 'Set C', true
+S.draft.gearWant = { fight = 'TP' } -- (a draft kept by an older Gambits)
 Ed.save()
 settle()
 local copy = S.draft.num > 0 and Store.findByNum(Store.readRaw(Store.PATH), S.draft.num) or nil
-check(copy ~= nil and copy.gear ~= nil and copy.gear.fight == 'TP', 'and it is put on the saved copy - ' .. tostring(S.message))
-
+check(copy ~= nil and copy.gear == nil, 'Duplicate and an old kept draft bring no gear - ' .. tostring(S.message))
 Ed.select_set(B)
 settle()
-S.gear.modes[B] = nil
-S.gear.modeFailed, S.gear.modeAsked = nil, nil -- (as a set that was never asked about)
-local first = Ed.export_code(S.draft)
-check(first == nil, 'Export waits while the gear is not known')
-run_until(function() return Ed.export_code(S.draft) ~= nil end, 30) -- (the Export box asks at every draw)
 local code, why = Ed.export_code(S.draft)
-local SC = dofile(ADDON_DIR .. '/share_code.lua')
 local back = code and SC.decode(code) or nil
-check(back ~= nil and back.gear ~= nil and back.gear.fight == 'TP', 'then the code holds it - ' .. tostring(why))
+check(back ~= nil and back.gear == nil and back.rules[1].gs == nil, 'Export is ready at once and names no gear - ' .. tostring(why))
+
+section('a share code from before, with gear sets')
+local function import(text)
+    local got, problems = Ed.parse_import(text, S.cat, nil)
+    return got and got.draft, table.concat(got and got.warnings or (type(problems) == 'table' and problems or { tostring(problems) }), ' / ')
+end
+local cure = { on = true, target = 'PARTY', cond = 'HPP_LT', arg = '50', kind = 'family', name = 'CURE' }
+local function with(more) local r = {} for k, v in pairs(cure) do r[k] = v end for k, v in pairs(more) do r[k] = v end return r end
+for _, case in ipairs({
+    { 'a gear set on a rule', { rules = { with({ gs = 'Cure' }) } }, true },
+    { 'one for the start', { rules = { with({ gss = 'Fast Cast' }) } }, true },
+    { 'gear for a mode only', { rules = { cure }, gear = { idle = 'Refresh' } }, true },
+    { 'no gear', { rules = { cure } }, false },
+}) do
+    case[2].job, case[2].name = 'WHM', 'Old'
+    local d, notes = import(SC.encode(case[2]))
+    check(d ~= nil and #d.rules == 1 and d.rules[1].name == 'CURE' and d.rules[1].gs == nil and d.rules[1].gss == nil and d.gearWant == nil, case[1] .. ': the rules come in, the names do not - ' .. notes)
+    check((notes:find(Ed.GEAR_MOVED, 1, true) ~= nil) == case[3], case[1] .. ': ' .. (case[3] and 'said where gear is now' or 'nothing is said') .. ' - ' .. notes)
+end
 
 section('share codes: long names')
 local long = string.rep('MAGIC_EVASION_DOWN+', 3):sub(1, 56)

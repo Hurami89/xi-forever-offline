@@ -74,7 +74,6 @@ check(M.KIND_LABELS.threnweak == 'Best Threnody for its weakness' and M.KIND_HEL
 check(M.NEW_KINDS[#M.NEW_KINDS - 2] == 'threnweak' and SC.KINDS[SC.KINDS_18] == 'threnweak', 'the last kind of format 17, in the editor and in the share code')
 check(M.CAP_KINDS.threnweak == 'thren1', 'offered with the server word thren1')
 check(M.kind_job_ok('threnweak', 'BRD') and M.kind_job_ok('threnweak', 'WHM', 'BRD') and not M.kind_job_ok('threnweak', 'WAR', 'NIN'), 'for a Bard, main or support job')
-check(M.GEAR_KINDS.threnweak and M.GEAR_START_KINDS.threnweak, 'a song: a gear set and a start set go with it')
 local thren = { on = true, target = 'TARGET', cond = 'ALWAYS', kind = 'threnweak' }
 check(M.encode_rule(thren) == '1,TARGET,ALWAYS,,,,v,,', 'the rule line: kind v, no name - ' .. M.encode_rule(thren))
 check(M.decode_rule('1,TARGET,ALWAYS,,,,v,,') ~= nil and M.decode_rule('1,TARGET,ALWAYS,,,,v,,').kind == 'threnweak', 'and read back')
@@ -526,7 +525,7 @@ end
 section('Copy rule, Paste rule')
 do
     local war = draftOf('WAR', { rule('SELF', 'HPP_LT', '50', nil, nil, 'ja', 'PROVOKE'), rule('TARGET', 'ALWAYS', nil, nil, nil, 'ja', 'BERSERK') })
-    war.rules[1].id, war.rules[1].gs = 'r1', 'Tank'
+    war.rules[1].id = 'r1'
     setup(fakeGui(), 4, war)
     server()
     S.ruleClip = nil
@@ -537,8 +536,8 @@ do
     check(not ok and noSel == 'select a rule first', 'Copy without a selected rule')
     ok = M.copy_rule(war, 1)
     local clip = M.rule_clip()
-    check(ok and clip ~= nil and clip.job == 'WAR' and clip.set == 'X' and clip.rule ~= war.rules[1] and clip.rule.id == nil and clip.rule.name == 'PROVOKE'
-        and clip.rule.gs == 'Tank', 'Copy keeps a copy of its own, without the rule\'s id, with its gear set')
+    check(ok and clip ~= nil and clip.job == 'WAR' and clip.set == 'X' and clip.rule ~= war.rules[1] and clip.rule.id == nil and clip.rule.name == 'PROVOKE',
+        'Copy keeps a copy of its own, without the rule\'s id')
     check(not war.dirty, 'Copy changes nothing in the set')
     war.rules[1].name = 'WARCRY'
     check(M.rule_clip().rule.name == 'PROVOKE', 'a later change of the rule does not change the copy')
@@ -631,12 +630,6 @@ do
     at, whyNot = M.paste_rule(kept, 2)
     check(at == 2 and #kept.rules == 2 and whyNot ~= nil, 'and a set with such a rule takes none, as Duplicate')
     check(M.duplicate_rule(kept, 2) == 2 and #kept.rules == 2, '(Duplicate refuses there too)')
-
-    -- a gear set of another job: the warning of before
-    M.copy_rule(war, 1)
-    local own = draftOf('RDM', { rule('PARTY', 'HPP_LT', '50', nil, nil, 'family', 'CURE') })
-    at = M.paste_rule(own, 1)
-    check(own.rules[at].gs == 'Tank', 'the gear set\'s name comes along (the editor says "No gear set named" when the job has none of that name)')
 end
 
 section('Copy rule and Paste rule in the window')

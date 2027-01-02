@@ -1,4 +1,4 @@
--- Gambits 0.4.73 (2026-12-30, Discord squad-suggestions): a gear set on a Blood Pact rule (server cap pactgear1), and the
+-- Gambits 0.4.73 (2026-12-30, Discord squad-suggestions): the
 -- Summoner settings a Rule Set carries (server cap smnset1; the share code's format 18, "I"). Stand-in tests, no game, no
 -- Ashita: share_code.lua by itself, and the editor's own functions read out of squad_editor.lua and run with stand-ins
 -- for the window; with a server folder, the editor's words go through the real gambits_squad.lua.
@@ -240,7 +240,7 @@ check(M.smnset_of({ num = 0, job = 'SMN', smnWant = { engage = false } }).engage
 check(M.smnset_of({ num = 0, job = 'SMN' }) == nil and M.smnset_of({ num = 6, job = 'WHM' }) == nil, 'none: nil, so the code keeps its older format')
 check(M.smnset_waits({ num = 6, job = 'SMN' }) == false and M.smnset_waits({ num = 9, job = 'SMN' }) == true and M.smnset_waits({ num = 9, job = 'WHM' }) == false
     and M.smnset_waits({ num = 0, job = 'SMN' }) == false, 'the Export waits only for a saved Summoner set that has not been read yet')
-check(src:find("return SC.encode({ job = d.job, name = d.name, rules = rows, gear = gear, smn = M.smnset_of(d) })", 1, true) ~= nil, 'the Export gives them to the code')
+check(src:find("return SC.encode({ job = d.job, name = d.name, rules = rows, smn = M.smnset_of(d) })", 1, true) ~= nil, 'the Export gives them to the code')
 check(src:find("M.importSmn = set.smn", 1, true) ~= nil and src:find("d.smnWant = (job == 'SMN') and M.importSmn or nil", 1, true) ~= nil, 'the Import keeps them for the Save')
 check(src:find("d.smnWant = { avatar = carried.avatar, engage = carried.engage, between = carried.between }", 1, true) ~= nil, 'Duplicate takes them along')
 -- once the imported set is saved they are put on it, once
@@ -260,42 +260,6 @@ check(#SENT == 1 and DRAWN[1] == 'text:For every Summoner that uses this Rule Se
 DRAWN = {}
 M.smnset_draw({ num = 12, job = 'WHM' })
 check(#DRAWN == 0, 'nothing of this on another job\'s set')
-
-section('a Blood Pact rule\'s gear set (the rule\'s Gear row)')
-local GEARCOMBO = nil
-M.GEAR_KINDS = { spell = true, ja = true, ws = true }
-M.GEAR_START_KINDS = { spell = true }
-M.GEAR_WS_KINDS = { ws = true }
-M.gear_ready = function() return true end
-M.gear_combo = function(id, _, current) DRAWN[#DRAWN + 1] = 'gear:' .. id; if GEARCOMBO ~= nil then return GEARCOMBO end return current end
-M.gear_missing = function() return false end
-M.gear_has_weapon = function() return false end
-assert((loadstring or load)(HEAD .. cut('function M.draw_rule_gear(r, d, labelW)', '-- the Rule Set\'s gear sets for its mate\'s modes'), '=squad_editor.lua draw_rule_gear'))((unpack or table.unpack)(env))
-local draft = { job = 'SMN', dirty = false }
-local r = { kind = 'pact', name = 'CLAW', gs = 'BP damage' }
-CAPS = { gearset1 = true, gearset2 = true }
-DRAWN, BUSY = {}, false
-M.draw_rule_gear(r, draft)
-check(r.gs == nil and #DRAWN == 0 and draft.dirty == true, 'a server without pactgear1: no Gear row for a pact, a set it had is taken off (as before)')
-CAPS.pactgear1 = true
-r.gs, draft.dirty, DRAWN = 'BP damage', false, {}
-M.draw_rule_gear(r, draft)
-check(r.gs == 'BP damage' and draft.dirty == false and DRAWN[1] == 'label:Gear' and DRAWN[2] == 'gear:##gsq-rulegear', 'with it: the Gear row, the set is kept')
-check(#DRAWN == 2, 'no "At the start of the cast" for a pact: ' .. table.concat(DRAWN, ' / '))
-r.gss, DRAWN = 'Fast Cast', {}
-M.draw_rule_gear(r, draft)
-check(r.gss == nil and r.gs == 'BP damage', 'a start set on a pact rule is taken off, its gear set stays')
-GEARCOMBO, draft.dirty = 'Other', false
-M.draw_rule_gear(r, draft)
-check(r.gs == 'Other' and draft.dirty == true, 'another set chosen: the rule is changed')
-GEARCOMBO = nil
-local pet = { kind = 'pet', name = 'FIGHT', gs = 'TP' }
-M.draw_rule_gear(pet, draft)
-check(pet.gs == nil, 'a pet command still takes no gear set')
-local spell = { kind = 'spell', name = 'CURE', gs = 'Cure' }
-DRAWN = {}
-M.draw_rule_gear(spell, draft)
-check(spell.gs == 'Cure' and DRAWN[3] == 'label:At the start of the cast', 'a spell\'s row is as before, with its start set')
 
 section('the texts of the section and the version')
 check(src:find("'Store ' .. mate.name .. '\\'s own settings (the server checks them). An out mate uses them at once.'", 1, true) ~= nil,

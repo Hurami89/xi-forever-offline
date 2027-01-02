@@ -198,7 +198,7 @@ check(src:find("pcall(require, 'gear_draft')", 1, true) ~= nil and src:find("pca
 check(src:find("if payload:find('^gs[rovx]|') and X.gearSaveLine and X.gearSaveLine(payload) then return; end", 1, true) ~= nil, 'the answer lines are read')
 check(src:find('X.slotCell(slot, e, name, id, column - 8, S.gearEq == e, enabled, lock, mark)', 1, true) ~= nil, 'a changed slot is marked')
 check(src:find('if X.draft then X.draftBar(slot, d, who); end', 1, true) ~= nil, 'the Save line is drawn')
-check(src:find('if not S.sheetOpen[1] and X.draft and X.draft:count() > 0 then', 1, true) ~= nil, 'closing with unsaved changes asks')
+check(src:find('if not S.sheetOpen[1] and X.draft and X.gearUnsaved() > 0 then', 1, true) ~= nil, 'closing with unsaved changes asks')
 check(src:find("if kind == 'job' and X.draft then X.draft:undo(mate.slot, 'e'); end", 1, true) ~= nil, 'a job change drops the gear draft')
 check(src:find('if X.launcherFor ~= nil and X.draft then X.draft:undo(); end', 1, true) ~= nil, 'another character: no draft is carried over')
 local _, equips = src:gsub("enqueue%(string%.format%('/say !squad equip ", '')
