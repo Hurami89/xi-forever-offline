@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.24.0 — ÆTHERIS (2027-01-01)
+
+- **New album: ÆTHERIS — Hymns Before the Sky (A011)** by DISSØNANCE, with its first hymn: Breath | O-ma, sung by NØX.
+  The album grows as further hymns are released. Its words are ÆTHERIS, J-NULL and NØX's own invented language.
+- **The hymn and the album have a picture each.**
+- **It is on Radio**, like the other listening albums. No game music changes.
+
 ## 0.23.0 — Battle music at the right moment, a watched window, and one row of controls (2026-12-30)
 
 From NØX's two reports of J-NULL's playtest and their Signature UX proposal. Add-on 0.9.0.

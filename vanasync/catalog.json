@@ -1431,6 +1431,27 @@
    ]
   },
   {
+   "id": "A011",
+   "group": "album",
+   "name": "ÆTHERIS — Hymns Before the Sky",
+   "artist": "DISSØNANCE",
+   "size": 1,
+   "about": "(0.24.0, J-NULL and NØX's ÆTHERIS handoff v1.1, 1 Jan) One hymn of a planned five; the next ones (Echo, Bond, Resolve, Ascent) join this album, in order, when J releases them, and are not listed before. NØX sings; the words are ÆTHERIS, the group's own invented language, not FFXI lore. On Radio as J asked; no zone, boss or other game event. File: battle-pack\\AETHERIS 01 - Breath (O-ma).mp3, the handoff's MP3 unchanged; its picture is app/art/A011/<track id>.webp.",
+   "tracks": [
+    {
+     "no": 1,
+     "id": "dbb1ae0403b68fffff70866353ec7a4d",
+     "title": "Breath | O-ma — ÆTHERIS Hymn I",
+     "artist": "DISSØNANCE",
+     "aliases": [
+      "Breath",
+      "O-ma",
+      "AETHERIS"
+     ]
+    }
+   ]
+  },
+  {
    "id": "P001",
    "group": "podcast",
    "series": "out-of-sync",

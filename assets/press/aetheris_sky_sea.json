@@ -1,0 +1,44 @@
+{
+  "name": "ÆTHERIS | Hymns Before the Sky",
+  "about": "A sanctuary between Sky and Sea, by J-NULL and NØX. It plays Breath | O-ma, the first hymn of their album ÆTHERIS. Choose this theme any time under Options > Theme.",
+  "colours": {
+    "BG": "#081827",
+    "PANEL": "#142638",
+    "PANEL2": "#1c3349",
+    "FG": "#f2f1ea",
+    "DIM": "#a7b6c9",
+    "BORDER": "#4f8796",
+    "LINE": "#2f4c61",
+    "OFF": "#6f849a",
+    "GOLD": "#e6d3a3",
+    "GOLD_LIT": "#fbf0cf",
+    "GOLD_DIM": "#a3935f",
+    "PARCH": "#f4ecd6",
+    "ACCENT": "#73c9c8",
+    "GREEN": "#7fd9b4",
+    "RED": "#f08a94",
+    "GREY": "#8ea0b5"
+  },
+  "art": {
+    "ramp": [
+      [
+        0,
+        "#081827"
+      ],
+      [
+        0.42,
+        "#2f7f8c"
+      ],
+      [
+        0.72,
+        "#c5b2f1"
+      ],
+      [
+        1,
+        "#fbf3dc"
+      ]
+    ],
+    "mix": 0.68
+  },
+  "sound": "aetheris_breath_o-ma.mp3"
+}
