@@ -262,14 +262,16 @@ def game_folders(cfg):
         raise RuntimeError(f"the game folder was not found ({ffxi})")
     pol = str(cfg.get("pol_dir") or "").strip()
     if not pol or not os.path.isdir(pol):
-        pol = ""
-        try:
-            import launcher_game
-            pol = launcher_game.viewer_dir(cfg) or ""
-        except Exception:
-            pol = ""
-        if not pol or not os.path.isdir(pol):
-            pol = os.path.join(os.path.dirname(ffxi), "PlayOnlineViewer")
+        # After a move, the registry may still name another copy of the game.
+        pol = os.path.join(os.path.dirname(ffxi), "PlayOnlineViewer")
+        if not any(os.path.isfile(os.path.join(pol, name)) for name in ("pol.exe", "polboot.exe")):
+            try:
+                import launcher_game
+                fallback = launcher_game.viewer_dir(cfg)
+                if fallback and os.path.isdir(fallback):
+                    pol = fallback
+            except Exception:
+                pass
     pol = os.path.normpath(pol)
     if not os.path.isdir(pol):
         raise RuntimeError(f"PlayOnline's folder was not found ({pol})")

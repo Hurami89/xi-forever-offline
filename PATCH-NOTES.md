@@ -5,6 +5,14 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 ## Next update
 
 ### Launcher and app
+• Android retries the menu display if a screen resize happens before the game is ready. My World also handles a failed setup screen and late replies more safely.
+• On Windows, 3DS setup can use the OpenSSL included with Git for Windows to create its local sign-in certificate. It leaves your system PATH alone.
+• Ashita startup now reads the script setting from the boot section, even with extra spaces or mixed capitalization.
+• Moving the whole Windows kit can leave UPDATE looking in the old folder. The launcher checks the moved database and asks before updating paths. It keeps a copy of the original settings.
+• Controller setup now translates saved PlayStation button assignments when you switch Steam Input or DS4Windows on or off. VanaCore looks beside the selected game for PlayOnlineViewer before trying another registered installation.
+• Bot head start stays pending until the world records it. Choose Realistic or Fast growth. If an earlier start used up the switch without giving any bot its history, play locally and reopen the launcher to check the option again.
+• Phone fishing keeps large catches together, including more than 999 fish of one kind. If a delivery confirmation fails, PLAY retries it without crediting the same delivery twice. Craftzilla separates the last synced skills and gil from pending work and respects the guild rank cap.
+• On Android, switching from a physical controller to touch no longer leaves the mouse button pressed. On 3DS setup, a cancelled conversion queue now shows the original converter error when available.
 • DLSS 5 installs again: the launcher now gets Clarity 1.4, since the version it asked for is gone from Clarity's page. Already have DLSS 5? It keeps working, and there is nothing to do. Thanks Vermillion.
 • Characters > Play on 3DS is now called Play on 3DS/Android, since its code works on an Android phone too. The Co-op page says so as well.
 • XIFO Hub on Android: StinkShell works on the phone. Switch stinkshell on under This phone > Add-ons, then wear the green pearl in the game. Talk with /sl, and /stink opens the panel.
@@ -26,10 +34,17 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • 3DS setup picks another free port when Windows keeps the usual one, so "no first area for zone 235" no longer stops it. It also repairs a copy that was cut short, on your PC and on the SD card.
 • 3DS setup checks that the first area is whole before it goes on the SD card, and keeps your last working app if a new copy goes wrong.
 • 3DS setup puts the first area back as it was when Windows blocks the copy halfway, so the next try works.
+• New launcher theme: ÆTHERIS | Hymns Before the Sky, a sanctuary between Sky and Sea with the hymn Breath | O-ma as its song. Pick it under OPTIONS > Theme. Art and music by J-NULL and NØX.
+• Did the game start very slowly and then close? The launcher now says so when your antivirus is the likely cause, and which folders to exclude. Thanks Dexee.
+• The launcher no longer carries an old, unused music player that some antivirus programs may flag. Thanks Meli.
 
 ### Add-ons
+• Port waits for valid map coordinates before checking the floor. The squad menu also waits after recent chat when Call or Call all falls back to a typed command.
+• Tetra Master reads the original shop and card replies even when another add-on changes the chat text. You can refresh an incomplete list or resume a match that is blocking a sale. The same card slot cannot be sold twice while waiting for a reply.
+• Squad Trade 1.7 lists gear and scrolls in your Trove. The Spells view checks which scrolls a mate can use. A change of character or world stops a pending transfer. Check your inventory and Trove before retrying. Gear consumed by the squad loses its augments. Thanks UnNamedKiller.
 • Autobox plays Puppetmaster: Deploy and the maneuvers in your sheet are used now, on new and saved sheets. Maneuvers wait while you are Overloaded. Thanks UnNamedKiller.
 • Squad Trade's Gear view opens again instead of closing with an error. Thanks UnNamedKiller.
+• New add-on: Bazaar Board (/bb). See every open bazaar in your world, with prices, search and a map that shows where each seller stands. Switch it on under OPTIONS > Addons. It works in the world on your own PC. Made by UnNamedKiller.
 
 ### Era+
 • Era and Era+ characters lose experience from level 4 when they die, as in 2007. Before, a death cost nothing below level 31. A death can take you down a level, so mind your experience. Thanks Dexee.
@@ -49,6 +64,7 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • Pick the browser the player opens in: More settings > Window and look.
 • New controls under the song: Previous, Play or Pause, Next, Mute and volume. The player also has its own taskbar icon, designed by JØ and NØX.
 • New mini player beside the in-game icon, off until you choose it: More settings > In-game icon > Mini player on the icon.
+• New album: ÆTHERIS — Hymns Before the Sky by DISSØNANCE. Its first hymn, Breath | O-ma, is sung by NØX in a language they made up for it. Find it in Playlist Mode, on Radio and in the XIFO app. Thanks JØ and NØX.
 
 ### Crystal Boy
 • New game: Pom Pop! Moogle Mail. Help a moogle courier pop his way through sixty deliveries across twelve zones. It is the Courier Recollection, Bluffnix's reward for the Gobbiebag Part VI in Lower Jeuno.
@@ -68,6 +84,11 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • A late answer to an old question can no longer dismiss the wrong squad mate or send the wrong message. Next and Prev always show your squad and rule sets as they are now.
 
 ### Squads
+• Mates check their Idle gear before ending a rest, so a lower MP or HP limit in Resting gear no longer makes them stand up too early.
+• A food order checks Inventory again even if the number of empty slots stayed the same. Free meals no longer count or take food kept in storage.
+• With alliance orders, “all cure me” and “all cure Name” keep the selected target. “Cure all” still asks for group healing.
+• By job now keeps Geomancers and Scholars from swinging in melee range. Stock Geomancer places Geo-Precision on a melee ally and Geo-Frailty on the enemy. Check the target on saved custom rules. Thanks Wildthing.
+• All gear now includes 201 missing rewards from Sagheera, including artifact +1 and relic +1 pieces. Job, level and expansion requirements still apply. Thanks Wildthing.
 • Gear you trade to a squad mate shows up in the Gear view right away, and Reload always asks for the newest list.
 • The Gear view no longer keeps asking the server when your squad owns no gear yet.
 • Profile has a Close button of its own, and /sq sheet close shuts it too. Unsaved gear changes are asked about first.

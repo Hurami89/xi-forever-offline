@@ -1954,7 +1954,7 @@ class RatesTab(tk.Frame):
         if not self.head_start_done:
             tk.Checkbutton(inner, text="Bot head start (one time): the starting bots get a few months of history - levels 1-75 "
                            "(most 10-30), subjobs, crafts, gil, gear - as if the server had been running a while. "
-                           "Used at your next PLAY, then this switch goes away.",
+                           "Applies as bots log in. Bot growth must be Realistic or Fast. Off keeps it for later.",
                            variable=self.bots_head_start, bg=BG, fg=FG, selectcolor=PANEL, activebackground=BG, activeforeground=FG,
                            wraplength=520, justify="left").grid(row=R[17], column=0, columnspan=2, sticky="w", padx=6, pady=2)
         self.full_bags = tk.BooleanVar(value=rates.get("full_bags", True))
@@ -6215,6 +6215,8 @@ class App(tk.Tk):
             import launcher_hardcore as hcm
             conn = hcg._connect(self)
             try:
+                if getattr(self, "pending_visit", None) is None:
+                    self.check_bot_head_start(conn)
                 for name, was in hcm.strip_edited(conn, HERE):
                     self.say(f"Hardcore: {name} was changed with the character editor, so it is a regular character "
                              f"now (no longer {was}).")
@@ -6320,14 +6322,13 @@ class App(tk.Tk):
         except Exception as e:
             self.say(f"Trove: the add-on's load line could not be checked ({e}).")
         if self.rates.get("bots_head_start") and not self.rates.get("bots_head_start_done"):
-            # the one-time bot head start went into bots_config.lua: the server keeps it from here, the switch goes away
-            self.rates["bots_head_start"], self.rates["bots_head_start_done"] = False, True
-            self.rates_tab.head_start_done = True
-            try:
-                self.save_play_choices(bots_head_start=False, bots_head_start_done=True)
-            except OSError:
-                pass
-            self.say("Bot head start: on. The starting bots get a few months of history as they log in.")
+            if (not self.rates.get("bots", True) or not self.rates.get("bots_roster", 100)
+                    or not self.rates.get("bots_online", 50)):
+                self.say("Bot head start is waiting. Enable bot players and set Roster size and Online at a time above zero.")
+            elif self.rates.get("bots_growth") == "off":
+                self.say("Bot head start waits while Bot growth is Off. Choose Realistic or Fast and restart the world.")
+            else:
+                self.say("Bot head start requested. The starting bots get their history as they log in.")
         try:
             core.write_kit_paths(cfg["server_dir"], HERE, cfg.get("ashita_dir"))
         except Exception as e:
@@ -7097,9 +7098,12 @@ class App(tk.Tk):
             path, text = core.loader_log_since(launched_at if launched_at is not None else began - 90, appdata)
             if getattr(self, "pol_trouble", ""):
                 self.say_pol_trouble()
-            ran = bool(core.ashita_session_log(self.ashita, launched_at))
-            for line in core.why_game_closed(seconds, text, windows=linux is None, ashita_ran=ran):
+            session = core.ashita_session_log(self.ashita, launched_at)
+            for line in core.why_game_closed(seconds, text, windows=linux is None, ashita_ran=bool(session)):
                 self.say(line)
+            slow = core.slow_start_hint(session)
+            if slow:
+                self.say(slow)
             if path:
                 shutil.copyfile(path, os.path.join(LOGS, "xiloader-last.log"))
             # A Steam base install can hand off to an outdated client and quit within seconds.
@@ -7480,6 +7484,42 @@ class App(tk.Tk):
         if not getattr(self, "rules_read_failed", False) and not getattr(self, "rules_save_failed", False):
             core.save_rates(HERE, changes, merge=True)
 
+    def check_bot_head_start(self, conn):
+        """Only a bot login can arm the world. Writing bots_config.lua alone proves nothing."""
+        done = self.rates.get("bots_head_start_done", False)
+        if not done and not self.rates.get("bots_head_start"):
+            return
+        if getattr(self, "rules_read_failed", False) or getattr(self, "rules_save_failed", False):
+            return
+        try:
+            cur = conn.cursor()
+            try:
+                cur.execute("SELECT name, value FROM server_variables WHERE name IN "
+                            "('[Bots]HeadStartArmed', '[Bots]HeadStartAll', '[Bots]HeadStart')")
+                markers = dict(cur.fetchall())
+                armed = markers.get("[Bots]HeadStartArmed") == 1
+                if done:
+                    # Older launchers hid the switch before the map even started. Only offer
+                    # it again if neither the world nor a single bot has a head start record.
+                    if markers or self.rates.get("bots_head_start") or self.rates_tab.bots_head_start.get():
+                        return
+                    cur.execute("SELECT 1 FROM char_vars WHERE varname = '[Bot]HeadStart' LIMIT 1")
+                    if cur.fetchone() is not None:
+                        return
+                elif not armed:
+                    return
+            finally:
+                cur.close()
+            self.save_play_choices(bots_head_start=False, bots_head_start_done=armed)
+            self.rates.update(bots_head_start=False, bots_head_start_done=armed)
+            self.rates_tab.head_start_done = armed
+            if armed:
+                self.say("The world saved your bot head start. It applies as bots log in with Realistic or Fast growth.")
+            else:
+                self.say("This world has no bot head start record. Reopen the launcher to choose One-time head start again.")
+        except Exception as problem:
+            self.say(f"Bot head start status could not be checked or saved ({problem}). Keeping your selection.")
+
     def run_stack_mode(self):
         # Rates tab, "Modern item stacks": stack_mode.py sets the stack size of the items on Phoenix's era list in the
         # server's item table before the servers start (an update puts the era values back, so this runs on every PLAY).
@@ -7747,6 +7787,8 @@ class App(tk.Tk):
                 import launcher_passport as pp_sb
                 conn_sb = pp_sb.connect(self.cfg)
                 try:
+                    if "xi_map" in self.procs and self.rates.get("bots_head_start"):
+                        self.check_bot_head_start(conn_sb)
                     greet = os.path.join(HERE, "squad-data", "squad_greetings_user.json")
                     if sb.auto_backup(conn_sb, HERE, greet if os.path.exists(greet) else None):
                         self.say("Squads backed up (backups\\squads\\auto).")
@@ -8401,6 +8443,15 @@ def main():
     except Exception:
         pass
     try:
+        if IS_WINDOWS and os.path.isfile(os.path.join(HERE, "config.json")):
+            import launcher_setup
+            try:
+                if not launcher_setup.confirm_kit_move(HERE, messagebox.askyesno):
+                    return
+            except (OSError, ValueError, RuntimeError) as problem:
+                messagebox.showerror("Check your installation", f"{problem}\n\nThe launcher stopped before starting the database. "
+                                     "Keep the original files and backups. Do not reset your world.")
+                return
         if not os.path.exists(os.path.join(HERE, "config.json")):     # first run on a new PC: set everything up first
             wizard = SetupWizard()
             wizard.mainloop()

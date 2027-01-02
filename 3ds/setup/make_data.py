@@ -17,12 +17,14 @@ It prints one JSON object a line, as those tools do for a launcher: step, note, 
 Nothing it makes may be shared: it is the player's own game. It needs Windows and Python 3.12 or newer.
 """
 import argparse
+from concurrent.futures import CancelledError
 from contextlib import ExitStack
 import importlib
 import hashlib
 import json
 import os
 from pathlib import Path
+from queue import SimpleQueue
 import re
 import shutil
 import socket
@@ -196,6 +198,17 @@ def areas(tool, a):
     if os.environ.get("FFXI_ADDONS") == "0":
         note("Enabling the built-in control add-on for the 3DS area maker only.")
         env = dict(os.environ, FFXI_ADDONS="1")
+    # 6513247's staticserver3ds.py calls openssl by name for its first
+    # certificate. Without one it skips the auth port used by the dumper.
+    # Git for Windows normally exposes only its cmd directory on PATH.
+    if sys.platform == "win32" and not shutil.which("openssl"):
+        for var in ("ProgramW6432", "ProgramFiles"):
+            root = Path(os.environ.get(var, ""))
+            folder = root / "Git/mingw64/bin"
+            if root.is_absolute() and (folder / "openssl.exe").is_file():
+                path = os.environ.get("PATH", "")
+                env = dict(env or os.environ, PATH=(path + os.pathsep if path else "") + str(folder))
+                break
     port, count = control_ports(windows)
     if port != 54310 or count != windows:
         note(f"Using local control port {port} for the area maker ({count} window(s)).")
@@ -208,7 +221,28 @@ def convert(tool, a):
     note("The first time takes about an hour, most of it the monsters and people.")
     tool.chronicle = lambda _fresh: ""          # its quest guides are not used, so they are not downloaded either
     what = SimpleNamespace(jobs=a.jobs, redo_data=False, guides=False, macros=False, wayfinder=False, set="")
-    tool.convert_data(os.path.normpath(a.game), a.label, what)
+    # 7ab333d cancels queued converters on failure, then calls result() on
+    # those futures. Preserve the worker's error and setup.log details if
+    # CancelledError masks it. Only this conversion process uses tool.run.
+    run = tool.run
+    failures = SimpleQueue()
+
+    def run_converter(*args, **kwargs):
+        try:
+            return run(*args, **kwargs)
+        except tool.Failure as exc:
+            failures.put(exc)
+            raise
+
+    tool.run = run_converter
+    try:
+        tool.convert_data(os.path.normpath(a.game), a.label, what)
+    except CancelledError:
+        if failures.empty():
+            raise
+        raise failures.get_nowait() from None
+    finally:
+        tool.run = run
     emit(t="data", path=str(tool.DATA))
 
 
@@ -300,7 +334,7 @@ def log_stamp(path):
     return None
 
 
-def startup_hint(path, before, port):
+def startup_hint(path, before, port, previous_server=None):
     """The last hidden client overwrites client.log. Never echo private log text."""
     current = log_stamp(path)
     if current is None or current == before:
@@ -314,6 +348,16 @@ def startup_hint(path, before, port):
     if not tail.strip():
         return "The client log is empty. Check the Windows Application log for host64-dump.exe."
     if b"sign-in failed:" in tail:
+        server = path.with_name("server.log")
+        stamp = log_stamp(server)
+        if stamp and stamp != previous_server:
+            try:
+                with server.open("rb") as handle:
+                    if b"the auth port is off" in handle.read(65536):
+                        return ("The area maker's local sign-in failed because its server could not make a certificate. "
+                                "Check that OpenSSL runs on this PC, then retry setup.")
+            except OSError:
+                pass
         return "The area maker's local sign-in failed. Check server.log beside client.log."
     if f"control: cannot listen on 127.0.0.1:{port}:".encode() in tail:
         return "The client could not listen on its local control port."
@@ -336,6 +380,7 @@ def part(name, source, **more):
         folder = Path(source) / "build/3ds"
         client_log = folder / "dumps/client.log"
         previous = log_stamp(client_log)
+        previous_server = log_stamp(client_log.with_name("server.log"))
     unavailable = taken = None
     failed_controls = 0
     child = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
@@ -370,7 +415,7 @@ def part(name, source, **more):
         if not unavailable:
             raise Failure(f"Local control port {taken[1]} was unavailable before starting zone {FIRST_AREA}. "
                           f"Worker exit code {code}. Check for another running 3DS setup. See {folder / 'setup.log'}.")
-        hint = startup_hint(client_log, previous, unavailable[1])
+        hint = startup_hint(client_log, previous, unavailable[1], previous_server)
         raise Failure(f"The 3DS area maker could not reach the game client on local control port {unavailable[1]} "
                       f"while testing zone {FIRST_AREA}. {failed_controls} failed control connection(s). "
                       f"Worker exit code {code}. Conversion did not start. {hint} "

@@ -255,7 +255,8 @@ class Prepare(Base):
         with self.assertRaises(RuntimeError):
             vc.prepare(self.kit, self.ashita, "nologin.ini", self.cfg)
 
-    def test_the_games_own_folders_are_named_or_ashita_starts(self):
+    @patch("launcher_game.viewer_dir", return_value=None)
+    def test_the_games_own_folders_are_named_or_ashita_starts(self, _registered):
         """(2026-12-18, CoronaCyrus's log: "InstallFolder has no viewer folder") VanaCore answers for Windows' PlayOnline
         keys itself, with [client] pol= and ffxi=: without them the loader finds no game."""
         self.assertEqual(vc.game_folders(self.cfg), (os.path.normpath(self.pol), os.path.normpath(self.ffxi)))
@@ -266,6 +267,21 @@ class Prepare(Base):
         shutil.rmtree(self.pol)
         with self.assertRaises(RuntimeError):
             vc.prepare(self.kit, self.ashita, "xiforever.ini", {"ffxi_client_dir": self.ffxi})
+
+    def test_viewer_order_after_a_move(self):
+        other = os.path.join(self.root, "retail", "PlayOnlineViewer")
+        write(os.path.join(other, "pol.exe"))
+        moved = {"ffxi_client_dir": self.ffxi, "pol_dir": os.path.join(self.root, "old")}
+        with patch("launcher_game.viewer_dir", return_value=other) as registered:
+            self.assertEqual(vc.game_folders(dict(moved, pol_dir=other))[0], other)
+            self.assertEqual(vc.game_folders(moved)[0], self.pol)
+            self.assertEqual(vc.game_folders({"ffxi_client_dir": self.ffxi})[0], self.pol)
+            registered.assert_not_called()
+            os.rename(os.path.join(self.pol, "pol.exe"), os.path.join(self.pol, "polboot.exe"))
+            self.assertEqual(vc.game_folders(moved)[0], self.pol)
+            os.remove(os.path.join(self.pol, "polboot.exe"))
+            self.assertEqual(vc.game_folders(moved)[0], other)
+            registered.assert_called_once_with(moved)
 
     def test_what_else_the_boot_command_carries_goes_to_the_loader(self):
         self.assertEqual(vc.extra_arguments("--server 127.0.0.1 --user player1 --pass secret1"), [])

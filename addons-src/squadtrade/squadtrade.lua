@@ -7,10 +7,12 @@ XI: Forever Offline: give gear from any of your bags to your squad, and put it o
 
 What it does
   - Lists every piece of gear your character has, in any bag: inventory, Mog Safe (1 and 2), storage, locker,
-    satchel, sack, case and the wardrobes, with its icon, level, slot and where it is. Worn pieces are marked.
+    satchel, sack, case and the wardrobes, and in the Trove, with its icon, level, slot and where it is. Worn pieces are marked.
   - Give: the same as typing !squad give <item id>. The squad keeps a given piece for good and EVERY mate can wear
-    it (the server's rule: gear goes to the squad's collection, not to one mate). Nothing is moved first: the server
-    takes it from wherever it is.
+    it (the server's rule: gear goes to the squad's collection, not to one mate). Nothing in your bags is moved first:
+    the server takes it from wherever it is. A piece in the Trove is taken into your inventory first (!trove take),
+    because !squad give only finds what your character carries. If the squad does not use that piece up (you keep it, or
+    the give fails), it is stored in the Trove again.
   - Give + equip: gives it, then !squad equip <mate> <item id>, so the mate you picked at the top wears it.
   - Tick several pieces and give them in one go: they go one at a time, 2.2 s apart (the game drops chat lines sent
     closer than that), or at once when the server takes the addon channel packet (chan|1, as servermenu uses).
@@ -20,6 +22,7 @@ What it does
 How it talks to the server
   - Only the commands you could type yourself: !squad give, !squad equip, !squad panel (the mate list), and
     !squad reapply <slot> for "Apply now" when the server offers it (cap reapply1).
+  - !trove (XITrove's own chat protocol, trove.lua and trove_protocol.lua) to list the Trove, take a piece out and put it back.
   - It reads the squadpanel: lines servermenu also reads, and never hides them while servermenu is loaded before it.
 
 Settings and the given list: config/addons/squadtrade/<character>.cfg
@@ -27,7 +30,7 @@ Settings and the given list: config/addons/squadtrade/<character>.cfg
 
 addon.name    = 'squadtrade';
 addon.author  = 'XI: Forever Offline';
-addon.version = '1.43';   -- (1.43) fixed "attempt to call local 'shown'" closing the Gear view; (1.42) Escape closes the window; (1.41) reads servermenu's short answers too (panel_feed.lua); (1.4) Spells: a mate that is out is read from its own sheet (the spells it really knows), as servermenu's Profile; (1.3.3) learned list read whenever it comes, any line prefix, optional id line, /sqtrade spells; (1.3.2) learned list: wrapped lines, shortened names, asked on every open, learns seen anywhere; (1.3.1) !squad spells read through timestamps, asked once, not every 8 s; (1.3) a Spells view: missing spells a mate can have at their level, and Give scroll; (1.2) pieces the squad already has cannot be ticked or given again (Equip still puts them on); (1.1) every bag, worn pieces too, nothing moved first; (1.0.1) BeginChild takes child flags
+addon.version = '1.7';    -- (1.7) a Trove piece the squad did not use up goes back to the Trove; (1.6) the Spells view follows the server's spell list (server_spells.lua): its jobs and levels, no spells it lacks or cannot teach by scroll; (1.5) Trove: its gear and scrolls are listed (a Trove choice in the bag drop-down); giving one takes it out first; (1.43) fixed "attempt to call local 'shown'" closing the Gear view; (1.42) Escape closes the window; (1.41) reads servermenu's short answers too (panel_feed.lua); (1.4) Spells: a mate that is out is read from its own sheet (the spells it really knows), as servermenu's Profile; (1.3.3) learned list read whenever it comes, any line prefix, optional id line, /sqtrade spells; (1.3.2) learned list: wrapped lines, shortened names, asked on every open, learns seen anywhere; (1.3.1) !squad spells read through timestamps, asked once, not every 8 s; (1.3) a Spells view: missing spells a mate can have at their level, and Give scroll; (1.2) pieces the squad already has cannot be ticked or given again (Equip still puts them on); (1.1) every bag, worn pieces too, nothing moved first; (1.0.1) BeginChild takes child flags
 addon.desc    = 'Give gear from any of your bags to your squad mates, from one window.';
 addon.link    = '';
 
@@ -85,6 +88,9 @@ local CONTAINERS = {
 };
 local CONTAINER_NAME = {};
 for _, c in ipairs(CONTAINERS) do CONTAINER_NAME[c.id] = c.name; end
+-- (1.5) the Trove is no container of the game's: a number of our own, listed after the bags
+local TROVE = { id = 99, name = 'Trove', short = 'Trove' };
+CONTAINER_NAME[TROVE.id] = TROVE.name;
 
 -- equip slot n = bit n of an item's slot mask (the game's numbering, the same as squad.lua's equipSlots)
 local SLOT_NAME = { [0] = 'Main', 'Sub', 'Ranged', 'Ammo', 'Head', 'Body', 'Hands', 'Legs', 'Feet', 'Neck', 'Waist', 'Ear', 'Ear', 'Ring', 'Ring', 'Back' };
@@ -145,6 +151,7 @@ local S = {
     learned = {}, learnedAt = nil, scrollMode = nil, pendingLearn = nil, spellsAskUntil = 0, wantSpells = false,
     scrolls = {},                  -- [spell norm] = the scroll item (first one found)
     showLearned = { false }, spellSearch = { '' },
+    expansions = 'cop toau',         -- (1.6) /sqtrade expansions
     -- (1.4) what each mate that is out really knows: its !squad sheet spell| lines (the engine's own list, as servermenu's Profile shows)
     known = {}, sheetIn = nil, sheetWant = {}, sheetHideUntil = 0,
 };
@@ -203,7 +210,7 @@ local function cfgFile(name)
 end
 
 local function loadCfg(name)
-    S.given = {};
+    S.given, S.expansions = {}, 'cop toau';
     local _, path = cfgFile(name);
     local f = path and io.open(path, 'r');
     if not f then return; end
@@ -211,6 +218,7 @@ local function loadCfg(name)
         local k, v = line:match('^%s*([%w_]+)%s*=%s*(.-)%s*$');
         if k == 'given' then
             for id, how in v:gmatch('(%d+):(%a+)') do S.given[tonumber(id)] = how; end
+        elseif k == 'expansions' then S.expansions = v;
         elseif k == 'quiet' then S.quiet[1] = v ~= 'false';
         elseif k == 'hide_given' then S.hideGiven[1] = v == 'true';
         end
@@ -228,6 +236,7 @@ local function saveCfg()
     for id, how in pairs(S.given) do ids[#ids + 1] = string.format('%d:%s', id, how); end
     table.sort(ids);
     f:write('quiet=' .. tostring(S.quiet[1]) .. '\n');
+    f:write('expansions=' .. S.expansions .. '\n');
     f:write('hide_given=' .. tostring(S.hideGiven[1]) .. '\n');
     f:write('given=' .. table.concat(ids, ',') .. '\n');
     f:close();
@@ -317,6 +326,14 @@ local function norm(name)
 end
 
 local spellList, spellByNorm, spellById = nil, {}, {};
+
+-- (1.6) the server's own spell list (server_spells.lua, made by dev/make_squadtrade_spells.py): which jobs learn a spell
+-- and when, the expansion it belongs to, and whether a scroll teaches it. The game's list holds many the server does not.
+local SERVER_SPELLS;
+do
+    local ok, data = pcall(require, 'server_spells');
+    if ok and type(data) == 'table' then SERVER_SPELLS = data; end
+end
 local function loadSpells()
     if spellList then return spellList; end
     local okR, rm = pcall(function() return AshitaCore:GetResourceManager(); end);
@@ -339,6 +356,7 @@ local function loadSpells()
             if skill == 43 then kind = 6; elseif skill == 39 then kind = 3; end   -- (blue magic, summoning: by skill too)
             if SPELL_TYPE[kind] == nil then return; end
             local levels, any = {}, false;
+            local server = SERVER_SPELLS and SERVER_SPELLS[id] or nil;
             for job = 1, #JOBS do
                 local v = tonumber(sp.LevelRequired[job + off]);
                 -- Ashita reads modern client data. Our pre-RoV server removes
@@ -347,7 +365,14 @@ local function loadSpells()
                 if v and v >= 1 and v <= 99 then levels[job] = v; any = true; end
             end
             if any then
-                list[#list + 1] = { id = id, name = tostring(name), norm = norm(name), kind = kind, levels = levels };
+                local spell = { id = id, name = tostring(name), norm = norm(name), kind = kind, levels = levels };
+                if SERVER_SPELLS then
+                    -- the server's levels, not the game's; a spell it does not have keeps its name (for matching) only
+                    spell.levels = server and server.lv or {};
+                    spell.content = server and server.content or nil;
+                    spell.unteachable = server == nil or server.own == true or (kind ~= 6 and not server.scroll);
+                end
+                list[#list + 1] = spell;
             end
         end);
     end
@@ -431,10 +456,34 @@ local function stateTag(flags)
     return nil;
 end
 
+-- (1.5) the Trove's gear and scrolls, as rows beside the bags' (a scroll in a bag goes first)
+local function addTrove(list, scrolls)
+    for _, row in ipairs(S.trove.rows) do
+        if not row.unknown and not row.corrupt and row.qty > 0 then
+            local r = itemRes(row.itemId);
+            if r and r.slots > 0 then
+                list[#list + 1] = {
+                    key = 'trove:' .. row.id, id = row.itemId, container = TROVE.id, row = row, count = row.qty,
+                    tag = (row.extra and 'augmented') or (row.signed and 'signed') or nil, where = TROVE.short, info = r,
+                };
+            elseif r and row.itemId >= 4600 and row.itemId <= 7000 then
+                local sp = spellByNorm[norm(r.name)];
+                if sp and scrolls[sp.norm] == nil then
+                    scrolls[sp.norm] = { key = 'scroll:' .. row.itemId, id = row.itemId, container = TROVE.id, row = row,
+                        where = TROVE.short, name = r.name, spell = sp };
+                end
+            end
+        end
+    end
+end
+
 local function scan()
     local inv = inventory();
-    local list, present, scrolls = {}, {}, {};
-    if inv == nil then S.items, S.present = list, present; return; end
+    local list, present, scrolls, held = {}, {}, {}, {};
+    if inv == nil then
+        S.items, S.present, S.scrolls, S.held = list, present, {}, nil;
+        return;
+    end
     loadSpells();
     for _, c in ipairs(CONTAINERS) do
         local max = containerMax(inv, c.id);
@@ -443,6 +492,7 @@ local function scan()
             for i = 1, math.min(max, 80) do
                 local it = containerItem(inv, c.id, i);
                 local r = it and itemRes(it.id) or nil;
+                if it then held[it.id] = true; end
                 if r and r.slots > 0 then
                     list[#list + 1] = {
                         key = c.id .. ':' .. i, id = it.id, container = c.id, index = i, count = it.count,
@@ -458,6 +508,11 @@ local function scan()
             end
         end
     end
+    if S.trove then
+        present[#present + 1] = TROVE;
+        addTrove(list, scrolls);
+    end
+    S.held = held;
     S.present = present;
     S.scrolls = scrolls;
     if S.where ~= nil and CONTAINER_NAME[S.where] then
@@ -532,6 +587,17 @@ end
 local function askPanel()
     S.panelHideUntil = now() + PANEL_WAIT;
     S.wantPanel = true;
+end
+
+-- (1.5) the Trove, when trove.lua and trove_protocol.lua are next to this file
+do
+    local ok, mod = pcall(require, 'trove');
+    local ok2, P = pcall(require, 'trove_protocol');
+    if ok and ok2 and type(mod) == 'table' and type(P) == 'table' then S.trove = mod.new(P, os.time()); end
+end
+
+local function askTrove()
+    if S.trove then S.trove.refresh(); end
 end
 
 -- ---------------------------------------------------------------- the log
@@ -663,7 +729,7 @@ local function queueItem(item, mateSlot)
     if S.given[item.id] and mateSlot == nil then return false; end
     S.queued[item.key] = true;
     S.queue[#S.queue + 1] = { key = item.key, id = item.id, name = item.info.name, container = item.container, index = item.index,
-        count = item.count, mate = mateSlot, state = 'start' };
+        count = item.count, row = item.row, mate = mateSlot, state = 'start' };
     return true;
 end
 
@@ -671,12 +737,18 @@ local function queueScroll(scroll)
     if S.queued[scroll.key] then return false; end
     S.queued[scroll.key] = true;
     S.queue[#S.queue + 1] = { key = scroll.key, id = scroll.id, name = scroll.spell.name, kind = 'scroll', spellNorm = scroll.spell.norm,
-        container = scroll.container, state = 'start' };
+        container = scroll.container, row = scroll.row, state = 'start' };
     return true;
 end
 
 local function finish(task, kind, text)
     if text then log(kind, text); end
+    -- (1.7) taken out of the Trove and not used up by the squad: store it again before the next task
+    if task.took and task.reply ~= 'took' then
+        task.took, task.state, task.wait = false, 'return', nil;
+        S.scannedAt = -1000;
+        return;
+    end
     S.queued[task.key] = nil;
     S.checked[task.key] = nil;
     S.cur = nil;
@@ -701,7 +773,28 @@ local function step(t)
     end
     if task.wait and t < task.wait then return; end
 
-    if task.state == 'start' then
+    if task.state == 'return' then
+        -- the slot the server named, else the one that holds it now (it was withdrawn only because none was carried)
+        local inv = inventory();
+        local slot = task.slot;
+        if slot == nil and inv then
+            for i = 1, math.min(containerMax(inv, 0), 80) do
+                local it = containerItem(inv, 0, i);
+                if it and it.id == task.id then slot = i; break; end
+            end
+        end
+        if slot == nil then finish(task, 'warn', task.name .. ': not in your inventory, so nothing to put back in the Trove.'); return; end
+        local asked = S.trove.put(slot, task.row, function(ok, why)
+            task.returned, task.returnWhy = ok, why;
+        end);
+        if asked then task.state = 'returnWait'; end
+    elseif task.state == 'returnWait' then
+        if task.returned == true then
+            finish(task, 'good', task.name .. ' put back in the Trove.');
+        elseif task.returned == false then
+            finish(task, 'bad', task.name .. ': return to the Trove unconfirmed. ' .. tostring(task.returnWhy));
+        end
+    elseif task.state == 'start' then
         if task.kind == 'scroll' and S.learned[task.spellNorm] then
             finish(task, 'warn', 'Your squad already knows ' .. task.name .. '.');
             return;
@@ -712,7 +805,28 @@ local function step(t)
             if task.mate then task.state = 'equip'; else finish(task, 'warn', task.replyText); end
             return;
         end
-        task.state = 'give';
+        -- (1.5) out of the Trove first, unless a bag already holds one (the server would give that one anyway)
+        if task.row then
+            scan();
+            if not S.held then
+                finish(task, 'warn', 'Inventory is unavailable. No withdrawal was requested.');
+                return;
+            end
+        end
+        if task.row and not S.held[task.id] then task.state = 'withdraw'; else task.state = 'give'; end
+    elseif task.state == 'withdraw' then
+        local asked = S.trove.take(task.row, 1, function(ok, why, slot)
+            task.withdrawn, task.withdrawWhy, task.slot = ok, why, slot;
+        end);
+        if asked then task.state = 'withdrawWait'; end
+    elseif task.state == 'withdrawWait' then
+        if task.withdrawn == true then
+            S.trove.used(task.row.id, 1);
+            task.took, task.state, S.scannedAt = true, 'give', -1000;
+        elseif task.withdrawn == false then
+            finish(task, 'bad', task.name .. ': ' .. tostring(task.withdrawWhy));
+            if S.trove then S.trove.refresh(); end
+        end
     elseif task.state == 'give' then
         if canSend(t) then
             send('!squad give ' .. task.id);
@@ -991,9 +1105,14 @@ local function drawRow(item, mate, fs)
     if item.info.desc ~= '' then lines[#lines + 1] = item.info.desc; end
     if mate then lines[#lines + 1] = why and ('\n' .. why) or ('\n' .. mate.name .. ' can wear it now.'); end
     lines[#lines + 1] = '\nIn your ' .. CONTAINER_NAME[item.container] .. (item.tag and (' (' .. item.tag .. ')') or '') .. '.';
+    if item.container == TROVE.id then lines[#lines + 1] = 'Give and Equip take it into your inventory first, if you carry none; if the squad does not use it up, it goes back.'; end
     tip(table.concat(lines, '\n'));
 
-    if item.tag then imgui.SameLine(); ctxt(COLORS.warn, item.tag); end
+    if item.tag then
+        imgui.SameLine();
+        ctxt(COLORS.warn, item.tag);
+        if item.row and item.row.extra then tip('Giving this piece consumes its augment.'); end
+    end
     if item.info.rare then imgui.SameLine(); ctxt(COLORS.rare, 'Rare'); end
     if item.info.ex then imgui.SameLine(); ctxt(COLORS.rare, 'Ex'); end
     local g = S.given[item.id];
@@ -1053,8 +1172,18 @@ end
 -- what the chosen mate (or any mate) can have at their level and the squad has not learned
 local function spellRows(mates)
     local rows = {};
+    -- (1.6) expansions: the ones switched on for this window; an optional job's mate shows that its switch is on
+    local open = { none = true, rotz = true };
+    for word in S.expansions:gmatch('[%a_]+') do open[word] = true; end
+    for _, m in ipairs(S.mates) do
+        for _, job in ipairs({ m.main, m.sub }) do
+            if job == 'SCH' or job == 'DNC' then open.sch_dnc = true; end
+            if job == 'GEO' or job == 'RUN' then open.geo_run = true; end
+        end
+    end
     for _, sp in ipairs(loadSpells()) do
-        if sp.kind ~= 3 then   -- (summoning: avatars come from your pacts, not scrolls)
+        -- (summoning: avatars come from your pacts, not scrolls)
+        if sp.kind ~= 3 and not sp.unteachable and open[sp.content or 'none'] then
             local who, need, state, exact = {}, nil, 'known', true;
             for _, m in ipairs(mates) do
                 local fits = false;
@@ -1295,8 +1424,8 @@ local function drawWindow()
     end
     tip('Pick a mate to put the gear on after it is given. Given gear belongs to the whole squad: every mate can wear it.');
     imgui.SameLine();
-    if imgui.Button('Refresh', { 0, 0 }) then askPanel(); scan(); end
-    tip('Ask the server for your squad mates again (!squad panel), and look through your bags again.');
+    if imgui.Button('Refresh', { 0, 0 }) then askPanel(); askTrove(); scan(); end
+    tip('Ask the server for your squad mates again (!squad panel), and look through your bags and the Trove again.');
     if mate and S.caps.reapply1 and S.view == 'gear' then
         imgui.SameLine();
         if imgui.Button('Apply now', { 0, 0 }) then
@@ -1343,6 +1472,15 @@ local function drawWindow()
         imgui.Checkbox('Only what ' .. mate.name .. ' can wear', S.onlyWearable);
     end
 
+    -- (1.5) where the Trove stands, when it is part of what is shown
+    if S.trove and (S.where == nil or S.where == TROVE.id) then
+        if S.trove.status == 'reading' then
+            ctxt(COLORS.dim, string.format('Reading the Trove... %d stack(s) so far.', S.trove.count));
+        elseif S.trove.status == 'error' then
+            ctxt(COLORS.warn, 'Trove: ' .. tostring(S.trove.message));
+        end
+    end
+
     -- the list
     local footer = fs * (9.5 + math.min(#S.log, 4) * 1.35);
     -- (1.0.1) newer Ashita ImGui takes child flags (a number) here, not a border bool: the same lookup servermenu uses
@@ -1356,7 +1494,7 @@ local function drawWindow()
         if S.checked[item.key] and S.checked[item.key][1] and not S.given[item.id] then picked = picked + 1; end
     end
     if count == 0 then
-        ctxt(COLORS.dim, #S.items == 0 and 'No gear in any of your bags.' or 'Nothing matches the filters.');
+        ctxt(COLORS.dim, #S.items == 0 and 'No gear in any of your bags or the Trove.' or 'Nothing matches the filters.');
     end
     imgui.EndChild();
 
@@ -1427,7 +1565,9 @@ local function checkCharacter()
         S.known, S.sheetIn, S.sheetWant = {}, nil, {};
         S.learnedIds, S.learnedIdSet, S.spellDebug, S.unmatched, S.spellsShort, S.learnedNames = nil, nil, nil, nil, nil, nil;
         if name then loadCfg(name); end
-        if name and S.open[1] then askPanel(); end
+        if S.trove then S.trove.reset(); end
+        S.held, S.items, S.scrolls, S.present, S.scannedAt = {}, {}, {}, {}, -1000;
+        if name and S.open[1] then askPanel(); askTrove(); end
     end
     return name;
 end
@@ -1459,7 +1599,13 @@ ashita.events.register('d3d_present', 'squadtrade_present', function()
         end
         -- a mate list is wanted when the window opens and none has come in yet (servermenu's own refreshes count too)
         if S.open[1] and S.matesAt == nil and not S.wantPanel and t > S.panelHideUntil then askPanel(); end
-        if S.wantPanel and S.cur == nil and canSend(t) then
+        -- (1.5) the Trove: a withdrawal goes at once; reading it waits for everything else
+        if S.trove then S.trove.tick(t); end
+        local busy = S.cur ~= nil or #S.queue > 0 or S.wantPanel or S.wantSpells or S.sheetWant[1] ~= nil or S.applyNow ~= nil;
+        local troveLine = S.trove and canSend(t) and S.trove.next(t, S.open[1] and not busy) or nil;
+        if troveLine then
+            send(troveLine);
+        elseif S.wantPanel and S.cur == nil and canSend(t) then
             S.wantPanel = false;
             S.panelHideUntil = t + PANEL_WAIT;
             send('!squad panel');
@@ -1490,6 +1636,12 @@ end);
 ashita.events.register('text_in', 'squadtrade_text_in', function(e)
     local text = unstamp(strip(e.message_modified or e.message));
     local t = now();
+    -- (1.5) answers to our own !trove requests (tag sq...), also when XITrove has hidden them already
+    if S.trove and e.injected ~= true and S.trove.line(e.message or e.message_modified, t) then
+        if S.trove.status == 'ready' then S.scannedAt = -1000; end
+        e.blocked = true;
+        return;
+    end
     local sheetAt = text:find('squadsheet:', 1, true);
     if sheetAt then
         onSheet(text:sub(sheetAt + 11), t);
@@ -1520,7 +1672,7 @@ ashita.events.register('text_in', 'squadtrade_text_in', function(e)
     end
     if t < S.hideUntil then
         -- the echo of our own typed command, and the game's generic line after an add-on's /say
-        if text:find('!squad give %d') or text:find('!squad equip %d') or text:find('!squad panel') or text:find('!squad spells') or text:find('!squad sheet %d') or text:find('!squad reapply %d') then
+        if text:find('!squad give %d') or text:find('!squad equip %d') or text:find('!squad panel') or text:find('!squad spells') or text:find('!squad sheet %d') or text:find('!squad reapply %d') or text:find('!trove 2 sq') then
             e.blocked = true;
         elseif text:match('^%.%.%.%s*A command error occurred%.$') then
             e.blocked = true;
@@ -1572,6 +1724,22 @@ ashita.events.register('command', 'squadtrade_command', function(e)
         end
         say('shown as missing for ' .. (mate and mate.name or 'all mates') .. ': ' .. (#miss > 0 and table.concat(miss, ', ') or 'none'));
         return;
+    elseif sub == 'expansions' then
+        -- (1.6) which expansions' spells the Spells view lists (match the launcher's Rules > Expansions)
+        local known = { cop = true, toau = true, wotg = true, abyssea = true, soa = true, rov = true };
+        local words, bad = {}, {};
+        for i = 3, #args do
+            local w = args[i]:lower();
+            if known[w] then words[#words + 1] = w; elseif w ~= 'none' then bad[#bad + 1] = args[i]; end
+        end
+        if #bad > 0 then
+            say('not an expansion: ' .. table.concat(bad, ' ') .. '  (cop toau wotg abyssea soa rov, or none)');
+        elseif #args > 2 then
+            S.expansions = table.concat(words, ' ');
+            saveCfg();
+        end
+        say('Spells view lists the base game, Zilart' .. (S.expansions ~= '' and (' and: ' .. S.expansions) or ' only') .. '.');
+        return;
     elseif sub == 'refresh' then
         S.open[1] = true;
         askPanel();
@@ -1581,10 +1749,14 @@ ashita.events.register('command', 'squadtrade_command', function(e)
         S.open[1] = false;
     elseif sub == 'help' then
         say('/sqtrade  open or close the window  |  /sqtrade refresh  ask for your squad mates again');
+        say('/sqtrade expansions [cop toau wotg abyssea soa rov | none]  whose spells the Spells view lists');
     else
         S.open[1] = not S.open[1];
     end
-    if S.open[1] then S.renderError = false; S.scannedAt = -1000; end
+    if S.open[1] then
+        S.renderError, S.scannedAt = false, -1000;
+        if S.char then askTrove(); end
+    end
 end);
 
 ashita.events.register('unload', 'squadtrade_unload', function()

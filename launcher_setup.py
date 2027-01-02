@@ -1065,14 +1065,105 @@ def again_choices(kit, cfg):
             "world": world}
 
 
-def update_config(kit, values, drop=()):
+def moved_kit_paths(kit, cfg):
+    """Only a complete move of the launcher's portable Windows layout. Never start or create a database here."""
+    from pathlib import Path
+    previous = Path(cfg.get("mariadb_dir") or "")
+    if (not IS_WINDOWS or not previous.is_absolute() or previous.name.lower() != "mariadb" or
+            cfg.get("mariadb_service") or cfg.get("db_host", "127.0.0.1") not in ("127.0.0.1", "localhost")):
+        return {}
+    here = Path(kit).absolute()
+    old, mdb = previous.parent, here / "mariadb"
+    if here == old:
+        return {}
+    if previous.exists():
+        if (mdb.exists() and previous.samefile(mdb)) or (not mdb.exists() and not (old / "config.json").exists()):
+            return {}  # A working external installation, or two names for the same folder.
+        if not mdb.exists():
+            raise RuntimeError("This copy still points at another kit's database. Open the original kit instead.")
+        raise RuntimeError("There are two MariaDB folders. Keep both and check which copy holds your current world.")
+
+    def local(path):
+        return path.resolve().is_relative_to(here.resolve())
+
+    if (old == old.parent or ".." in old.parts or cfg.get("db_name") != DB_NAME or cfg.get("db_user") != DB_USER or
+            not cfg.get("db_pass") or not local(mdb) or not local(mdb / "xiforever-db.json")):
+        raise RuntimeError("The configured portable database cannot be identified in this folder.")
+    if (restore_guard(mdb) is not None or (here / "backups/world/start-over-unfinished.json").exists() or
+            any((here / "backups" / name).exists() for name in ("xitrove-restore.journal", "xitrove-restore.journal.part"))):
+        raise RuntimeError("Finish the interrupted world recovery in the original folder before moving this kit.")
+    try:
+        keys = portable_keys({"mariadb_dir": mdb})
+        port = int(cfg["db_port"])
+        if (not isinstance(keys, dict) or not keys.get("root") or keys.get("xi") != cfg["db_pass"] or
+                int(keys["port"]) != port or not 0 < port <= 65535):
+            raise ValueError
+    except (KeyError, OSError, ValueError, TypeError, OverflowError):
+        raise RuntimeError("The saved database settings do not match this copy of MariaDB.") from None
+    required = [mdb / "bin" / (name + ".exe") for name in ("mariadbd", "mariadb", "mariadb-dump", "mariadb-admin")]
+    required += [mdb / "data" / DB_NAME / name for name in ("chars.frm", "accounts.frm")]
+    if (not local(mdb / "data/mysql") or not (mdb / "data/mysql").is_dir() or
+            any(not local(p) or not p.is_file() or not p.stat().st_size for p in required)):
+        raise RuntimeError("MariaDB or its world data is incomplete. Check that the entire mariadb folder came across.")
+    try:
+        free_port(port, tries=1)  # start_mariadb would otherwise accept a server already on this port.
+    except RuntimeError:
+        raise RuntimeError("The database port is already in use. Close the other world before switching folders.") from None
+    changed = {"mariadb_dir": str(mdb)}
+    for key in ("server_dir", "ashita_dir", "ffxi_client_dir", "pol_dir"):
+        path = Path(cfg.get(key) or "")
+        if not path.is_relative_to(old):
+            continue
+        new = here / path.relative_to(old)
+        if ".." in path.parts or not local(new) or not new.is_dir():
+            raise RuntimeError(f"The moved folder for {key} is missing or points outside this kit.")
+        changed[key] = str(new)
+    server = changed.get("server_dir", cfg.get("server_dir"))
+    if not valid_server(server) or not (Path(server) / "settings/network.lua").is_file():
+        raise RuntimeError("The game server or its settings are missing from the new location.")
+    if "ashita_dir" in changed:
+        boot = Path(changed["ashita_dir"]) / "config/boot" / (cfg.get("ashita_boot") or BOOT_NAME)
+        if not local(boot) or not boot.is_file():
+            raise RuntimeError("The Ashita boot file is missing from this kit.")
+    if "ffxi_client_dir" in changed and not valid_ffxi(changed["ffxi_client_dir"]):
+        raise RuntimeError("The moved FINAL FANTASY XI folder is incomplete.")
+    if "pol_dir" in changed and not any((Path(changed["pol_dir"]) / name).is_file() for name in ("pol.exe", "polboot.exe")):
+        raise RuntimeError("The moved PlayOnlineViewer folder is incomplete.")
+    return changed
+
+
+def confirm_kit_move(kit, ask):
+    """Check paths before either the launcher or Setup Again tries to start the old database."""
+    from pathlib import Path
+    target = Path(kit) / "config.json"
+    original = target.read_bytes()
+    cfg = json.loads(original)
+    paths = moved_kit_paths(kit, cfg)
+    if not paths:
+        return True
+    if not ask("Moved XI: Forever Offline?", "This kit's database settings match the files in the new folder.\n\n"
+               f"Old folder: {os.path.dirname(cfg['mariadb_dir'])}\nNew folder: {kit}\n\n"
+               "Use the moved folders? Only the paths in config.json will change. The previous settings will be "
+               "saved as config.json.before-move. Choose No to close without changes.", default="no"):
+        return False
+    if target.read_bytes() != original or moved_kit_paths(kit, cfg) != paths:
+        raise RuntimeError("The installation changed while the question was open. Check the folders and try again.")
+    for name in ("config.json", "config.json.before-move", "config.json.tmp"):
+        path = target.parent / name
+        if path.resolve() != target.parent.resolve() / name or (path.exists() and path.stat().st_nlink > 1):
+            raise RuntimeError("The settings file or its backup is a link. Check your original installation.")
+    update_config(kit, paths, backup=".before-move")
+    return True
+
+
+def update_config(kit, values, drop=(), backup=".before-setup-again"):
     """config.json of an existing install with these values changed and everything else as it was. The file from
-    before is kept next to it as config.json.before-setup-again (the newest one only)."""
+    before is kept next to it as config.json.before-setup-again or config.json.before-move (the newest one only)."""
     target = os.path.join(kit, "config.json")
     with open(target, encoding="utf-8-sig") as handle:
         text = handle.read()
     cfg = json.loads(text)
-    with open(target + ".before-setup-again", "w", encoding="utf-8", newline="\n") as handle:
+    with open(target + backup, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
     cfg.update(values)
     for key in drop:
@@ -1096,6 +1187,7 @@ OWN_ADDONS = ("Gambits", "autobox", "followme", "servermenu", "squadpanel", "sti
               "squadexp",   # (2026-11-28, UnNamedKiller) the squad EXP box: copied, not started (off by default; the Addons page turns it on)
               "weather",    # (2026-11-28) Vana'diel weather with Biscuit the newsdog (/weather): copied, not started (off by default; the Addons page turns it on)
               "squadtrade", # (2026-11-29, UnNamedKiller) /sqtrade: give gear and spell scrolls to the squad from any bag: copied, not started (off by default)
+              "bazaarboard",  # (2027-01-01, UnNamedKiller) the Bazaar Board (/bb): copied, not started (off by default)
               "squadpass",  # (2026-12-03, Kiko) squad mates beside you stop holding you up: copied, and switched on once (ONCE_ADDONS, below)
               "worldmonitor",  # (2026-12-04, the user) kenny-wong's World monitor in game (/wm): copied, not started (off by default)
               "chocobo",    # Chocobo Raising with Biscuit (/chocobo), enabled from OPTIONS > Addons.

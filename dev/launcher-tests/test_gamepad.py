@@ -121,6 +121,36 @@ class PlayStationInput(unittest.TestCase):
         self.assertEqual(mapped, {i: g.XINPUT[key] for i, key in enumerate(g.BUTTON_KEYS)})
         self.assertEqual(g.playstation_layout_buttons(mapped, False), direct)
 
+    def test_crystal_steam_toggle_preserves_custom_button_assignments(self):
+        import ast
+        from pathlib import Path
+        from unittest.mock import Mock
+
+        # Exercise the visible OPTIONS switch, which has its own callback wiring.
+        src = Path(KIT) / "launcher_crystal_options.py"
+        options = next(n for n in ast.parse(src.read_text(encoding="utf-8-sig")).body
+                       if isinstance(n, ast.ClassDef) and n.name == "CrystalOptionsPage")
+        part = next(n for n in options.body if getattr(n, "name", "") == "part_controller")
+        ctx = {"enabled": lambda widget: True}
+        exec(compile(ast.Module([part], []), str(src), "exec"), ctx)
+        menu = Mock(L={"sheet_w": 600})
+        pad = menu.app.pad_tab
+        pad.managed.get.return_value = True
+        pad.boxes = {slot: Mock() for slot, _ in g.ACTIONS}
+        pad.action_vars = {slot: Mock() for slot, _ in g.ACTIONS}
+        for box in pad.boxes.values():
+            box.cget.return_value = ()
+        pad.chosen = {7: 2, 8: 9, 25: 13, 9: 12}
+        pad.steam_changed = lambda: self.ctx["steam_changed"](pad)
+        ctx["part_controller"](menu, 600)
+        switch, = [c.kwargs["command"] for c in menu.r_toggle.call_args_list if c.args[1] is pad.steam]
+        pad.steam.get.return_value = True
+        switch()
+        self.assertEqual(pad.chosen, {7: 0, 8: 14, 25: -1, 9: -1})
+        pad.steam.get.return_value = False
+        switch()
+        self.assertEqual(pad.chosen, {7: 2, 8: 9, 25: 13, 9: 12})
+
     def test_direct_ps_and_touchpad_are_unbound_and_restored_when_toggling_back(self):
         page = self.tab()
         original = dict(page.chosen)

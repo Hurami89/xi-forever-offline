@@ -4125,7 +4125,7 @@ M.STOCK_TEMPLATES = {
     GEO = { name = 'Stock Geomancer',
         -- (2026-12-27, the review) the Indi spell also between fights, so it is up at the pull; Lasting Emanation (25) and
         -- Life Cycle (50) keep the luopan standing
-        about = 'Full Circle (level 5) on a luopan left more than 15 yalms from the enemy; a luopan at the enemy when none is out: Geo-Frailty (level 74), Geo-Precision before that; around itself '
+        about = 'Full Circle (level 5) on a luopan left more than 15 yalms from the enemy; a luopan when none is out: Geo-Frailty at the enemy (level 74), Geo-Precision at a melee fighter before that (14); around itself '
             .. 'Indi-Fury when no Indi spell is on (34), Indi-Regen before that, between fights too; Lasting Emanation while a '
             .. 'luopan is out (25); Life Cycle when the luopan is below 40 % HP and the GEO has 70 % (50); burst with 30 % MP, '
             .. 'and the nuke the enemy is weakest to with 60 % MP (every 30 s). Change the two spells for the party you have.' .. STOCK_NOTE,
@@ -4134,7 +4134,9 @@ M.STOCK_TEMPLATES = {
             -- server without the condition: there the old luopan stands until it has run down, as before)
             { on = true, target = 'SELF', cond = 'PET_FAR_FROM_ENEMY', arg = '15', kind = 'ja', name = 'FULL_CIRCLE' },
             { on = true, target = 'TARGET', cond = 'NOT_HAS_PET', of1 = 'SELF', kind = 'spell', name = 'GEO_FRAILTY' },
-            { on = true, target = 'TARGET', cond = 'NOT_HAS_PET', of1 = 'SELF', kind = 'spell', name = 'GEO_PRECISION' },
+            -- (2027-01-02, Discord Hexblood) Geo-Precision helps the party, so its luopan is set at a party member: with the enemy
+            -- as its target the row never cast, and a Stock Geomancer had no luopan before Geo-Frailty (level 74)
+            { on = true, target = 'MELEE', cond = 'NOT_HAS_PET', of1 = 'SELF', kind = 'spell', name = 'GEO_PRECISION' },
             { on = true, target = 'SELF', ooc = true, cond = 'NOT_STATUS', arg = 'COLURE_ACTIVE', kind = 'spell', name = 'INDI_FURY' },
             { on = true, target = 'SELF', ooc = true, cond = 'NOT_STATUS', arg = 'COLURE_ACTIVE', kind = 'spell', name = 'INDI_REGEN' },
             -- (it leaves no effect on the Geomancer: its own recast, 5 min, and geomancer.lua's once-per-luopan mark hold it)

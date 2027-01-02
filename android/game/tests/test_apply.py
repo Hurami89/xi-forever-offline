@@ -305,6 +305,20 @@ class Overlay(unittest.TestCase):
         # a file that cannot go onto a phone stops the build
         for rel, data in (("Gambits/core.dll", b"MZ"), ("Gambits/tool.EXE", b"MZ"), ("XITrove/odd:name.lua", b"x"),
                           ("XITrove/trailing /x.lua", b"x"), ("weather/caf\u00e9.lua", b"x")):
+            if os.name == "nt" and (":" in rel or " /" in rel):
+                # Windows cannot create these names as ordinary files. Present
+                # the invalid name when the packager scans a real test file.
+                path = kit / "addons-src/XITrove/invalid-name.lua"
+                path.write_bytes(data)
+                original = Path.as_posix
+                def as_posix(p):
+                    return rel.split("/", 1)[1] if p.name == path.name else original(p)
+
+                with unittest.mock.patch.object(Path, "as_posix", as_posix):
+                    with self.assertRaisesRegex(ValueError, "cannot go into the app", msg=rel):
+                        apply.addons(kit)
+                path.unlink()
+                continue
             path = kit / "addons-src" / rel
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(data)
@@ -330,7 +344,10 @@ class Overlay(unittest.TestCase):
         def pack(path, files, top="Ashita-v4beta-abc/", how=zipfile.ZIP_DEFLATED):
             with zipfile.ZipFile(path, "w", how) as packed:
                 for rel, data in files:
-                    packed.writestr(top + rel if top else rel, data)
+                    # Preserve a literal backslash even on a Windows test host.
+                    entry = zipfile.ZipInfo()
+                    entry.filename = top + rel
+                    packed.writestr(entry, data, compress_type=how)
             return path
 
         taken = [("addons/libs/common.lua", b"a"), ("addons/fps/fps.lua", b"b"), ("addons/fps/sounds/a b.wav", b"w"),

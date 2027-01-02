@@ -177,7 +177,7 @@ R.MEMBER_LABELS4 = {
     pos = { any = 'Any', normal = 'Any', behind = 'Behind', side = 'Side', front = 'Front', ta = 'Trick Attack partner', withyou = 'With me', tank = 'Behind whoever it attacks' },
 };
 R.MEMBER_TIPS4 = {
-    attack = { auto = 'By job: Ranger and Corsair shoot; White Mage, Black Mage, Bard and Summoner do neither; the others hit. By job never stops a Ranged attack rule.',
+    attack = { auto = 'By job: Ranger and Corsair shoot; White Mage, Black Mage, Bard, Summoner, Scholar and Geomancer do neither; the others hit. By job never stops a Ranged attack rule.',
                melee = 'It hits, no shots.', ranged = 'It shoots, no hits, also without a rule for it in Gambits.',
                off = 'Neither hits nor shots. Weapon skills, abilities and spells go on.' },
     pos = R.PLACE_TIPS,

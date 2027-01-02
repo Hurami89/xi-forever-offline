@@ -91,7 +91,8 @@ BAG_STACKS = 1500
 PAIR_SECONDS = 600
 PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 MAX_REPORTS = 200            # waiting fishing reports per launcher
-MAX_CATCH = 300              # catches in one report
+MAX_CATCH = 300              # catch rows in one report
+MAX_BAIT = 40
 MAX_CRAFT_ITEMS = 400        # different items in each list of a phone's crafting report
 MAX_CRAFT_STOCK = 8192       # covers the recipe catalog, including XITrove. At most 128 KiB of [item, count] pairs.
 PAGE = 40
@@ -295,6 +296,30 @@ def clean_market_orders(raw):
                 order["bag"] = clean_text(o.get("bag", "Inventory"), 24) or "Inventory"
             out[kind].append(order)
     return out if out["buys"] or out["sells"] else None
+
+
+def fishing_rows(rows, limit, per_row, names=False):
+    """Fit long offline runs into the same bounded rows older launchers already read."""
+    if not isinstance(rows, list) or len(rows) > limit:
+        return None
+    out = []
+    for raw in rows:
+        if not isinstance(raw, dict):
+            return None
+        try:
+            item, count = int(raw.get("item")), int(raw.get("count"))
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not 1 <= item <= 65535 or count < 1 or count > (limit - len(out)) * per_row:
+            return None
+        row = {"item": item}
+        if names:
+            row["name"] = clean_text(raw.get("name", ""), 40)
+        while count:
+            n = min(count, per_row)
+            out.append(dict(row, count=n))
+            count -= n
+    return out
 
 
 def clean_craft_report(raw):
@@ -830,6 +855,14 @@ class Armory:
                 self.cards[key] = rec
                 self.save_card(rec)
                 results[card["name"]] = "kept on the memorial" if rec.get("memorial") else "ok"
+            # A failed /fish/done can leave a report beside a newer card that
+            # already includes it. Only reconcile this owner's accepted cards.
+            if isinstance(body.get("applied"), list):
+                applied = {rid for rid in body["applied"][-500:] if isinstance(rid, str)}
+                confirmed = [r["id"] for r in self.state["queue"].get(owner, [])
+                             if r["id"] in applied and results.get(r["char"]) == "ok"]
+                if confirmed:
+                    self.reports_done(owner, confirmed)
             if mk:
                 self.markets[owner] = mk
                 self._market_changed(owner, mk, mk)
@@ -949,16 +982,12 @@ class Armory:
                 return {"error": "not one of your characters"}
             if len(q) >= MAX_REPORTS:
                 return {"error": "Too many catches are waiting. Press PLAY in the launcher to take them in first."}
-            catches = []
-            for c in (body.get("catches") or [])[:MAX_CATCH]:
-                if isinstance(c, dict):
-                    item, count = num(c.get("item"), 1, 65535), num(c.get("count"), 1, 999)
-                    if item:
-                        catches.append({"item": item, "count": count, "name": clean_text(c.get("name", ""), 40)})
-            used = []
-            for b in (body.get("bait") or [])[:40]:
-                if isinstance(b, dict) and num(b.get("item"), 1, 65535):
-                    used.append({"item": num(b.get("item"), 1, 65535), "count": num(b.get("count"), 1, 9999)})
+            # One species can exceed 999 after a long session. Keep the same id for retries
+            # and reject a report that cannot fit instead of accepting only part of it.
+            catches = fishing_rows(body.get("catches") or [], MAX_CATCH, 999, names=True)
+            used = fishing_rows(body.get("bait") or [], MAX_BAIT, 9999)
+            if catches is None or used is None:
+                return {"error": "The catch or bait list is invalid or too large. Keep your app data and contact support."}
             report = {"id": rid, "char": rec["card"]["name"], "made": int(time.time()), "catches": catches,
                       "skill": num(body.get("skill"), 0, 1100), "gil": num(body.get("gil"), 0, 10 ** 8),
                       "gilFound": num(body.get("gilFound"), 0, 10 ** 7), "bait": used}

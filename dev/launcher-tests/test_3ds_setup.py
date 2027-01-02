@@ -1,6 +1,7 @@
 """Set up my 3DS (launcher_3ds.py, 3ds/setup/make_data.py), with stand-in tools, game, downloads and SD card: nothing is
 downloaded, and no game file is needed. The event reading is from Inamul_Hasan's #64. Run: python test_3ds_setup.py"""
 import ast
+import concurrent.futures
 import hashlib
 import io
 import json
@@ -97,7 +98,7 @@ def fake_tools(folder, kind, fail_first=False, control=None):
                         print("window 1: the game did not start: no control port on 54310")
                         return
                     control = None
-                if zones == "235" and control in ("login", "empty", "stale", "bind", "taken", "unknown", "memory", "dll"):
+                if zones == "235" and control in ("login", "empty", "stale", "bind", "taken", "unknown", "memory", "dll", "cert"):
                     assert cmd[cmd.index("--windows") + 1] == "1"
                     if control == "taken":
                         print("window 1: the game did not start: the control port 54310 is taken: is another game still running?")
@@ -105,6 +106,9 @@ def fake_tools(folder, kind, fail_first=False, control=None):
                     if control != "stale":
                         dest = OUT / "dumps/client.log"
                         dest.parent.mkdir(parents=True, exist_ok=True)
+                        if control == "cert":
+                            dest.with_name("server.log").write_bytes(b"no certificate (PRIVATE_USERNAME): the auth port is off")
+                            control = "login"
                         dest.write_bytes({{
                             "login": b"sign-in failed: PRIVATE_USERNAME",
                             "bind": b"[addons] control: cannot listen on 127.0.0.1:54310: PRIVATE_USERNAME",
@@ -219,6 +223,39 @@ class MakeData(Folders):
         self.enterContext(mock.patch.dict(os.environ, {"PYTHONPATH": os.path.join(self.tmp, "mods")}))
         self.assertIs(real, subprocess.run)
 
+    def test_cancelled_queue_does_not_hide_the_first_converter_error(self):
+        maker = runpy.run_path(MAKE)
+
+        class ConverterFailed(Exception):
+            pass
+
+        first = ConverterFailed("gear3ds.py failed. See build/3ds/setup.log")
+        tool = maker["SimpleNamespace"](Failure=ConverterFailed, run=mock.Mock(side_effect=first))
+        saved = tool.run
+        args = maker["SimpleNamespace"](game=self.game, label="fixture", jobs=1)
+
+        def convert_data(*_):
+            # 7ab333d cancels waiting tasks, then calls result() on each.
+            queued = concurrent.futures.Future()
+            with concurrent.futures.ThreadPoolExecutor(1) as pool:
+                try:
+                    pool.submit(tool.run, ["gear3ds.py"]).result()
+                except ConverterFailed:
+                    queued.cancel()
+                queued.result()
+
+        tool.convert_data = convert_data
+        with mock.patch.dict(maker["convert"].__globals__, emit=mock.Mock()):
+            with self.assertRaises(ConverterFailed) as caught:
+                maker["convert"](tool, args)
+            self.assertIs(caught.exception, first)
+            self.assertIs(tool.run, saved)
+            # Cancellation without a failed converter must stay a cancellation.
+            tool.convert_data = mock.Mock(side_effect=concurrent.futures.CancelledError)
+            with self.assertRaises(concurrent.futures.CancelledError):
+                maker["convert"](tool, args)
+            self.assertIs(tool.run, saved)
+
     def test_the_whole_run_makes_a_card_the_checker_accepts(self):
         self.tools()
         done = self.make()
@@ -254,6 +291,41 @@ class MakeData(Folders):
         with mock.patch.dict(os.environ, {"FFXI_ADDONS": "0"}):
             self.assertEqual(self.make()["areas"], 2)
             self.assertEqual(os.getenv("FFXI_ADDONS"), "0")
+
+    def test_private_dump_finds_git_openssl_for_first_login(self):
+        maker = runpy.run_path(MAKE)
+        tool = mock.Mock()
+        tool.HERE = Path(self.tmp)
+        tool.dump_windows_default.return_value = 1
+        tool.compress_dat.return_value = tool.HERE / "compress.dat"
+        args = maker["SimpleNamespace"](jobs=1, zones="235", zones_out=self.tmp, game=self.game, client="fixture")
+        git = tool.HERE / "Program Files/Git/mingw64/bin"
+        env = {"ProgramFiles": str(tool.HERE / "Program Files"), "ProgramW6432": str(tool.HERE / "Program Files"),
+               "PATH": "original", "FFXI_ADDONS": "0"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(sys, "platform", "win32"), \
+                mock.patch.object(shutil, "which", return_value=None) as find:
+            maker["areas"](tool, args)
+            self.assertEqual(tool.run.call_args.kwargs["env"]["PATH"], "original")
+            write(git / "openssl.exe")
+            maker["areas"](tool, args)
+            child = tool.run.call_args.kwargs["env"]
+            self.assertEqual(child["PATH"], "original" + os.pathsep + str(git))
+            self.assertEqual(child["FFXI_ADDONS"], "1")
+            find.return_value = "existing-openssl"
+            maker["areas"](tool, args)
+            self.assertEqual(tool.run.call_args.kwargs["env"]["PATH"], "original")
+            self.assertEqual(os.environ["PATH"], "original")
+            self.assertEqual(os.environ["FFXI_ADDONS"], "0")
+
+    def test_certificate_diagnostic_is_private_and_current(self):
+        for mode in ("cert", "login"):
+            self.tools(control=mode)
+            with self.assertRaises(n3ds.N3dsError) as failure:
+                self.make()
+            reason = str(failure.exception)
+            self.assertEqual("OpenSSL" in reason, mode == "cert")
+            self.assertNotIn("PRIVATE_USERNAME", reason)
+            self.assertEqual(ran(n3ds.source_dir(self.kit, "data")), [])
 
     def test_first_area_control_failure_uses_only_this_attempts_diagnostics(self):
         game = n3ds.source_dir(self.kit, "game")

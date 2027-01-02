@@ -21,6 +21,7 @@ Command line (the launcher runs these):
 armory.json (in the kit, never shared): {"key", "sync", "visibility": {name: public|link|hidden}, "url", "links",
 "applied", "paired"}.
 """
+import hashlib
 import json
 import os
 import secrets
@@ -145,6 +146,14 @@ def key_beside(path, kit=HERE):
         return None
 
 
+def _receipt_history(data, key):
+    """Keep the replay guard when returning to an earlier paired launcher."""
+    if key == data["key"]:
+        return data
+    owner = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    return data.setdefault("other_receipts", {}).setdefault(owner, {})
+
+
 def adopt_key_beside(path, kit=HERE, unless_in_use=False):
     """After a restore or a load: takes the key kept beside that backup file. "same" when it is this launcher's key
     already, "adopted" when it is now in use, "kept" when unless_in_use and this launcher already shows characters
@@ -164,7 +173,12 @@ def adopt_key_beside(path, kit=HERE, unless_in_use=False):
     if unless_in_use and (data.get("paired") or data.get("links") or data.get("synced")
                           or (data.get("sync") and data.get("visibility"))):
         return "kept"
+    previous = data["key"]
+    saved = _receipt_history(data, key)
     data["key"] = key
+    old = _receipt_history(data, previous)
+    for field, empty in (("applied", []), ("pending_receipts", {})):
+        old[field], data[field] = data.get(field, empty), saved.pop(field, empty)
     save(data, kit)
     if _real_install(kit):
         _keep_profile_key(key)
@@ -780,10 +794,17 @@ def sync(cfg, kit=HERE, log=print, names=None, for_phone=False):
     # 512 KB): sent in parts of at most SYNC_PART bytes, the answers put together
     out = {"results": {}, "links": {}}
     yours = None
+    # If a delivery receipt was lost, the next card already includes the
+    # imported gil and skills. Let the hub reconcile the matching report IDs.
+    retry = data.get("pending_receipts", {})
     for part in sync_parts(cards):
         names_here = {c["name"] for c in part}
-        got = call(data, "/armory/api/sync", {"cards": part, "visibility": {c["name"]: vis[c["name"]] for c in part if c["name"] in vis},
-                                              "memorial": [n for n in memorial if n in names_here]})
+        body = {"cards": part, "visibility": {c["name"]: vis[c["name"]] for c in part if c["name"] in vis},
+                "memorial": [n for n in memorial if n in names_here]}
+        applied = [rid for rid in data.get("applied", [])[-500:] if retry.get(rid) in names_here]
+        if applied:
+            body["applied"] = applied
+        got = call(data, "/armory/api/sync", body)
         if got.get("error"):
             raise RuntimeError(got["error"])
         out["results"].update(got.get("results") or {})
@@ -1301,13 +1322,34 @@ def fish(cfg, kit=HERE, log=print):
             done = apply_reports(conn, reports, log, _trove_on(kit), news)
         finally:
             conn.close()
-        data = load(kit)
-        data["applied"] = (data.get("applied", []) + done)[-500:]          # kept first: a lost answer can't apply it twice
-        if news:
-            data["market_news"] = (data.get("market_news", []) + news)[-60:]   # (app 2.0) shown on the phone
-        save(data, kit)
+        current = load(kit)
+        ledger = _receipt_history(current, data["key"])
+        ledger["applied"] = (ledger.get("applied", []) + done)[-500:]
+        if news and ledger is current:
+            current["market_news"] = (current.get("market_news", []) + news)[-60:]
+        save(current, kit)
+        if ledger is not current:
+            log("The paired launcher changed. Confirmation will wait for the original pairing.")
+            return len(done)
+        data = current
+    retry = {}
     if done or already:
-        call(data, "/armory/api/fish/done", {"ids": done + already})
+        # The transaction has committed and the applied IDs are on disk. A lost
+        # receipt leaves the app's pending display stale until the next PLAY.
+        try:
+            receipt = call(data, "/armory/api/fish/done", {"ids": done + already})
+            reason = (receipt.get("error") or "no confirmation") if isinstance(receipt, dict) else "invalid response"
+        except (OSError, ValueError) as exc:
+            receipt, reason = None, type(exc).__name__
+        if not isinstance(receipt, dict) or receipt.get("ok") is not True:
+            recorded = set(done + already)
+            retry = {str(r["id"]): r["char"] for r in out["reports"] if str(r.get("id")) in recorded}
+            log(f"Phone deliveries were applied locally. The app may still show them waiting ({reason}). "
+                "The next PLAY retries confirmation without applying them again.")
+    if retry != data.get("pending_receipts", {}):
+        current = load(kit)
+        _receipt_history(current, data["key"])["pending_receipts"] = retry
+        save(current, kit)
     return len(done)
 
 

@@ -410,7 +410,7 @@ class CrystalOptionsPage(cr.CrystalPage):
                         pad.hint.cget("text"))
         self.r_toggle("Use a controller", pad.enabled, "Off: keyboard only, and no controller search, which can stutter.")
         self.r_toggle("PlayStation pad through Steam Input or DS4Windows", pad.steam, "For PlayStation pads only.",
-                      command=pad.layout_changed, on=enabled(pad.steam_box))
+                      command=pad.steam_changed, on=enabled(pad.steam_box))
         self.r_toggle("Confirm with the right face button (Nintendo's A, Japanese style)", pad.confirm_right, "", command=pad.layout_changed)
         self.r_toggle("Vibration", pad.vibration, "")
         self.r_toggle("Controller works while the game is in the background", pad.background, "")

@@ -72,7 +72,7 @@ S("bot_signet", "world", "Bot players", SWITCH, "Bots get Signet",
       "nation, like yours. Off: bot players don't count in Conquest.")   # (2026-12-17, the user's words)
 S("bots_head_start", "world", "Bot players", SWITCH, "One-time head start",
   tip="The starting bots get a few months of history - levels 1-75 (most 10-30), subjobs, crafts, gil, gear - as if the "
-      "server had been running a while. Used at your next PLAY, then this switch goes away.")
+      "server had been running a while. Applies as bots log in with Realistic or Fast growth. Off keeps it for later.")
 S("crowds_chat_ai", "world", "AI chat", SWITCH, "AI-written town and bot chatter",
   tip="Your local Ollama model writes some of what town crowds and bot players say, mixed in with the built-in "
       "lines, including bots' replies when you talk to them. Runs quietly in the background. Off = built-in lines "

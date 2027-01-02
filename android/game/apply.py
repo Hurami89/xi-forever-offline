@@ -13,6 +13,7 @@ The checkout is ff-on-anything/xi-on-anything at REVISION, untouched. The overla
   - makes the game check the server's key when the Hub page asks it to (XIFO_LOGIN_PIN);
   - keeps the window mode chosen in the game (Windowed) for the next start (patches/windowed.patch);
   - respects the Soft Keyboard button chosen in Config > Gamepad at the next mobile start;
+  - keeps the touch that wakes the on-screen controls from leaving a mouse button held down;
   - adds My world on this phone: UnNamedKiller's XIFO Server from android/server, whose pages run a whole world
     on the phone, with what ties it to the game in this app (xifoserver.py).
 Every changed file is checked against the version this overlay was written for, and every edit must match
@@ -54,6 +55,7 @@ LOGIN = "host/signin/lsb_login.c"
 DISPLAY = "host/modern.c"
 HOST = "host/host64.c"
 REGISTRY = "runtime/portable/winapi/reg.c"
+TOUCH = "host/touch.c"
 # git blob ids at REVISION
 BLOBS = {
     MANIFEST: "ffd33426bec13b72f9a1ab5a4996bedfaf86f46e",
@@ -64,6 +66,7 @@ BLOBS = {
     DISPLAY: "bcf58956207a536cdddd676fd84402cb034a7b82",
     HOST: "28a580f90a780d3a8fd5bb78aee560dc6bb89f4c",
     REGISTRY: "2e5e2c69736f4cd9a25a7e00c11adf6ace944aee",
+    TOUCH: "a10256ff891de4edc981e776d3a0fa601b695887",
 }
 JAVA = ("Json.java", "Pin.java", "HubException.java", "HubHttp.java", "HubApi.java", "BackupCode.java",
         "Fetch.java", "GameFiles.java", "Addons.java", "Vault.java", "Look.java", "LocalWorld.java", "Stink.java",
@@ -401,6 +404,10 @@ def ashita_digest(archive):
     order. It does not change when GitHub packs the same files into the archive another way."""
     sums = {}
     with zipfile.ZipFile(archive) as packed:
+        # Windows may replace backslashes while reading a ZIP. Reject names
+        # the phone would see differently, before choosing the included files.
+        if any(info.orig_filename != info.filename for info in packed.infolist()):
+            raise ValueError("Unexpected path in Ashita's archive")
         names = [info.filename for info in packed.infolist()]
         if not names or len(names) > 4000 or len({name.split("/", 1)[0] for name in names}) != 1 or \
                 any("/" not in name for name in names):
@@ -822,7 +829,9 @@ def display(s):
 	if (!d3d8_resize((uint32_t)w, (uint32_t)h)) {
 		if (w != retry_w || h != retry_h)
 			retry_w = w, retry_h = h, failures = 0;
-		if (g_now_w == w && g_now_h == h && ++failures < 3)
+		/* display_fit_frame supplies sizes directly too. It caches the
+		 * fitted surface, so another resize callback may never arrive. */
+		if ((!g_now_w || (g_now_w == w && g_now_h == h)) && ++failures < 3)
 			g_display_live = 1;
 		else
 			failures = 0;
@@ -853,6 +862,27 @@ def display(s):
 		}
 #endif
 """)
+    # During surface recreation the scene can lag behind the back buffer.
+    # Keep the same bounded retry budget as a failed target allocation.
+    ready = """	if (!gfx || !scene || mw < 64 || mh < 64)
+		return;
+"""
+    s = replace(s, ready, """#ifdef FFXI_MOBILE
+	static int retry_w, retry_h;
+	static unsigned failures;
+	if (mw < 64 || mh < 64)
+		return;
+	if (mw != retry_w || mh != retry_h)
+		retry_w = mw, retry_h = mh, failures = 0;
+	if (!gfx || !scene) {
+		if (++failures < 3)
+			g_display_live = 1;
+		else
+			failures = 0;
+		return;
+	}
+#else
+""" + ready + "#endif\n")
     # A surface recreation can leave just one half of a menu target.
     # Reuse only a complete pair or the plain back buffer. If the existing
     # target is sound, repair stale full-screen menu bounds without reallocating.
@@ -861,11 +891,9 @@ def display(s):
 		return;
 """
     s = replace(s, reuse, """#ifdef FFXI_MOBILE
-	static int retry_w, retry_h;
-	static unsigned failures;
 	int separate = mw != bw || mh != bh;
-	if (!separate || mw != retry_w || mh != retry_h)
-		retry_w = mw, retry_h = mh, failures = 0;
+	if (!separate)
+		failures = 0;
 	if (mw == rd16(scene + 0x14) && mh == rd16(scene + 0x16) &&
 	    (rd32(gfx + 0x1e0) != 0) == separate &&
 	    (rd32(gfx + 0x1e8) != 0) == separate) {
@@ -1000,11 +1028,49 @@ def registry(s):
 	plat_rename(tmp, g_overlay);""")
 
 
+def touch(s):
+    """A controller hid the touch layout. The first touch wakes it without clicking through."""
+    return replace(s, r"""	if (!g_shown && !(i >= 0 && g_ctl[i].ctl == C_TOGGLE) &&
+	    !finger(POINTER_FINGER))
+		keep = 1; /* hidden: only the toggle is ours */
+	else if (which == SDL_TOUCH_MOUSEID)
+		keep = 0;""", r"""	int game_area = !g_shown && !(i >= 0 && g_ctl[i].ctl == C_TOGGLE) &&
+			!finger(POINTER_FINGER);
+	if (which == SDL_TOUCH_MOUSEID) {
+		/* SDL sends the synthetic mouse press before FINGER_DOWN shows
+		 * the controls. Keep both edges together under g_lock. Manual
+		 * hiding still allows clicks outside the toggle. */
+		static int game_press;
+		keep = game_area && (g_hidden || !SDL_GetAtomicInt(&g_pad_used));
+		if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+			game_press = keep;
+		else if (e->type == SDL_EVENT_MOUSE_BUTTON_UP) {
+			keep = game_press;
+			game_press = 0;
+		}
+	} else if (button && e->button.button == SDL_BUTTON_LEFT) {
+		/* A mouse press can also straddle a layout change. Match its
+		 * release to the same owner, independent of a synthetic tap. */
+		static SDL_MouseID owner;
+		static int pressed, to_game;
+		if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+			owner = which;
+			pressed = 1;
+			to_game = game_area;
+		} else if (pressed && owner == which) {
+			game_area = to_game;
+			pressed = 0;
+		}
+		keep = game_area || pointer(e);
+	} else if (game_area)
+		keep = 1;""")
+
+
 def plan(root, cfg):
     """{path under root: bytes} for everything the overlay writes."""
     out = {}
     edits = {MANIFEST: manifest, ACTIVITY: activity, STARTER: starter, PACKAGER: lambda s: packager(s, cfg),
-             LOGIN: login, DISPLAY: display, HOST: keyboard, REGISTRY: registry}
+             LOGIN: login, DISPLAY: display, HOST: keyboard, REGISTRY: registry, TOUCH: touch}
     for name, edit in edits.items():
         data = (root / name).read_bytes()
         if blob(data) != BLOBS[name]:
