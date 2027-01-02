@@ -94,8 +94,8 @@ LOOK = {
 }
 # XI: Forever Offline's own add-ons that go into the app, from the kit's addons-src. The game has an add-on host
 # of its own (XI on Anything's docs/addons.md) that runs Ashita v4 Lua add-ons as they are. ADDONS_ON start with
-# the game the first time, as the launcher starts them on a PC (launcher_setup.py: START_ADDONS, ONCE_ADDONS,
-# hcicons, and XITrove at PLAY); ADDONS_OFF are there for the player to switch on. Left out: the ones that need
+# the game the first time, as the launcher starts them on a PC (launcher_setup.py: START_ADDONS, ONCE_ADDONS
+# and XITrove at PLAY); ADDONS_OFF are there for the player to switch on. Left out: the ones that need
 # the launcher or a PC program beside the game (autologin, discordpresence, dlss5, followme, vanasync, venture,
 # worldmonitor) and journal-era, which changes someone else's add-on. stinkshell needs the launcher too: the app
 # does that part itself (Stink.java).

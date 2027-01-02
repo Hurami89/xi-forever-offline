@@ -164,7 +164,7 @@ def inventory(files):
             continue
         if name in owned:
             mode = "Startup" if name in startup else "Enabled once" if name in enabled else {
-                "dlss5": "With DLSS", "hcicons": "Every play", "XITrove": "Conditional", "Port": "Conditional",
+                "dlss5": "With DLSS", "XITrove": "Conditional", "Port": "Conditional",
                 "venture": "On demand"}.get(name, "Optional")
             group = "kit"
         elif name == "autologin":

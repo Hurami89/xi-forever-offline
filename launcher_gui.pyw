@@ -6125,10 +6125,6 @@ class App(tk.Tk):
                 launcher_setup.venture_off_by_default(cfg["ashita_dir"], cfg.get("ashita_boot", core.DEFAULT_BOOT), log=self.say)
             except Exception as e:
                 self.say(f"Could not take Ventures out of the game's start script ({e}) - starting anyway.")
-            try:                              # (2026-11-23) the hardcore icons: on at every PLAY
-                launcher_setup.enable_hcicons(cfg["ashita_dir"], cfg.get("ashita_boot", core.DEFAULT_BOOT), log=self.say)
-            except Exception as e:
-                self.say(f"Could not turn the hardcore badges on ({e}) - starting anyway.")
             try:                              # (2026-12-14, Zadagast) the /dlss5 window: with the game while DLSS 5 is on
                 import launcher_dlss5
                 launcher_dlss5.sync_addon(HERE, cfg["ashita_dir"], cfg.get("ashita_boot", core.DEFAULT_BOOT), log=self.say)

@@ -1342,7 +1342,27 @@ ONCE_ADDONS = (
     ("discordpresence", os.path.join("addons-src", "discordpresence", "discordpresence.lua"),
      "Discord Rich Presence is now on: your job, level and zone show on your Discord profile while you play (the "
      "discordpresence add-on: /drp in game; turn it off in OPTIONS > Addons)."),
+    # (2026-12-31) was switched back on at every PLAY; now the player's choice is kept, like the others here
+    ("hcicons", os.path.join("addons-src", "hcicons", "hcicons.lua"),
+     "Mode shields are now on: they show who plays Hardcore, Randomized or Era (the hcicons add-on: /hcicons in game; "
+     "turn it off in OPTIONS > Addons)."),
 )
+
+
+# The second line of every marker written since hcicons joined ONCE_ADDONS. A squadpass marker without it is from a
+# version that put hcicons back on at every PLAY.
+ONCE_NOTE = "hcicons: once"
+
+
+def _hcicons_was_forced(ashita_dir):
+    """True when this install has played with a version that put hcicons back on at every PLAY (v0.4.10 to v0.5.10,
+    told by squadpass's marker): there hcicons is only off when the player switched it off, and it stays off."""
+    try:
+        with open(os.path.join(ashita_dir, "config", "addons", "squadpass", "enabled-once.txt"), encoding="utf-8",
+                  errors="replace") as handle:
+            return ONCE_NOTE not in handle.read()
+    except FileNotFoundError:
+        return False
 
 
 def enable_new_addons(kit, ashita_dir, boot_name, log=print):
@@ -1361,12 +1381,13 @@ def enable_new_addons(kit, ashita_dir, boot_name, log=print):
             import launcher_core as core
             manager = core.ScriptManager(ashita_dir, boot_name)
             manager.prepare()
-            if name not in {a.lower() for a in manager.enabled("addon")}:
+            keep_off = name == "hcicons" and _hcicons_was_forced(ashita_dir)
+            if not keep_off and name not in {a.lower() for a in manager.enabled("addon")}:
                 manager.set("addon", name, True)
                 log(said)
             os.makedirs(os.path.dirname(marker), exist_ok=True)
             with open(marker, "w", encoding="utf-8") as handle:
-                handle.write(time.strftime("%Y-%m-%d %H:%M:%S") + "\n")
+                handle.write(time.strftime("%Y-%m-%d %H:%M:%S") + "\n" + ONCE_NOTE + "\n")
             did = True
         except Exception as e:
             log(f"Could not switch the {name} add-on on ({e}).")
@@ -1397,20 +1418,6 @@ def venture_off_by_default(ashita_dir, boot_name, log=print):
         with open(done, "w", encoding="utf-8") as handle:
             handle.write(time.strftime("%Y-%m-%d %H:%M:%S") + "\n")
     return was_on
-
-
-def enable_hcicons(ashita_dir, boot_name, log=print):
-    """(2026-11-23) The hardcore / randomized icons (addons-src/hcicons) are part of the game modes, like the server's
-    rules: the launcher puts the add-on back on at every PLAY (the user: it has to always be on)."""
-    import launcher_core as core
-    if not os.path.isdir(os.path.join(ashita_dir, "addons", "hcicons")):
-        return False
-    manager = core.ScriptManager(ashita_dir, boot_name)
-    manager.prepare()
-    if "hcicons" not in {a.lower() for a in manager.enabled("addon")}:
-        manager.set("addon", "hcicons", True)
-        log("Hardcore icons are on (Iron / Steel / Silver / Random over their heads).")
-    return True
 
 
 # The free games this loader copied into <Ashita>\config\addons\crystalboy\roms, one file name per line, so the

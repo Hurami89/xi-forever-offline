@@ -26,7 +26,7 @@ game's own bazaar and seeking-party icons sit, always on (the shields in this ad
 steel.png, silver.png, random.png). The one you target gets a frame in its mode's colour; Random's shield slowly
 shifts colour; past 35 yalms they fade out. "/hcicons style float" shows bigger glowing icons over the heads instead.
 Without the pictures it falls back to a text badge.
-The launcher keeps it loaded at every PLAY (the icons are part of the game modes, like the server's rules).
+The launcher switches it on once; a player who turns it off in OPTIONS > Addons keeps it off.
 
 How it knows: when you arrive in an area it asks the server (the command !hcicons, which only this add-on sends), and the
 server answers with one hidden line naming the hardcore characters there ("[HC-ICONS] Name=1,Other=3"). When a hardcore
