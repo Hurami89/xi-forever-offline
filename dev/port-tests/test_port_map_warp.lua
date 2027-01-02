@@ -114,4 +114,22 @@ check(positionReads == p and floors == f, 'party zone changed before next poll')
 here, index = 103, 0x8FF
 view.showPlayer()
 check(positionReads == p + 4 and floors == f + 1, 'last valid index works after recovery')
+-- Position fields can be incomplete while a valid entity is being rebuilt.
+-- No unusable point may reach either the native floor query or projection.
+local before = floors
+maps.project = function(_, _, x, y) return x / 5, -y / 5 end
+for _, key in ipairs({'GetLocalPositionY', 'GetLocalPositionZ', 'GetLocalPositionX'}) do
+    for _, bad in ipairs({ false, 0/0, math.huge, -math.huge }) do
+        entity[key] = function() return bad or nil end
+        local ok = pcall(view.showPlayer)
+        check(ok and floors == before, 'invalid ' .. key .. ' reached the map: ' .. tostring(bad))
+    end
+    entity[key] = position
+end
+entity.GetLocalPositionYaw = function() return 0/0 end
+local x, y, h, yaw = maps.player(here)
+check(x == 1 and y == 1 and h == 1 and (yaw == nil or yaw == 0), 'invalid heading cannot reach drawing')
+entity.GetLocalPositionYaw = position
+view.showPlayer()
+check(floors == before + 1, 'normal position resumes after incomplete update')
 print('Port map warp checks passed: ' .. checks)

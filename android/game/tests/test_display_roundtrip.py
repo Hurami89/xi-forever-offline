@@ -142,6 +142,17 @@ int main(int argc, char **argv) {
         modern_window_size(2280, 1026, 1140, 512);
         display_apply();
         if (attempts != 1) return 98;
+    } else if (!strcmp(argv[1], "fit_resume")) {
+        /* display_fit_frame uses modern_window_size only when the surface
+           changes. No compositor callback follows a failed first resize. */
+        g_mode = 1;
+        fail_resize = atoi(argv[2]);
+        modern_window_size(1440, 1080, 960, 720);
+        for (int i = 0; i < 8; ++i) display_apply();
+        if (attempts != 3 || g_display_live) return 101;
+        if (atoi(argv[2]) == 2 && (back_w != 1440 || back_h != 1080 ||
+            target_w != 960 || target_h != 720 || window_mode != 1)) return 102;
+        if (atoi(argv[2]) > 2 && (back_w || target_w)) return 103;
     } else if (!strcmp(argv[1], "resume")) {
         fail_resize = 1;
         window_resized(1, 1280, 720);
@@ -283,6 +294,10 @@ class Display(unittest.TestCase):
 
     def test_cached_borderless_size_still_syncs_on_first_fit(self):
         self.invoke("saved_touch", 3)
+
+    def test_fitted_surface_uses_bounded_retries_without_a_resize_callback(self):
+        self.invoke("fit_resume", 2)
+        self.invoke("fit_resume", 20)
 
     def test_compositor_resize_can_fail_for_a_frame_on_resume(self):
         self.invoke("resume")

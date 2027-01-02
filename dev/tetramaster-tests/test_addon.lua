@@ -165,5 +165,66 @@ serverLines[#serverLines + 1] = 'tetramaster:found|1|255|0P00'
 frame()
 check(G.note:find('found a card'), 'found-card note shown')
 
+-- Another chat add-on can suppress a line or change the text to be displayed.
+-- Process the server's reply once even when both copies contain the prefix.
+local function receive(raw, formatted, hidden)
+    local event = { message = raw, message_modified = formatted, blocked = hidden }
+    handlers.text_in(event)
+    return event.blocked
+end
+G.shop, G.cards, G.open[1] = nil, nil, false
+check(receive('tetramaster:shop|1|Luto|1000', '', false), 'empty formatted copy masked the shop')
+check(receive('tetramaster:stock|1|4|0P00|75|1', 'changed', false), 'replaced stock text leaked')
+receive('tetramaster:stockend', nil, true)
+check(G.open[1] and G.shop and G.shop.name == 'Luto' and #G.shop.stock == 1, 'hidden end of shop lost')
+receive('tetramaster:cards|1|200', nil, true)
+local row = 'tetramaster:card|83|5|17|0P00|1|2'
+check(receive(row, '[12:34] ' .. row, false), 'duplicate card input leaked')
+check(receive(nil, 'tetramaster:cardsend', false), 'formatted-only line leaked')
+check(G.cards and #G.cards == 1 and G.cards[1].uid == 83 and G.deckPick[83], 'card missing or added twice')
+check(not receive('Hello!', '[12:34] Hello!', false), 'ordinary chat blocked')
+check(receive('Already hidden', nil, true), 'blocked chat restored')
+
+-- A match started while the UI was disabled can still be active on the server.
+-- Don't queue a second sale against a slot that the server may have reused.
+G.phase, G.open[1], G.sendQueue, queued = 'menu', true, {}, {}
+imgui.BeginTabItem = function(label) return label == 'Sell' end
+local function press(label)
+    imgui.Button = function(id) return id == label end
+    handlers.d3d_present()
+    imgui.Button = function() return false end
+end
+G.sellPrices = { 30, 80 }
+G.lastSend = clock
+press('Sell 80 gil##s83')
+press('Sell 80 gil##s83')
+check(#G.sendQueue == 1 and G.sendQueue[1] == '/say !tm sell 83', 'same slot sold twice')
+G.sendQueue = {}
+receive('tetramaster:error|finish your match first')
+press('Resume match')
+check(#G.sendQueue == 1 and G.sendQueue[1] == '/say !tm state', 'no way to resume a hidden match')
+G.sendQueue = {}
+receive('tetramaster:none')
+receive('tetramaster:cards|2|200')
+receive(row)
+receive('tetramaster:cardsend')
+press('Sell 80 gil##s83')
+check(#G.sendQueue == 0, 'incomplete list allowed a sale')
+press('Refresh cards')
+check(#G.sendQueue == 1 and G.sendQueue[1] == '/say !tm cards', 'missing shop refresh')
+G.sendQueue = {}
+receive('tetramaster:cards|1|200')
+receive(row)
+receive('tetramaster:cardsend')
+press('Sell 80 gil##s83')
+check(#G.sendQueue == 1 and G.sendQueue[1] == '/say !tm sell 83', 'fresh list cannot sell')
+G.sendQueue = {}
+receive('tetramaster:sold|80|1080')
+press('Sell 80 gil##s83')
+check(G.gil == 1080 and #G.sendQueue == 0, 'sold slot still active before the list arrived')
+receive('tetramaster:cards|0|200')
+receive('tetramaster:cardsend')
+check(G.cards and #G.cards == 0, 'empty collection did not clear')
+
 print(string.format('addon: %d games played by clicking, won %d, %d gil; %d checks, %d failed', games, wins, player.gil, checks, failures))
 os.exit(failures == 0 and 0 or 1)

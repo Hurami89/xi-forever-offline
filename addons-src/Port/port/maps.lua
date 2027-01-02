@@ -125,6 +125,10 @@ end
 -- The player
 -----------------------------------------------------------------------------
 
+local function finite(value)
+    return type(value) == 'number' and value > -math.huge and value < math.huge
+end
+
 -- x, y (ground), height, direction in radians; nil when not in the world.
 function P.player(expectedZone)
     local ok, x, y, h, yaw = pcall(function ()
@@ -160,8 +164,10 @@ function P.player(expectedZone)
         return e:GetLocalPositionX(index), e:GetLocalPositionY(index), e:GetLocalPositionZ(index), e:GetLocalPositionYaw(index)
     end)
 
-    if ok and type(x) == 'number' then
-        return x, y, h, yaw
+    -- A valid slot can still have an incomplete position during a warp.
+    -- The native floor query and map projection both need a usable point.
+    if ok and finite(x) and finite(y) and finite(h) then
+        return x, y, h, finite(yaw) and yaw or nil
     end
 
     return nil

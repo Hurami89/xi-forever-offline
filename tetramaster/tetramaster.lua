@@ -399,22 +399,30 @@ local function onLine(body)
         G.turn = f[2]
         G.busy = false
     elseif k == 'quit' then
+        G.shopError = nil
         G.phase, G.queue, G.anim = 'menu', {}, nil
         music(false)
     elseif k == 'none' then
+        G.shopError = nil
         if G.phase ~= 'over' then G.phase = 'menu' end
     elseif k == 'error' then
         G.busy = false
+        if G.shop then
+            G.shopError = f[2]
+            G.selling = nil
+            if f[2] == 'no such card' then G.cards = nil end
+        end
         if f[2] == 'no match' then G.phase = 'menu' end
         note('Server: ' .. tostring(f[2]))
     elseif k == 'cards' then
-        G.incomingCards = {}
+        G.incomingCards, G.cardCount = {}, tonumber(f[2])
         G.maxCards = tonumber(f[3]) or G.maxCards
     elseif k == 'card' and G.incomingCards then
         local c = card(f[3], f[4], f[5])
         c.uid, c.inDeck, c.tier = tonumber(f[2]), f[6] == '1', tonumber(f[7]) or 1
         G.incomingCards[#G.incomingCards + 1] = c
     elseif k == 'shop' then
+        G.shopError, G.selling, G.cards, G.incomingCards = nil, nil, nil, nil
         G.incomingShop = { n = tonumber(f[2]), name = f[3], stock = {} }
         G.gil = tonumber(f[4])
     elseif k == 'sellprices' then
@@ -431,6 +439,8 @@ local function onLine(body)
         note(string.format('Bought %s (%s).', NAMES and NAMES[tonumber(f[2])] or 'a card', f[4]), 4)
         playSound('win_card')
     elseif k == 'sold' then
+        -- A sale moves the last card into the sold slot. Wait for the new list.
+        G.cards, G.incomingCards, G.selling, G.shopError = nil, nil, nil, nil
         G.gil = tonumber(f[3]) or G.gil
         note(string.format('Sold for %s gil.', f[2]), 4)
         playSound('coin')
@@ -441,7 +451,14 @@ local function onLine(body)
         note(string.format('You found a card: %s (%s)!', NAMES and NAMES[tonumber(f[2])] or 'a card', f[4]), 6)
         playSound('win_card')
     elseif k == 'cardsend' then
-        G.cards, G.incomingCards = G.incomingCards or {}, nil
+        local cards = G.incomingCards
+        G.incomingCards = nil
+        if not cards or (G.cardCount and #cards ~= G.cardCount) then
+            G.cards = nil
+            note('Incomplete card list. Refresh your cards.')
+            return
+        end
+        G.cards, G.selling = cards, nil
         G.deckPick = {}
         for _, c in ipairs(G.cards) do if c.inDeck then G.deckPick[c.uid] = true end end
     end
@@ -495,6 +512,7 @@ local function startNext()
     elseif k == 'end' then
         local b, r, winner, perfect, gil = tonumber(f[2]), tonumber(f[3]), f[4], f[5] == '1', tonumber(f[6]) or 0
         G.result = { b = b, r = r, winner = winner, perfect = perfect, gil = gil }
+        G.shopError = nil
         G.phase, G.busy = 'over', false
         if winner == 'draw' then playSound('tie_game')
         elseif winner == 'blue' then playSound(perfect and 'perfect_game' or 'win_game')
@@ -707,6 +725,13 @@ local function drawShop()
     imgui.Text(string.format('   Your gil: %s', G.gil and tostring(G.gil) or '?'))
     imgui.SameLine()
     if imgui.Button('Leave shop') then G.shop = nil; return end
+    if G.shopError then
+        imgui.TextWrapped('Server: ' .. G.shopError)
+        if G.shopError == 'finish your match first' then
+            if imgui.Button('Resume match') then send('state') end
+            return
+        end
+    end
     imgui.TextWrapped('Every card you buy gets its own arrows and hidden numbers, so two of the same card can play differently.')
     imgui.Separator()
 
@@ -725,7 +750,10 @@ local function drawShop()
             imgui.EndTabItem()
         end
         if imgui.BeginTabItem('Sell') then
-            if not G.cards then
+            if imgui.Button('Refresh cards') then send('cards') end
+            if G.selling then
+                imgui.Text('Waiting for the sale. Refresh cards if the reply was lost.')
+            elseif not G.cards or G.incomingCards then
                 imgui.Text('Loading your cards...')
             else
                 imgui.Text(string.format('Your cards: %d / %d', #G.cards, G.maxCards))
@@ -733,7 +761,10 @@ local function drawShop()
                     local price = G.sellPrices and G.sellPrices[c.tier] or 0
                     imgui.TextColored(TIER_COLORS[c.tier] or WHITE, string.format('#%d  %s%s', c.uid, cardLabel(c), c.inDeck and '  (deck)' or ''))
                     imgui.SameLine(330)
-                    if imgui.Button(string.format('Sell %d gil##s%d', price, c.uid)) then send('sell ' .. c.uid) end
+                    if imgui.Button(string.format('Sell %d gil##s%d', price, c.uid)) then
+                        G.selling = true
+                        send('sell ' .. c.uid)
+                    end
                 end
             end
             imgui.EndTabItem()
@@ -883,17 +914,26 @@ ashita.events.register('command', 'tm_command', function(e)
     end
 end)
 
+local function chatText(value)
+    return tostring(value or ''):gsub('%z', ''):gsub('[\30\31].', '')
+end
+
 ashita.events.register('text_in', 'tm_text_in', function(e)
-    if e.blocked then return end
-    local text = tostring(e.message_modified or e.message or ''):gsub('%z', ''):gsub('[\30\31].', '')
+    -- Chat filters can replace or hide the displayed line. Read the original
+    -- reply first and consume at most one copy of each shop or card update.
+    local text = chatText(e.message)
     local at = text:find('tetramaster:', 1, true)
+    if not at and e.message_modified then
+        text = chatText(e.message_modified)
+        at = text:find('tetramaster:', 1, true)
+    end
     if at then
         e.blocked = true
         local body = text:sub(at + 12):gsub('%s+$', '')
         pcall(onLine, body)
         return
     end
-    if now() < G.hideUntil and text:find('!tm ', 1, true) then e.blocked = true end -- the echo of our own commands
+    if now() < G.hideUntil and text:find('!tm ', 1, true) then e.blocked = true end
 end)
 
 ashita.events.register('d3d_present', 'tm_present', function()

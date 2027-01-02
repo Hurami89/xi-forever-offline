@@ -44,6 +44,21 @@ int main(int argc, char **argv) {
     mem[scene_addr+0x16] = mem[MGR+0x82] = 600;
     mem[gfx_addr+0x1e0] = 11;
     mem[gfx_addr+0x1e8] = 12;
+    if (mode == 'g' || mode == 'm' || mode == 'z') {
+        int missing = mode == 'g' ? DISP_GFX : DISP_SCENE;
+        uint32_t real = mem[missing];
+        mem[missing] = 0;
+        for (int i = 0; i < (mode == 'z' ? 3 : 2); ++i) {
+            g_display_live = 0;
+            menu_apply(960, 720);
+            if (g_display_live != (i < 2) || draws || released || follows) return 70;
+        }
+        mem[missing] = real;
+        g_display_live = 0;
+        menu_apply(960, 720);
+        if (draws != 1 || released != 2 || g_display_live || mem[DISP_MENU_W] != 960) return 71;
+        return 0;
+    }
     if (mode == 's') {
         mem[DISP_MENU_W] = 1280;
         mem[DISP_MENU_H] = 960;
@@ -122,7 +137,8 @@ class MenuTarget(unittest.TestCase):
     def test_menu_resources(self):
         for case in ("depth missing", "allocation failure", "failed depth", "bounds stale", "offset crop",
                      "stale display metrics", "healthy", "retry after one failure",
-                     "persistent failure", "new target resets the retry limit"):
+                     "persistent failure", "new target resets the retry limit",
+                     "graphics not ready", "missing scene", "zero scene after retries"):
             with self.subTest(case=case):
                 self.assertEqual(subprocess.run([str(self.exe), case]).returncode, 0)
 

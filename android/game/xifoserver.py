@@ -167,6 +167,39 @@ def update_receiver(s):
 
 
 def main_activity(s):
+    # The fallback report has no setup controls. Android still calls onResume
+    # after either early return from onCreate, including a failed build().
+    s = replace(s, '            build(saved);\n',
+                '            build(saved);\n            worldBuilt = true;\n')
+    s = replace(s, '        super.onResume();\n',
+                '        super.onResume();\n        if (!worldBuilt) return;\n')
+    s = replace(s, '        ui.removeCallbacks(autoRefresh);\n',
+                '        worldBuilt = false;\n        ui.removeCallbacks(autoRefresh);\n'
+                '        ui.removeCallbacks(setupPoll);\n        ui.removeCallbacks(updatePoll);\n')
+    # The old activity can receive replies after recreation. Only a live
+    # world page may show a dialog, start an installer or continue a restore.
+    s = replace(s, '    protected void onActivityResult(int request, int code, Intent data) {\n',
+                '    protected void onActivityResult(int request, int code, Intent data) {\n'
+                '        if (!worldBuilt || isFinishing() || isDestroyed()) {\n'
+                '            super.onActivityResult(request, code, data);\n            return;\n        }\n')
+    s = replace(s, '        super.onRequestPermissionsResult(requestCode, permissions, results);\n',
+                '        super.onRequestPermissionsResult(requestCode, permissions, results);\n'
+                '        if (!worldBuilt || isFinishing() || isDestroyed()) return;\n')
+    s = s.replace('ui.post(new Runnable() {', 'postToWorld(new Runnable() {')
+    handler = '    final Handler ui = new Handler(Looper.getMainLooper());\n'
+    s = replace(s, handler, handler + """
+    private boolean worldBuilt;
+
+    private void postToWorld(final Runnable reply) {
+        ui.post(new Runnable() {
+            public void run() {
+                if (worldBuilt && !isFinishing() && !isDestroyed()) {
+                    reply.run();
+                }
+            }
+        });
+    }
+""")
     # A Config override can win even when Rules already shows the wanted value. The save handler
     # normally omits unchanged rows. Let the player reapply just this row without touching its neighbours.
     s = replace(s, '        String key, type, label, desc;\n',

@@ -1210,10 +1210,25 @@ class ScriptManager:
     def prepare(self):
         if not os.path.exists(self.boot_path):
             raise FileNotFoundError(f"Boot file not found: {self.boot_path}")
-        with open(self.boot_path, "r", encoding="utf-8-sig") as f:
+        with open(self.boot_path, "r", encoding="utf-8", newline="") as f:
             ini = f.read()
-        m = re.search(r"(?mi)^script\s*=\s*(.*?)\s*$", ini)
-        current = m.group(1) if m else "default.txt"
+        # Only [ashita.boot] selects the startup script. Match the client's
+        # case/space handling and last value, then keep duplicate keys in sync.
+        bom = "\ufeff" if ini.startswith("\ufeff") else ""
+        lines = ini[len(bom):].splitlines(keepends=True)
+        section = header = None
+        entries = {}
+        for i, line in enumerate(lines):
+            group = re.match(r"^\s*\[([^]]+)\]", line)
+            if group:
+                section = group[1].strip().lower()
+                if section == "ashita.boot":
+                    header = i
+            elif section == "ashita.boot":
+                key = re.match(r"^([ \t]*script[ \t]*=[ \t]*)([^\r\n]*)(\r?\n)?$", line, re.I)
+                if key:
+                    entries[i] = key
+        current = (entries[max(entries)][2].strip() if entries else "") or "default.txt"
         os.makedirs(self.scripts, exist_ok=True)
         if not os.path.exists(self.path):
             src = os.path.join(self.scripts, current)
@@ -1222,16 +1237,24 @@ class ScriptManager:
             else:
                 with open(self.path, "w", encoding="utf-8", newline="\r\n") as f:
                     f.write("# Managed by the XI: Forever Offline launcher\n")
-        if current != self.script_name:
+        if not entries or any(key[2].strip() != self.script_name for key in entries.values()):
             bak = self.boot_path + ".bak"
             if not os.path.exists(bak):
                 shutil.copy2(self.boot_path, bak)
-            if m:
-                ini = re.sub(r"(?mi)^script\s*=.*$", f"script      = {self.script_name}", ini, count=1)
-            else:
-                ini = ini.replace("[ashita.boot]", f"[ashita.boot]\nscript      = {self.script_name}", 1)
+            for i, key in entries.items():
+                lines[i] = key[1] + self.script_name + (key[3] or "")
+            if not entries:
+                end = "\r\n" if "\r\n" in ini else "\n"
+                if header is None:
+                    if lines and not lines[-1].endswith("\n"):
+                        lines[-1] += end
+                    header = len(lines)
+                    lines.append("[ashita.boot]" + end)
+                if not lines[header].endswith("\n"):
+                    lines[header] += end
+                lines.insert(header + 1, f"script      = {self.script_name}" + end)
             with open(self.boot_path, "w", encoding="utf-8", newline="") as f:
-                f.write(ini)
+                f.write(bom + "".join(lines))
 
     def _lines(self):
         with open(self.path, "r", encoding="utf-8-sig") as f:

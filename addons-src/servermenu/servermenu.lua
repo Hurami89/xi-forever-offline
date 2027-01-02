@@ -914,7 +914,8 @@ local function pump(t)
     -- (1.26n, M1) the same wait after a chat line another add-on or you sent (Gambits' !gsq / !squad lines), but only for
     -- a line this menu will TYPE: one that goes as the addon channel packet is not a chat line and need not wait
     local typed = chatLine and not (S.channel and S.queue[pick].command:find('^/say !'));
-    if typed and t - (S.otherSayAt or -1000) < SAY_GAP then return; end
+    local recentChat = t - (S.otherSayAt or -1000) < SAY_GAP;
+    if typed and recentChat then return; end
     local chat = chatManager();
     -- a typed line waits while the chat line is open; one that goes as the packet leaves your text alone
     local asPacket = packet or (chatLine and not typed);
@@ -964,7 +965,9 @@ local function pump(t)
     end
     -- (1.83a, plans1) a line that was to go as the packet and could not: it waits its turn as a typed chat line (put back at the
     -- front; the menu types from now on until the server says chan again)
-    if packet or (asPacket and typing(chat)) then
+    -- Older panels can advertise the channel without plans1. If sending
+    -- fails, their /say fallback also needs the wait after another chat line.
+    if packet or (asPacket and (typing(chat) or recentChat)) then
         S.channel = false;
         table.insert(S.queue, 1, first);
         return;

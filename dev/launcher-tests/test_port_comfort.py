@@ -120,6 +120,39 @@ class PortComfort(unittest.TestCase):
                 self.assertEqual([line.lower() for line in self.lines()], [
                     "# /load addons", "/load addons", "/addon load port", "/echo testing", ""])
 
+    def test_indented_boot_key_copies_the_selected_script_and_keeps_other_sections(self):
+        from pathlib import Path
+        import launcher_vanacore
+        self.ship()
+        boot = Path(self.ash, "config/boot", BOOT)
+        original = (b"\xef\xbb\xbf[other]\r\nscript = unrelated.txt\r\n[ASHITA.Boot]\r\n"
+                    b"  Script  = custom.txt\r\ncommand = keep\r\n")
+        boot.write_bytes(original)
+        Path(self.ash, "scripts/xiforever.txt").unlink()
+        self.script("/echo mine\n/load addons\n", "custom.txt")
+        self.script("/echo wrong\n", "unrelated.txt")
+        self.assertTrue(self.play(True))
+        self.assertEqual(launcher_vanacore.read_sections(boot)["ashita.boot"]["script"], "xiforever.txt")
+        self.assertEqual(boot.read_bytes(), original.replace(b"custom.txt", b"xiforever.txt"))
+        self.assertEqual(Path(str(boot) + ".bak").read_bytes(), original)
+        self.assertEqual(self.lines()[:3], ["/echo mine", "/load addons", "/addon load Port"])
+        self.assertTrue(self.play(True))
+        self.assertEqual(self.lines().count("/addon load Port"), 1)
+
+    def test_repeated_and_empty_boot_script_keys_are_unambiguous(self):
+        from pathlib import Path
+        import launcher_vanacore
+        self.ship()
+        boot = Path(self.ash, "config/boot", BOOT)
+        for keys in ("script = xiforever.txt\n  script = old.txt\n", "script = \n", ""):
+            with self.subTest(keys=keys):
+                boot.write_text("[Ashita.Boot]\n" + keys + "command = keep\n[other]\nscript = alone.txt\n")
+                self.assertTrue(self.play(True))
+                sections = launcher_vanacore.read_sections(boot)
+                self.assertEqual(sections["ashita.boot"], {"command": "keep", "script": "xiforever.txt"})
+                self.assertEqual(sections["other"]["script"], "alone.txt")
+                self.assertNotIn("old.txt", boot.read_text())
+
     def test_plugin_repair_preserves_script_bom_comments_and_newlines(self):
         raw = b"\xef\xbb\xbf# /addon load Port\r\n/ADDON LOAD Port\r\n/echo hi\r\n/LOAD Addons"
         fixed = b"\xef\xbb\xbf# /addon load Port\r\n/LOAD Addons\r\n/ADDON LOAD Port\r\n/echo hi\r\n"
