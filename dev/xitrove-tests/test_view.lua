@@ -322,6 +322,42 @@ do
     check(shown({ job = 'WAR', slot = 'hands', search = 'gloves' }) == 'a', 'with the search')
     check(shown({ job = 'nonsense', slot = 'nonsense' }) == 'abcde', 'an unknown choice filters nothing')
 
+    -- a scroll goes by who can learn its spell (LevelRequired: job + 1, -1 = never)
+    local function spell(levels)
+        local required = {}
+        for i = 1, 24 do
+            required[i] = -1
+        end
+
+        for job, level in pairs(levels) do
+            required[job + 1] = level
+        end
+
+        return { LevelRequired = required }
+    end
+
+    local scrolls = {
+        stack('f', 6, 'Hojo: Ichi', 1, 'scroll', false, 1, { learn = V.learn(spell({ [13] = 23 })) }),
+        stack('g', 7, 'Hojo: Ni', 1, 'scroll', false, 2, { learn = V.learn(spell({ [13] = 48 })) }),
+        stack('h', 8, 'Cure', 1, 'scroll', false, 3, { learn = V.learn(spell({ [3] = 1, [5] = 3, [7] = 5 })) }),
+        stack('i', 9, 'Ninja Die', 1, 'scroll', false, 4, { learn = V.learn(nil) }),
+    }
+    local function learnable(opts)
+        opts.category = 'scroll'
+        local names = {}
+        for _, line in ipairs((V.build(scrolls, opts))) do
+            names[#names + 1] = line.name
+        end
+
+        return table.concat(names, ',')
+    end
+
+    check(V.learn(nil) == nil and V.learn(spell({})) == nil, 'no spell, nobody learns it')
+    check(learnable({}) == 'Hojo: Ichi,Hojo: Ni,Cure,Ninja Die', 'no job chosen: every scroll')
+    check(learnable({ job = 'NIN' }) == 'Hojo: Ichi,Hojo: Ni', 'NIN: ' .. learnable({ job = 'NIN' }))
+    check(learnable({ job = 'mine', myJob = 13, myLevel = 25 }) == 'Hojo: Ichi', 'my job NIN 25 leaves out the level 48 scroll')
+    check(learnable({ job = 'NIN', slot = 'hands' }) == '', 'a scroll goes in no equipment slot')
+
     local options = V.job_options(6, 37)
     check(options[1].key == 'any' and options[2].key == 'mine' and options[2].label == 'My job (THF 37)' and options[3].key == 'WAR' and #options == 2 + #V.JOBS, 'job choices: ' .. options[2].label)
     check(#V.job_options(nil, nil) == 1 + #V.JOBS and #V.job_options(6, 0) == 1 + #V.JOBS, 'no "My job" while the job is unknown')
