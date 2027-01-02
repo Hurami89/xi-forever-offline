@@ -251,6 +251,10 @@ function C.new(deps)
                                   -- { name, cat }; 'want' to be asked, 'asked' on its way, false: no answer to have
             namesOff = nil,       -- ...this server cannot name items (the code it answered): nothing more is asked
             namesFails = {},      -- missed replies per item, with at most three attempts each
+            prices = {},          -- item id -> what one is worth at the auction house (0: no sale known), or 'want', 'asked',
+                                  -- false as in names; asked only while a list is ordered by value
+            pricesOff = nil,      -- ...this server has no such request: nothing more is asked
+            pricesFails = {},
             status = { text = '', level = 'muted' },
             open = false, engaged = nil,
             stats = { sent = 0, answers = 0, spoiled = 0, timeouts = 0, refused = 0, ignored = 0 },
@@ -753,6 +757,65 @@ function C.new(deps)
             else
                 lost()
             end
+        end, lost)
+    end
+
+    -- What one of an item is worth at the auction house, or nil (not known yet, or never sold). Works like server_item:
+    -- the first call notes the id, and the server is asked when nothing else waits.
+    function M.server_price(id)
+        id = tonumber(id)
+        if id == nil or S.pricesOff ~= nil then
+            return nil
+        end
+
+        local known = S.prices[id]
+        if known == nil then
+            S.prices[id] = 'want'
+        end
+
+        return type(known) == 'number' and known > 0 and known or nil
+    end
+
+    local function ask_prices()
+        local ids = {}
+        for id, v in pairs(S.prices) do
+            if v == 'want' then
+                ids[#ids + 1] = id
+            end
+        end
+
+        if #ids == 0 then
+            return
+        end
+
+        table.sort(ids)
+        while #ids > P.PRICES_MAX do
+            table.remove(ids)
+        end
+
+        for _, id in ipairs(ids) do
+            S.prices[id] = 'asked'
+        end
+
+        local function lost()
+            for _, id in ipairs(ids) do
+                if S.prices[id] == 'asked' then
+                    S.pricesFails[id] = (S.pricesFails[id] or 0) + 1
+                    S.prices[id] = S.pricesFails[id] < 3 and 'want' or false
+                end
+            end
+        end
+
+        enqueue('prices', ids, 'read', function(r)
+            if r.ok then
+                for _, one in ipairs(r.prices) do
+                    S.prices[one.itemId] = one.each
+                end
+            elseif r.code == 'badreq' or r.code == 'disabled' then
+                S.pricesOff = r.code -- (a server from before this)
+            end
+
+            lost() -- (whatever is still 'asked' was not answered)
         end, lost)
     end
 
@@ -4077,6 +4140,12 @@ function C.new(deps)
         if S.open and S.namesOff == nil and S.info ~= nil and S.scopeFresh and S.avail == nil and S.pending == nil and S.cur == nil
             and #S.queue == 0 then
             ask_names()
+        end
+
+        -- the prices a list ordered by value needs (M.server_price noted them): asked when nothing else waits
+        if S.open and S.pricesOff == nil and S.info ~= nil and S.scopeFresh and S.avail == nil and S.pending == nil and S.cur == nil
+            and #S.queue == 0 then
+            ask_prices()
         end
 
         if S.open and deps.engaged then

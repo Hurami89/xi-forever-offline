@@ -462,6 +462,9 @@ do
     end
 
     check(P.body('abcd1234', 'names', ids) ~= nil, 'NAMES_MAX five-digit ids fit in a request')
+    local p = P.decode('prices', answer('abcd1', { 'pr|4096|90|900|12', 'pr|700|0|1200|12', 'pr|999|0|0|1' }))
+    check(p ~= nil and p.ok and p.prices[1].each == 90 and p.prices[2].each == 100 and p.prices[3].each == 0, 'prices: what one is worth')
+    check(P.decode('prices', answer('abcd1', { 'pr|4096|90|900|0' })) == nil and P.decode('prices', answer('abcd1', { 'pr|4096|90|900' })) == nil, 'not a price answer')
     local r = P.decode('names', answer('abcd1', { 'nm|23032|weapon|Ferrywake', 'nm|999|other|-' }))
     check(r ~= nil and r.ok and #r.names == 2 and r.names[1].itemId == 23032 and r.names[1].cat == 'weapon' and r.names[1].name == 'Ferrywake',
         'two names')

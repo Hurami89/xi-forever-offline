@@ -970,6 +970,30 @@ decode.names = function(lines)
     return r
 end
 
+-- Suggested auction prices of several items, for the list's order "Value": "prices <id> ..." (up to PRICES_MAX ids) ->
+-- pr|<itemId>|<single>|<stack>|<stack size>, one line an id; 0 = no sale known. A server from before this: err|badreq.
+P.PRICES_MAX = 16
+
+decode.prices = function(lines)
+    local r = { ok = true, prices = {} }
+    for _, line in ipairs(lines) do
+        local f = line.fields
+        if line.kind ~= 'pr' or #f ~= 4 then
+            return nil
+        end
+
+        local id, single, stack, size = num(f[1], 1, 65534), num(f[2], 0), num(f[3], 0), num(f[4], 1)
+        if id == nil or single == nil or stack == nil or size == nil then
+            return nil
+        end
+
+        -- what one is worth: the price of a single, or its share of a stack
+        r.prices[#r.prices + 1] = { itemId = id, each = single > 0 and single or stack / size }
+    end
+
+    return r
+end
+
 -- The add-on channel packet: [id][size][sync 2][version 1][reserved 3][text ... NUL][pad to 4], the bytes the game's
 -- packet manager is handed (the Squads menu builds the same, servermenu.lua channelBytes). The size byte is the dword
 -- count times two plus the ninth bit of the id; the game fills in the sync bytes. `text` is what would follow "/say "

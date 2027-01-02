@@ -352,6 +352,16 @@ local function server()
                     line(string.format('nm|%d|%s|%s', id, known and known.cat or 'other', known and known.name or '-'))
                 end
             end
+        elseif op == 'prices' and sv.prices ~= nil then
+            -- (a server with sv.prices unset is an older one: err|badreq below)
+            sv.pricesAsked = (sv.pricesAsked or 0) + 1
+            if sv.pricesBroken or sv.pricesAsked == sv.failPricesAt then
+                line('err|server|-')
+            else
+                for i = 4, #w do
+                    line(string.format('pr|%s|%s', w[i], sv.prices[tonumber(w[i])] or '0|0|1'))
+                end
+            end
         elseif op == 'chan' and sv.chan ~= nil then
             -- (0.5.9; a server with sv.chan unset is an older one: err|badreq below)
             sv.chanAsked = (sv.chanAsked or 0) + 1
@@ -3953,6 +3963,55 @@ do
     check(h.client.S.batch ~= nil and h.client.store_picked({ 3, 4 }) == false, 'a second run while one is under way: refused')
     h.settle(200)
     check(sv.applied == 2 and sv.inv[3] ~= nil, 'only the first run went: ' .. tostring(sv.applied))
+end
+
+section('auction prices for the order by value')
+do
+    local sv = server()
+    sv.prices = { [4096] = '90|900|12', [700] = '0|1200|12' }
+    sv.failPricesAt = 1
+    local h = harness(sv)
+    h.settle()
+    local c = h.client
+    check(h.sent('prices') == 0, 'nothing is asked while no list needs prices')
+    check(c.server_price(4096) == nil and c.server_price(700) == nil and c.server_price(999) == nil, 'not known before the server is asked')
+    h.settle(60)
+    local n, body = h.sent('prices')
+    check(n == 2 and words(body) == 'prices 700 999 4096', 'one request for all, asked again after a failure: ' .. tostring(body))
+    check(c.server_price(4096) == 90 and c.server_price(700) == 100, 'the price of a single, or a share of a stack')
+    check(c.server_price(999) == nil, 'never sold: no price')
+    h.settle()
+    check(h.sent('prices') == 2, 'nothing is asked twice')
+    check(h.shownLines == 0, 'the answer is hidden like every other')
+    for id = 1, P.PRICES_MAX + 3 do
+        c.server_price(20000 + id)
+    end
+
+    h.settle(60)
+    check(h.sent('prices') == 4, 'PRICES_MAX to a request, the rest in the next: ' .. h.sent('prices'))
+    for _, b in ipairs(h.wire) do
+        check(#b <= P.MAX_LINE, 'a request line of ' .. #b .. ' bytes')
+    end
+end
+
+do
+    local sv = server()
+    sv.prices, sv.pricesBroken = {}, true
+    local h = harness(sv)
+    h.settle()
+    h.client.server_price(4096)
+    h.settle(60)
+    h.client.server_price(4096)
+    h.settle(60)
+    check(h.sent('prices') == 3, 'a request that keeps failing: three attempts: ' .. h.sent('prices'))
+
+    h = harness(server()) -- (an older server: err|badreq)
+    h.settle()
+    h.client.server_price(4096)
+    h.settle()
+    h.client.server_price(700)
+    h.settle()
+    check(h.sent('prices') == 1 and h.client.S.pricesOff == 'badreq', 'an older server is asked once')
 end
 
 section('(2026-12-21, Jaymz) names the game files lack come from the server')
