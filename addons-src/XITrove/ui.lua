@@ -2452,6 +2452,31 @@ function U.draw()
         end
     end
 
+    -- (2027-01-01) the size of this window's text and controls
+    do
+        local zoom = math.max(70, math.min(200, tonumber(pref('zoom', '100')) or 100))
+        same(s(12))
+        colored(c().muted, 'Zoom')
+        same()
+        if button('-##xt-zoomout', zoom > 70, nil, s(22)) then
+            set_pref('zoom', tostring(math.max(70, zoom - 10)))
+        end
+
+        tip('Smaller text and controls.')
+        same(s(3))
+        if button(string.format('%d%%##xt-zoom', zoom), zoom ~= 100) then
+            set_pref('zoom', '100')
+        end
+
+        tip('Back to 100 percent.')
+        same(s(3))
+        if button('+##xt-zoomin', zoom < 200, nil, s(22)) then
+            set_pref('zoom', tostring(math.min(200, zoom + 10)))
+        end
+
+        tip('Larger text and controls.')
+    end
+
     -- (0.6.0) XITrove's own small Trove button (the Squads | Gambits launcher has a Trove half as well)
     if A.own_button and A.on_own_button and g().Checkbox then
         same(s(12))

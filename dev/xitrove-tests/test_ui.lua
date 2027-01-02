@@ -580,9 +580,18 @@ do
 
     check(selected == 1, 'exactly one selected row: ' .. selected)
 
+    -- the zoom buttons: 10 percent a click, 70 to 200, and the percentage goes back to 100
+    for _, one in ipairs({ { '+##xt-zoomin', nil, '110' }, { '-##xt-zoomout', nil, '90' }, { '150%', '150', '100' }, { '+##xt-zoomin', '200', '200' },
+                           { '-##xt-zoomout', '70', '70' } }) do
+        local prefs = { zoom = one[2] }
+        c, m = client({}), mock()
+        m.click = one[1]
+        check(frame(c, m, nil, { prefs = prefs }) and prefs.zoom == one[3], 'zoom ' .. one[1] .. ' from ' .. tostring(one[2]) .. ': ' .. tostring(prefs.zoom))
+    end
+
     -- quantity controls
     c, m = client({ sel = sel }), mock()
-    m.click = '+'
+    m.click = '+##xt-q'
     frame(c, m)
     check(c.called('set_quantity') and c.called('set_quantity').arg == 6, 'the + button')
     c, m = client({ sel = sel }), mock()
@@ -594,15 +603,15 @@ do
     frame(c, m)
     check(c.called('set_quantity').arg == 9, 'typing a quantity')
     c, m = client({ sel = { side = 'inv', slot = 1, id = 4098, count = 12, qty = 1, view = view } }), mock()
-    m.click = '-'
+    m.click = '-##xt-q'
     frame(c, m)
-    check(m.button('-').enabled == false and c.called('set_quantity') == nil, 'the - button at 1')
+    check(m.button('-##xt-q').enabled == false and c.called('set_quantity') == nil, 'the - button at 1')
 
     -- an item that cannot be split: quantity fixed to the whole stack
     local whole = { slot = 1, itemId = 4098, qty = 12, stack = 12, policy = '', canSplit = false, fp = '0123456789abcdef' }
     c, m = client({ sel = { side = 'inv', slot = 1, id = 4098, count = 12, qty = 5, view = whole } }), mock()
     frame(c, m)
-    check(c.called('set_quantity').arg == 12 and m.button('+') == nil, 'an unsplittable stack')
+    check(c.called('set_quantity').arg == 12 and m.button('+##xt-q') == nil, 'an unsplittable stack')
 
     -- review 4: a stack that only goes whole shows the quantity a deposit moves, never "1" for a stack of more
     local function exact(mm, text)
@@ -630,7 +639,7 @@ do
     m.click = 'Deposit'
     frame(c, m)
     check(exact(m, 'Quantity: 12 (the whole stack)') and not exact(m, 'Quantity: 1'), 'whole stack of 12 shows: ' .. quantities(m))
-    check(c.called('deposit') ~= nil and c.called('set_quantity') == nil and m.button('-') == nil and m.button('All') == nil, 'whole stack: controls')
+    check(c.called('deposit') ~= nil and c.called('set_quantity') == nil and m.button('-##xt-q') == nil and m.button('All') == nil, 'whole stack: controls')
     -- (still at a partial quantity from before the server said it cannot be split: shown and set to the whole stack)
     c, m = client({ sel = { side = 'inv', slot = 1, id = 4098, count = 12, qty = 1, view = whole } }), mock()
     frame(c, m)
@@ -646,7 +655,7 @@ do
     -- a stack that can be split still shows its own controls and the chosen quantity
     c, m = client({ sel = { side = 'inv', slot = 1, id = 4098, count = 12, qty = 5, view = view } }), mock()
     frame(c, m)
-    check(exact(m, 'Quantity:') and exact(m, 'of 12') and m.button('+') ~= nil and not exact(m, 'Quantity: 12 (the whole stack)'), 'a splittable stack: ' .. quantities(m))
+    check(exact(m, 'Quantity:') and exact(m, 'of 12') and m.button('+##xt-q') ~= nil and not exact(m, 'Quantity: 12 (the whole stack)'), 'a splittable stack: ' .. quantities(m))
 
     -- not allowed: the button is disabled, a click does nothing, the reason is shown
     for _, case in ipairs({
@@ -670,7 +679,7 @@ do
     c.can_split = function() return true end
     m.click = 'Deposit'
     check(frame(c, m) and m.balanced() and m.button('Deposit').enabled == true and c.called('deposit') ~= nil, 'a plain stack: the button is usable at once')
-    check(exact(m, 'Quantity:') and exact(m, 'of 12') and m.button('+') ~= nil, 'a plain stack: a part can be chosen before any answer: ' .. quantities(m))
+    check(exact(m, 'Quantity:') and exact(m, 'of 12') and m.button('+##xt-q') ~= nil, 'a plain stack: a part can be chosen before any answer: ' .. quantities(m))
     check(not m.has('Asking the server'), 'a plain stack: nothing is being asked')
     --   'ahead' (the server is being asked): usable - the press is remembered; no reason line stands in the way
     c, m = client({ sel = { side = 'inv', slot = 1, id = 4098, count = 12, qty = 12 } }), mock()
