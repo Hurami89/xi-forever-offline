@@ -172,7 +172,9 @@ SESSION_EXTRAS = {
             **{"squad_perk_" + name: True for name in (
                 "supplies", "spells", "maxSkills", "keepLevel", "fastRest", "noShare", "ownerMerits",
                 "ownerProgress", "jobAnywhere", "levelLimit", "noAfflictor")},
-            "defense_skillups_always": False},          # (2026-12-14) the era's defensive skill-ups in every mode
+            "defense_skillups_always": False,           # (2026-12-14) the era's defensive skill-ups in every mode
+            # (2027-01-02) era magic in every mode, as the profiles hold the damage rules at the era's 1x
+            "main.ERA_ELEMENTAL_MAGIC_DAMAGE": 1, "main.ERA_MOB_MAGIC_EVASION": 1, "main.ERA_DAY_WEATHER_CAP": 1},
     # (2026-12-23) the Porter Moogles: on in these four modes, as their profiles have the Ephemeral Moogles. Era's own
     # value is in ERA_PROFILE (off) and Era+'s in ERA_PLUS_RATES (on), so they are not under "all"
     1: {"main.AF_UPGRADE_MIDNIGHT": 0, "dyna_currency_ah": False, "main.PORTER_MOOGLES": 1},

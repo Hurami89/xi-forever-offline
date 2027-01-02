@@ -1593,6 +1593,8 @@ RULES = [
                     "map.MOB_MP_MULTIPLIER", "map.PLAYER_TP_MULTIPLIER", "map.MOB_TP_MULTIPLIER"], _BATTLE_NOTE),
         ("Damage", ["main.PLAYER_DAMAGE_TAKEN_MULTIPLIER", "main.WEAPON_SKILL_POWER", "main.ELEMENTAL_POWER", "main.DARK_POWER",
                     "main.DIVINE_POWER", "main.NINJUTSU_POWER", "main.BLUE_POWER"], _DAMAGE_NOTE),
+        ("Era settings", ["main.ERA_ELEMENTAL_MAGIC_DAMAGE", "main.ERA_MOB_MAGIC_EVASION",   # (2027-01-02) all on by default
+                          "main.ERA_DAY_WEATHER_CAP"]),
         ("Party buffs", ["buff_range"]),
         ("Level sync", ["gear_scaling_sync"])]),
     ("Notorious monsters", "When notorious monsters and land kings appear, and how strong they are.", [
