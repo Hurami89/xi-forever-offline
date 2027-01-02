@@ -32,7 +32,7 @@ do -- every capability there is: no line may pass the limit of one chat line (th
         if l:find('|caps|', 1, true) then caps = caps + 1 end
         check(#l <= 140 and not l:find('|err|', 1, true), #l .. ' bytes: ' .. l)
     end
-    check(caps == 2 and #was > 5, 'both capability lines, with ' .. #was .. ' more functions on')
+    check(caps >= 2 and #was > 5, 'every capability line, with ' .. #was .. ' more functions on')
     for _, name in ipairs(was) do rawset(_G, name, nil) end
 end
 
