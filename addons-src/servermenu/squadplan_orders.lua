@@ -620,7 +620,7 @@ function O.chipText(text)
     text = text:gsub('%f[%w]join defend%f[^%w]', 'join with me, or if attacked'):gsub('%f[%w]join me%f[^%w]', 'join with me only'):gsub('%f[%w]join order%f[^%w]', 'join on my order');
     if plan.round4() then
         text = text:gsub('%f[%w]meleepos (%a+)', 'melee position %1'):gsub('%f[%w]rangedpos (%a+)', 'ranged position %1'):gsub('%f[%w]tankpos (%w+)', 'tank position %1');
-        text = text:gsub('%f[%w]spacing (%d+)', 'ranged spacing %1'):gsub('%f[%w]autoattack (%a+)', 'attack %1'):gsub('%f[%w]stack$', 'gather on the tank');
+        text = text:gsub('%f[%w]spacing (%d+)', 'ranged spacing %1'):gsub('%f[%w]autoattack (%a+)', 'attack %1'):gsub('%f[%w]stack$', 'gather on the tank');   -- ("stack on me", "stack on <mark>": as they are)
     end
     text = text:gsub('^stay$', 'position here'):gsub('(%s)stay$', '%1position here');
     return (text:gsub('%f[%w]rest (%d+)%f[^%w]', 'rest below %1%%'));

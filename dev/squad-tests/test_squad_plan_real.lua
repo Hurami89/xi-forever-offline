@@ -556,6 +556,11 @@ do
         check(O.chipText('pt2 join order') == 'pt2 join on my order' and O.chipText('pt2 stay') == 'pt2 position here' and O.chipText('raisewait 10') == 'wait for Raise 10 min.', 'In force says them in words')
         check(O.chipText('raisewait 0') == 'don\'t wait for a Raise' and O.chipText('pt2 raisewait 0') == 'pt2 don\'t wait for a Raise' and O.chipText('raisewait 30') == 'wait for Raise 30 min.',
               'In force: raisewait 0 in words: ' .. tostring(O.chipText('raisewait 0')))
+        -- (2027-01-01) Stack on me, Stack here: the server's list names them, the menu says what they do
+        check(R.entry('stackme') ~= nil and R.kindTip(R.entry('stackme')):find('Stack on me: Everybody stands on the very spot', 1, true) == 1 and
+              R.kindTip(R.entry('stackhere')):find('Stack here: Puts a mark where you stand', 1, true) == 1 and R.entry('stackmark') == nil and
+              O.plain('tanks', 'stack here'):find('Stack here', 1, true) ~= nil and O.chipSays({ who = 'tanks', text = 'tanks stack here' }, 'stack here') and
+              O.chipText('pt2 stack on ledge') == 'pt2 stack on ledge' and O.chipText('stack') == 'gather on the tank', 'Stack on me and Stack here in the menu')
         check(R.kindText('attack'):find('beyond the Engage distance', 1, true) and R.kindTip(R.entry('here')):find('Position here: Puts a mark where you stand and sends them there.', 1, true) == 1, 'the tooltips of round 3')
     end
     local bad = judge(srv)
