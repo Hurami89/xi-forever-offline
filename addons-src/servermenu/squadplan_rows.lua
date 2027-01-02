@@ -158,6 +158,8 @@ R.KIND_TIPS4 = {
     range = 'Range: How far from the monster a member stands, counted from the edge of a large monster. This wins over its own Range in Members, which comes back when this ends.',
     autoattack = 'Attack: What a member attacks with: it hits, it shoots, or neither. Weapon skills, abilities and spells go on. This wins over its own Attack in Members, which comes back when this ends.',
     stack = 'Gather on the tank: Everybody, the melee too; on you while you tank. Those who still reach the monster from there go on hitting.',
+    stackme = 'Stack on me: Everybody stands on the very spot you stand on, also in fights, and follows when you move. Those who do not reach the monster from there stay anyway. In a fight the tank is left out unless you pick it by name. Those you gave a place of their own stay there.',
+    stackhere = 'Stack here: Puts a mark where you stand; they all stand on that very spot, also in fights, and stay when you walk on. Give it again somewhere else and the mark moves. Those who do not reach the monster from there stay anyway. In a fight the tank is left out unless you pick it by name. Ends at Follow me, or at another order for where those members stand.',
     standback = 'Stand back: in fights they stay at least that far from the monster. The main tank is left out; healers step in to cure. An order or an active tactic row moves them off their mark; they return when it ends.',
     tankswap = 'Swap tank: The new tank goes to the old one first, then takes the monster.',
 };

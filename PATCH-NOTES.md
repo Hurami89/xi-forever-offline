@@ -87,6 +87,9 @@ Newest first. The launcher shows this file on SYSTEM > Patch notes; the same not
 • A Thief that has the monster's attention uses Trick Attack to hand it to your party's tank.
 • Rune Fencers on the Stock Alliance set leave Provoke and Flash alone while the main tank has the monster.
 • /sq gear opens the Gear view right after you log in, and Profile asks again when the first answer got lost.
+• New squad orders, Stack on me and Stack here: everybody you choose stands on one and the same spot, in fights too, for monsters such as Fafnir and Nidhogg. With Stack on me they stand on you and follow along. Stack here puts a mark where you stand, and they stay there when you walk on.
+• Put the tanks on their own spot with Tanks: Stack here or Tanks: Position here, and they keep it when you tell everyone to Stack on me. Follow me ends it.
+• Gather on the tank goes to you between fights when you are the tank, and an order for the tanks reaches every member that tanks.
 • Profile lets you pick another squad mate when the one you had open is no longer in your squad.
 • Profile never shows one mate's gear under another, waits while you change areas, and has a Retry button when no answer came.
 • With scrolls needed for spells, a mate no longer learns spells for free when its settings could not be read for a moment.
